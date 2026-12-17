@@ -1,11 +1,13 @@
-// Two client-side routes under /notebook/: the list ("/notebook/") and a notebook
-// ("/notebook/n/<id>"). History API only; the Worker serves index.html for both.
+// Client-side routes under /notebook/: the list ("/notebook/"), a notebook ("/notebook/n/<id>")
+// and an invitation link ("/notebook/join?code=<secret>"). History API only; the Worker serves
+// index.html for all of them.
 import { useEffect, useState } from "react";
 import { BASE } from "../api/client";
 
-export type Route = { name: "list" } | { name: "notebook"; id: string };
+export type Route = { name: "list" } | { name: "notebook"; id: string } | { name: "join" };
 
 export function parseRoute(pathname: string): Route {
+  if (new RegExp(`^${BASE}/join/?$`, "u").test(pathname)) return { name: "join" };
   const match = new RegExp(`^${BASE}/n/([^/]+)/?$`, "u").exec(pathname);
   if (match?.[1]) return { name: "notebook", id: decodeURIComponent(match[1]) };
   return { name: "list" };
@@ -13,6 +15,8 @@ export function parseRoute(pathname: string): Route {
 
 export const notebookPath = (id: string) => `${BASE}/n/${encodeURIComponent(id)}`;
 export const listPath = () => `${BASE}/`;
+/** The address an invitation link opens. The code rides in the query, which Doorway keeps across sign-in. */
+export const joinUrl = (code: string) => `${location.origin}${BASE}/join?code=${encodeURIComponent(code)}`;
 
 const ROUTE_EVENT = "cail-notebook:navigate";
 

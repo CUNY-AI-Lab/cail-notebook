@@ -9,7 +9,7 @@ import { QuotaChip } from "./components/Shell";
 const DAY = 86_400_000;
 const now = Date.now();
 const notebook = (over: Partial<NotebookSummary> = {}): NotebookSummary => ({
-  id: "nb-1", title: "HIST 210", source_count: 2, passage_count: 40, stored_bytes: 0, created_at: now - 100 * DAY, last_active_at: now - 160 * DAY, delete_after: now + 20 * DAY, ...over,
+  id: "nb-1", title: "HIST 210", source_count: 2, passage_count: 40, stored_bytes: 0, created_at: now - 100 * DAY, last_active_at: now - 160 * DAY, delete_after: now + 20 * DAY, role: "owner", member_count: 0, ...over,
 });
 const source = (over: Partial<SourceSummary> = {}): SourceSummary => ({
   id: "src-1", n: 1, kind: "pdf", title: "Smith 2019", origin: null, language: null, page_count: 12, char_count: 1000, token_estimate: 250, status: "ready",
@@ -166,5 +166,86 @@ describe("pieces", () => {
     chip.focus();
     await userEvent.keyboard("{Enter}");
     expect(onCite).toHaveBeenCalledWith(citation);
+  });
+});
+
+describe("sharing", () => {
+  const view = (over: Partial<NotebookSummary> = {}) => () => json({ notebook: notebook({ delete_after: now + 170 * DAY, ...over }), sources: [source()], threads: [] });
+  const notebookRoutes = {
+    "GET /notebook/api/notebooks/nb-1/notes": () => json({ notes: [] }),
+    "GET /notebook/api/notebooks/nb-1/artifacts": () => json({ artifacts: [] }),
+  };
+
+  it("lists notebooks shared with you, with Leave instead of Rename and Delete", async () => {
+    mockApi({
+      ...base,
+      "GET /notebook/api/notebooks": () => json({ notebooks: [], shared: [notebook({ id: "nb-2", title: "Zach's readings", role: "member", member_count: 1, delete_after: now + 170 * DAY })], limits: { notebooks: 25, sources: 50, retention_days: 180, retention_warn_days: 30, stored_bytes: 0 } }),
+    });
+    render(<App />);
+    const heading = await screen.findByRole("heading", { name: "Shared with you" });
+    const section = heading.closest("section")!;
+    expect(within(section).getByRole("link", { name: "Zach's readings" })).toBeTruthy();
+    expect(within(section).getByRole("button", { name: "Leave Zach's readings" })).toBeTruthy();
+    expect(within(section).queryByRole("button", { name: /Rename|Delete/u })).toBeNull();
+  });
+
+  it("the owner makes a single-use link from the Share dialog", async () => {
+    history.replaceState(null, "", "/notebook/n/nb-1");
+    let made = false;
+    const calls = mockApi({
+      ...base,
+      ...notebookRoutes,
+      "GET /notebook/api/notebooks/nb-1": view(),
+      "GET /notebook/api/notebooks/nb-1/sharing": () =>
+        json({ members: [], invites: made ? [{ id: "i1", label: "Zach", created_at: now, expires_at: now + 7 * DAY }] : [], limits: { members: 10, invites: 20, inviteDays: 7 } }),
+      "POST /notebook/api/notebooks/nb-1/invites": () => {
+        made = true;
+        return json({ invite: { id: "i1", label: "Zach", created_at: now, expires_at: now + 7 * DAY }, token: "t".repeat(43) }, 201);
+      },
+    });
+    render(<App />);
+    await userEvent.click(await screen.findByRole("button", { name: "Share" }));
+    const dialog = await screen.findByRole("dialog", { name: /Share/u });
+    await userEvent.type(within(dialog).getByLabelText("Who is this link for?"), "Zach");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Make link" }));
+    const link = (await within(dialog).findByLabelText(/Link for Zach/u)) as HTMLInputElement;
+    expect(link.value).toBe(`${location.origin}/notebook/join?code=${"t".repeat(43)}`);
+    expect(await within(dialog).findByRole("button", { name: "Withdraw link for Zach" })).toBeTruthy();
+    expect(calls.find((c) => c.method === "POST" && c.url.endsWith("/invites"))?.body).toEqual({ label: "Zach" });
+  });
+
+  it("a member sees that the notebook is shared with them and has no Share button", async () => {
+    history.replaceState(null, "", "/notebook/n/nb-1");
+    mockApi({ ...base, ...notebookRoutes, "GET /notebook/api/notebooks/nb-1": view({ role: "member", member_count: 1 }) });
+    render(<App />);
+    expect(await screen.findByText("Shared with you")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Leave" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Share/u })).toBeNull();
+  });
+
+  it("an invitation link is used, its code leaves the address bar, and the notebook opens", async () => {
+    history.replaceState(null, "", `/notebook/join?code=${"c".repeat(43)}`);
+    const calls = mockApi({
+      ...base,
+      ...notebookRoutes,
+      "POST /notebook/api/invites/redeem": () => json({ notebook: notebook({ role: "member" }) }),
+      "GET /notebook/api/notebooks/nb-1": view({ role: "member", member_count: 1 }),
+    });
+    render(<App />);
+    expect(await screen.findByText("Shared with you")).toBeTruthy();
+    expect(location.pathname).toBe("/notebook/n/nb-1");
+    expect(location.search).toBe("");
+    expect(calls.find((c) => c.url.endsWith("/invites/redeem"))?.body).toEqual({ token: "c".repeat(43) });
+  });
+
+  it("a used or expired link says so", async () => {
+    history.replaceState(null, "", `/notebook/join?code=${"c".repeat(43)}`);
+    mockApi({
+      ...base,
+      "POST /notebook/api/invites/redeem": () => json({ error: { code: "invite_invalid", message: "This invitation link has already been used, was withdrawn, or has expired. Ask for a new one.", request_id: "r" } }, 404),
+    });
+    render(<App />);
+    expect(await screen.findByText(/already been used/u)).toBeTruthy();
+    expect(location.search).toBe("");
   });
 });

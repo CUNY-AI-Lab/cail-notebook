@@ -5,7 +5,9 @@ import { endpoints } from "../api/endpoints";
 import { ConversationPane } from "../chat/ConversationPane";
 import { JobQueue, needsIndexing } from "../ingest/jobs";
 import { formatDate, nearDeletion } from "../lib/format";
-import { linkClick, listPath } from "../lib/route";
+import { linkClick, listPath, navigate } from "../lib/route";
+import { ConfirmDialog } from "../components/Modal";
+import { ShareDialog } from "../sharing/ShareDialog";
 import { useNarrow } from "../lib/useNarrow";
 import { NotesPanel } from "../notes/NotesPanel";
 import { SourcesPane } from "../sources/SourcesPane";
@@ -35,6 +37,8 @@ export function NotebookView({ id }: { id: string }) {
   const [jobErrors, setJobErrors] = useState<Map<string, string>>(new Map());
   const [activeJob, setActiveJob] = useState<string | null>(null);
   const [keeping, setKeeping] = useState(false);
+  const [sharing, setSharing] = useState(false);
+  const [leaving, setLeaving] = useState(false);
   const queue = useRef<JobQueue | null>(null);
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const narrow = useNarrow();
@@ -162,8 +166,48 @@ export function NotebookView({ id }: { id: string }) {
               ← All notebooks
             </a>
           </p>
-          <h1 className="notebook-heading">{notebook.title}</h1>
+          <div className="head-actions">
+            <h1 className="notebook-heading">{notebook.title}</h1>
+            {notebook.role === "owner" ? (
+              <button type="button" className="button secondary small" onClick={() => setSharing(true)}>
+                Share{notebook.member_count ? ` · ${notebook.member_count}` : ""}
+                {notebook.member_count ? <span className="sr-only"> {notebook.member_count === 1 ? "person has" : "people have"} access</span> : null}
+              </button>
+            ) : (
+              <>
+                <span className="shared-badge">Shared with you</span>
+                <button type="button" className="text-button danger" onClick={() => setLeaving(true)}>
+                  Leave
+                </button>
+              </>
+            )}
+          </div>
         </div>
+        {sharing ? (
+          <ShareDialog
+            notebookId={id}
+            title={notebook.title}
+            onClose={() => setSharing(false)}
+            onCountChange={(member_count) => setNotebook((n) => (n && n.member_count !== member_count ? { ...n, member_count } : n))}
+          />
+        ) : null}
+        {leaving ? (
+          <ConfirmDialog
+            title="Leave this notebook?"
+            message={<p>You will no longer see “{notebook.title}”. Your conversations in it stay with the notebook but nobody else can read them. To come back, ask its owner for a new link.</p>}
+            confirmLabel="Leave notebook"
+            onConfirm={async () => {
+              try {
+                await endpoints.leaveNotebook(id);
+                navigate(listPath());
+              } catch (e) {
+                setError(messageOf(e));
+                setLeaving(false);
+              }
+            }}
+            onClose={() => setLeaving(false)}
+          />
+        ) : null}
         {nearDeletion(notebook.delete_after, warnDays) ? (
           <div className="retention-banner" role="status">
             <p>

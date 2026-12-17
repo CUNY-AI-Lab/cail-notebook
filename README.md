@@ -47,6 +47,13 @@ address or the person's identity.
   only), refuses private-looking names and the lab's own hosts, and re-checks every redirect hop.
 - Per-person storage (500 MB) is reserved in D1 in one conditional statement before an upload
   starts, so concurrent uploads cannot pass the limit together.
+- Sharing (`migrations/0003_sharing.sql`, `worker/src/index-db.ts`): Doorway gives the tool only an
+  opaque subject, never an email, so the owner invites someone with a single-use link that expires
+  after 7 days (only its SHA-256 is stored). Whoever opens it while signed in becomes a member: they
+  can read and add sources, chat, and use notes and studio outputs; conversations stay private to
+  the person who started them; renaming, deleting and sharing are the owner's. Members' uploads count
+  against the owner's storage; their questions spend their own Gateway allowance. Up to 10 members
+  and 20 unused links per notebook.
 
 ## Develop
 

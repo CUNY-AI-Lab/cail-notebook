@@ -78,6 +78,7 @@ function NotebookRow({ notebook, warnDays, onChange, onDelete }: { notebook: Not
       )}
       <p className="notebook-meta">
         {plural(notebook.source_count, "source")} · last used {formatDate(notebook.last_active_at)}
+        {notebook.member_count ? ` · shared with ${plural(notebook.member_count, "person", "people")}` : ""}
       </p>
       {warn ? (
         <p className="retention-warning">
@@ -92,13 +93,13 @@ function NotebookRow({ notebook, warnDays, onChange, onDelete }: { notebook: Not
         <a className="button primary small" href={notebookPath(notebook.id)} onClick={linkClick(notebookPath(notebook.id))}>
           Open{" "}<span className="sr-only">{notebook.title}</span>
         </a>
-        {!renaming ? (
+        {!renaming && notebook.role === "owner" ? (
           <button type="button" className="text-button" onClick={() => setRenaming(true)}>
             Rename{" "}<span className="sr-only">{notebook.title}</span>
           </button>
         ) : null}
         <button type="button" className="text-button danger" onClick={onDelete}>
-          Delete{" "}<span className="sr-only">{notebook.title}</span>
+          {notebook.role === "owner" ? "Delete" : "Leave"}{" "}<span className="sr-only">{notebook.title}</span>
         </button>
       </div>
     </li>
@@ -107,6 +108,7 @@ function NotebookRow({ notebook, warnDays, onChange, onDelete }: { notebook: Not
 
 export function NotebookList() {
   const [notebooks, setNotebooks] = useState<NotebookSummary[] | null>(null);
+  const [shared, setShared] = useState<NotebookSummary[]>([]);
   const [limits, setLimits] = useState<Limits | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [title, setTitle] = useState("");
@@ -119,6 +121,7 @@ export function NotebookList() {
     endpoints.listNotebooks().then(
       (r) => {
         setNotebooks(r.notebooks);
+        setShared(r.shared ?? []);
         setLimits(r.limits);
       },
       (e) => setError(messageOf(e)),
@@ -140,8 +143,10 @@ export function NotebookList() {
 
   const remove = async (notebook: NotebookSummary) => {
     try {
-      await endpoints.deleteNotebook(notebook.id);
+      if (notebook.role === "owner") await endpoints.deleteNotebook(notebook.id);
+      else await endpoints.leaveNotebook(notebook.id);
       setNotebooks((list) => (list ?? []).filter((n) => n.id !== notebook.id));
+      setShared((list) => list.filter((n) => n.id !== notebook.id));
     } catch (e) {
       setError(messageOf(e));
     } finally {
@@ -201,11 +206,35 @@ export function NotebookList() {
               ))}
             </ul>
           ) : null}
+          {shared.length ? (
+            <section aria-labelledby="shared-heading" className="shared-section">
+              <h2 id="shared-heading">Shared with you</h2>
+              <ul className="notebook-grid">
+                {shared.map((notebook) => (
+                  <NotebookRow
+                    key={notebook.id}
+                    notebook={notebook}
+                    warnDays={limits?.retention_warn_days ?? 30}
+                    onChange={(updated) => setShared((list) => list.map((n) => (n.id === updated.id ? updated : n)))}
+                    onDelete={() => setDeleting(notebook)}
+                  />
+                ))}
+              </ul>
+            </section>
+          ) : null}
         </section>
         <StorageStatement retentionDays={limits?.retention_days ?? 180} />
       </div>
 
-      {deleting ? (
+      {deleting && deleting.role !== "owner" ? (
+        <ConfirmDialog
+          title="Leave this notebook?"
+          message={<p>You will no longer see “{deleting.title}”. To come back, ask its owner for a new link.</p>}
+          confirmLabel="Leave notebook"
+          onConfirm={() => remove(deleting)}
+          onClose={() => setDeleting(null)}
+        />
+      ) : deleting ? (
         <ConfirmDialog
           title="Delete this notebook?"
           message={

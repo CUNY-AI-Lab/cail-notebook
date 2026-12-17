@@ -5,6 +5,7 @@ import { Layout } from "./components/Shell";
 import { AppContext, type AppState } from "./lib/appContext";
 import { storedModel, storeModel } from "./lib/models";
 import { useRoute } from "./lib/route";
+import { JoinPage } from "./pages/JoinPage";
 import { NotebookList } from "./pages/NotebookList";
 import { NotebookView } from "./pages/NotebookView";
 
@@ -49,7 +50,7 @@ export function App() {
   return (
     <AppContext.Provider value={state}>
       <Layout quota={quota} quotaFailed={quotaFailed}>
-        {route.name === "notebook" ? <NotebookView key={route.id} id={route.id} /> : <NotebookList />}
+        {route.name === "notebook" ? <NotebookView key={route.id} id={route.id} /> : route.name === "join" ? <JoinPage /> : <NotebookList />}
       </Layout>
     </AppContext.Provider>
   );

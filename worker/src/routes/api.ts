@@ -1,6 +1,7 @@
-// The API under /notebook/api (plan section 3, "API surface"). Every notebook route derives its
-// Durable Object from the verified subject and checks the D1 row's owner first: another person's
-// notebook is a 404, never a 403.
+// The API under /notebook/api (plan section 3, "API surface"). Every notebook route checks in D1
+// first that the caller owns the notebook or that it is shared with them, then addresses the
+// owner's Durable Object: anyone else gets a 404, never a 403. Conversations are private to the
+// person who started them; renaming, deleting and sharing are the owner's alone.
 import { Hono, type Context } from "hono";
 import { ARTIFACT_KINDS, SOURCE_KINDS, type ArtifactKind, type JobState, type SourceKind } from "../../../shared/types";
 import { makeArtifact } from "../artifacts/run";
@@ -13,13 +14,13 @@ import { EMBED_BATCH, embed } from "../gateway/embeddings";
 import { cleanTitle, json, readJson, viaStore, type JsonObject } from "../http";
 import type { Caller } from "../identity";
 import { isId } from "../ids";
-import { createNotebook, deleteNotebookRow, listNotebooks, ownedNotebook, releaseUpload, renameNotebook, reserveUpload, setCounts, touchNotebook } from "../index-db";
+import { accessibleNotebook, createInvite, createNotebook, deleteExpiredInvites, deleteNotebookRow, INVITE_TOKEN, leaveNotebook, listInvites, listMembers, listNotebooks, listSharedNotebooks, newInviteToken, redeemInvite, releaseUpload, removeMember, renameNotebook, reserveUpload, revokeInvite, setCounts, SHARING_LIMITS, touchNotebook } from "../index-db";
 import { limits as limitsOf, type Limits } from "../limits";
 import { logChatTurn, logger } from "../logging";
 import { validPages, type PageRange } from "../passages";
 import { sourceSummaryMessages } from "../prompts/chat";
 import { deleteNotebook } from "../retention";
-import { notebookStub, originalKey } from "../store/address";
+import { notebookStub, originalKey, subjectHash } from "../store/address";
 import { quantise } from "../store/search";
 
 export interface Vars {
@@ -40,13 +41,28 @@ const ORIGINAL_TYPES: Record<string, "pdf" | "docx"> = {
 
 const notFound = () => new AppError("not_found", "Not found.", 404);
 
-async function owned(c: Ctx) {
+const ownerOnly = () => new AppError("owner_only", "Only the notebook's owner can do that.", 403);
+
+/**
+ * The notebook named in the path, if the caller may use it. `subject` is the OWNER's (it addresses
+ * the Durable Object, R2 and storage limit); `viewer` scopes conversations to the caller.
+ */
+async function owned(c: Ctx, options: { ownerOnly?: boolean } = {}) {
   const id = c.req.param("id");
   if (!isId(id)) throw notFound();
-  const { subject } = c.get("caller");
-  const notebook = await ownedNotebook(c.env.DB, subject, id);
-  if (!notebook) throw notFound();
-  return { notebook, stub: notebookStub(c.env, subject, id), subject };
+  const caller = c.get("caller").subject;
+  const access = await accessibleNotebook(c.env.DB, caller, id);
+  if (!access) throw notFound();
+  if (options.ownerOnly && access.role !== "owner") throw ownerOnly();
+  const subject = access.ownerSubject;
+  const viewer = { author: await subjectHash(caller), owner: access.role === "owner" };
+  return { notebook: access.notebook, stub: notebookStub(c.env, subject, id), subject, role: access.role, viewer };
+}
+
+async function reread(c: Ctx, id: string) {
+  const access = await accessibleNotebook(c.env.DB, c.get("caller").subject, id);
+  if (!access) throw notFound();
+  return access.notebook;
 }
 
 async function refreshCounts(c: Ctx, subject: string, id: string, stub: ReturnType<typeof notebookStub>) {
@@ -101,8 +117,9 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
 
   api.get("/notebooks", async (c) => {
     const l = limitsOf(c.env);
-    const notebooks = await listNotebooks(c.env.DB, c.get("caller").subject);
-    return json({ notebooks, limits: { notebooks: l.notebooks, sources: l.sources, retention_days: l.retentionDays, retention_warn_days: l.retentionWarnDays, stored_bytes: l.storedBytes } });
+    const { subject } = c.get("caller");
+    const [notebooks, shared] = await Promise.all([listNotebooks(c.env.DB, subject), listSharedNotebooks(c.env.DB, subject)]);
+    return json({ notebooks, shared, limits: { notebooks: l.notebooks, sources: l.sources, retention_days: l.retentionDays, retention_warn_days: l.retentionWarnDays, stored_bytes: l.storedBytes } });
   });
 
   api.post("/notebooks", async (c) => {
@@ -122,21 +139,21 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
   });
 
   api.get("/notebooks/:id", async (c) => {
-    const { notebook, stub } = await owned(c);
-    const [sources, threads] = await Promise.all([stub.listSources(), stub.listThreads()]);
+    const { notebook, stub, viewer } = await owned(c);
+    const [sources, threads] = await Promise.all([stub.listSources(), stub.listThreads(viewer)]);
     return json({ notebook, sources, threads });
   });
 
   api.patch("/notebooks/:id", async (c) => {
-    const { subject, notebook } = await owned(c);
+    const { subject, notebook } = await owned(c, { ownerOnly: true });
     const body = await readJson(c.req.raw, 64 * 1024);
     await renameNotebook(c.env.DB, subject, notebook.id, cleanTitle(body.title, 200));
     await touchNotebook(c.env.DB, subject, notebook.id, limitsOf(c.env).retentionDays);
-    return json({ notebook: await ownedNotebook(c.env.DB, subject, notebook.id) });
+    return json({ notebook: await reread(c, notebook.id) });
   });
 
   api.delete("/notebooks/:id", async (c) => {
-    const { subject, notebook } = await owned(c);
+    const { subject, notebook } = await owned(c, { ownerOnly: true });
     await deleteNotebook(c.env, subject, notebook.id);
     return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
   });
@@ -144,7 +161,59 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
   api.post("/notebooks/:id/keep", async (c) => {
     const { subject, notebook } = await owned(c);
     await touchNotebook(c.env.DB, subject, notebook.id, limitsOf(c.env).retentionDays);
-    return json({ notebook: await ownedNotebook(c.env.DB, subject, notebook.id) });
+    return json({ notebook: await reread(c, notebook.id) });
+  });
+
+  // ---- Sharing ----
+
+  api.get("/notebooks/:id/sharing", async (c) => {
+    const { notebook } = await owned(c, { ownerOnly: true });
+    const [members, invites] = await Promise.all([listMembers(c.env.DB, notebook.id), listInvites(c.env.DB, notebook.id)]);
+    return json({ members, invites, limits: SHARING_LIMITS });
+  });
+
+  api.post("/notebooks/:id/invites", async (c) => {
+    const { subject, notebook } = await owned(c, { ownerOnly: true });
+    const body = await readJson(c.req.raw, 16 * 1024);
+    const label = cleanTitle(body.label, 80, "");
+    if (!label) throw new AppError("invalid_request", "Say who the invitation is for, so you can tell people apart later.", 400);
+    const token = newInviteToken();
+    const now = Date.now();
+    await deleteExpiredInvites(c.env.DB, now);
+    const invite = await createInvite(c.env.DB, { ownerSubject: subject, notebookId: notebook.id, label, token, now });
+    if (!invite) throw new AppError("limit_reached", `A notebook can be shared with ${SHARING_LIMITS.members} people and have ${SHARING_LIMITS.invites} unused invitations. Remove one to make room.`, 409);
+    return json({ invite, token }, 201);
+  });
+
+  api.delete("/notebooks/:id/invites/:iid", async (c) => {
+    const { notebook } = await owned(c, { ownerOnly: true });
+    if (!(await revokeInvite(c.env.DB, notebook.id, sourceId(c, "iid")))) throw notFound();
+    return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
+  });
+
+  api.delete("/notebooks/:id/members/:mid", async (c) => {
+    const { notebook } = await owned(c, { ownerOnly: true });
+    if (!(await removeMember(c.env.DB, notebook.id, sourceId(c, "mid")))) throw notFound();
+    return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
+  });
+
+  /** A member leaves a notebook shared with them (the owner deletes instead). */
+  api.delete("/notebooks/:id/membership", async (c) => {
+    const { notebook, role } = await owned(c);
+    if (role === "owner") throw new AppError("invalid_request", "You own this notebook. Delete it instead of leaving.", 400);
+    await leaveNotebook(c.env.DB, notebook.id, c.get("caller").subject);
+    return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
+  });
+
+  api.post("/invites/redeem", async (c) => {
+    const body = await readJson(c.req.raw, 4096);
+    const token = typeof body.token === "string" ? body.token : "";
+    const gone = () => new AppError("invite_invalid", "This invitation link has already been used, was withdrawn, or has expired. Ask for a new one.", 404);
+    if (!INVITE_TOKEN.test(token)) throw gone();
+    const result = await redeemInvite(c.env.DB, token, c.get("caller").subject);
+    if (!result.ok && result.reason === "full") throw new AppError("limit_reached", `This notebook is already shared with ${SHARING_LIMITS.members} people.`, 409);
+    if (!result.ok) throw gone();
+    return json({ notebook: await reread(c, result.notebookId) });
   });
 
   // ---- Sources ----
@@ -222,7 +291,7 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
 
   api.put("/notebooks/:id/sources/:sid/original", async (c) => {
     const l = limitsOf(c.env);
-    const { subject, notebook, stub } = await owned(c);
+    const { subject, notebook, stub, role } = await owned(c);
     const sid = sourceId(c);
     const type = (c.req.header("content-type") ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
     const kind = ORIGINAL_TYPES[type];
@@ -236,7 +305,7 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
     // Hold the bytes first (atomically, in D1) so concurrent uploads cannot together pass the limit.
     const reservation = crypto.randomUUID();
     const reserved = await reserveUpload(c.env.DB, { id: reservation, subject, notebookId: notebook.id, bytes: length, limit: l.storedBytes, now: Date.now() });
-    if (!reserved) throw new AppError("limit_reached", "Your stored files have reached 500 MB. Delete a notebook or source to make room.", 409);
+    if (!reserved) throw new AppError("limit_reached", role === "owner" ? "Your stored files have reached 500 MB. Delete a notebook or source to make room." : "The notebook owner's stored files have reached 500 MB, so nothing more can be added.", 409);
     const key = await originalKey(subject, notebook.id, sid);
     let source: Awaited<ReturnType<typeof stub.setOriginal>>;
     try {
@@ -352,36 +421,36 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
   // ---- Threads and chat ----
 
   api.get("/notebooks/:id/threads", async (c) => {
-    const { stub } = await owned(c);
-    return json({ threads: await stub.listThreads() });
+    const { stub, viewer } = await owned(c);
+    return json({ threads: await stub.listThreads(viewer) });
   });
 
   api.post("/notebooks/:id/threads", async (c) => {
-    const { stub } = await owned(c);
+    const { stub, viewer } = await owned(c);
     const body = await readJson(c.req.raw, 16 * 1024);
-    return json({ thread: await stub.createThread(cleanTitle(body.title, 200, "New conversation")) }, 201);
+    return json({ thread: await stub.createThread(cleanTitle(body.title, 200, "New conversation"), viewer) }, 201);
   });
 
   api.delete("/notebooks/:id/threads/:tid", async (c) => {
-    const { stub } = await owned(c);
+    const { stub, viewer } = await owned(c);
     const tid = sourceId(c, "tid");
-    if (!(await stub.hasThread(tid))) throw notFound();
+    if (!(await stub.hasThread(tid, viewer))) throw notFound();
     await stub.deleteThread(tid);
     return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
   });
 
   api.get("/notebooks/:id/threads/:tid/messages", async (c) => {
-    const { stub } = await owned(c);
+    const { stub, viewer } = await owned(c);
     const tid = sourceId(c, "tid");
-    if (!(await stub.hasThread(tid))) throw notFound();
+    if (!(await stub.hasThread(tid, viewer))) throw notFound();
     return json({ messages: await stub.messages(tid) });
   });
 
   api.post("/notebooks/:id/threads/:tid/messages", async (c) => {
     const l = limitsOf(c.env);
-    const { subject, notebook, stub } = await owned(c);
+    const { subject, notebook, stub, viewer } = await owned(c);
     const tid = sourceId(c, "tid");
-    if (!(await stub.hasThread(tid))) throw notFound();
+    if (!(await stub.hasThread(tid, viewer))) throw notFound();
     const body = await readJson(c.req.raw, 64 * 1024);
     const content = validQuestion(body.content);
     const sourceIds = optionalSourceIds(body.sourceIds);

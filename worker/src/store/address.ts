@@ -1,5 +1,5 @@
-// The ONLY place that turns (subject, notebookId) into a Durable Object stub. Because the object
-// name starts with the verified subject, a request can only ever address objects under its caller.
+// The ONLY place that turns (subject, notebookId) into a Durable Object stub. The subject is always
+// the notebook OWNER's, read from the D1 row after the caller's access (owner or member) is checked.
 import type { Env } from "../env";
 
 export function notebookStub(env: Env, subject: string, notebookId: string) {

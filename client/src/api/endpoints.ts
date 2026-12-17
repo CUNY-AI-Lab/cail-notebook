@@ -1,5 +1,5 @@
 // Typed wrappers for the routes in worker/src/routes/api.ts.
-import type { Artifact, ArtifactKind, JobState, Message, ModelsResponse, Note, NotebookSummary, SourceKind, SourceSummary, TextWindow, Thread } from "../../../shared/types";
+import type { Artifact, ArtifactKind, JobState, Message, ModelsResponse, Note, NotebookInvite, NotebookMember, NotebookSummary, SourceKind, SourceSummary, TextWindow, Thread } from "../../../shared/types";
 import { api } from "./client";
 
 export interface Limits {
@@ -38,12 +38,19 @@ export const endpoints = {
   quota: (signal?: AbortSignal) => api.get<QuotaSnapshot>("/quota", signal ? { signal } : {}),
   models: () => api.get<ModelsResponse>("/models"),
 
-  listNotebooks: () => api.get<{ notebooks: NotebookSummary[]; limits: Limits }>("/notebooks"),
+  listNotebooks: () => api.get<{ notebooks: NotebookSummary[]; shared: NotebookSummary[]; limits: Limits }>("/notebooks"),
   createNotebook: (title: string) => api.post<{ notebook: NotebookSummary }>("/notebooks", { title }),
   getNotebook: (id: string) => api.get<{ notebook: NotebookSummary; sources: SourceSummary[]; threads: Thread[] }>(nb(id)),
   renameNotebook: (id: string, title: string) => api.patch<{ notebook: NotebookSummary }>(nb(id), { title }),
   deleteNotebook: (id: string) => api.del(nb(id)),
   keepNotebook: (id: string) => api.post<{ notebook: NotebookSummary }>(`${nb(id)}/keep`, {}),
+
+  sharing: (id: string) => api.get<{ members: NotebookMember[]; invites: NotebookInvite[]; limits: { members: number; invites: number; inviteDays: number } }>(`${nb(id)}/sharing`),
+  createInvite: (id: string, label: string) => api.post<{ invite: NotebookInvite; token: string }>(`${nb(id)}/invites`, { label }),
+  revokeInvite: (id: string, iid: string) => api.del(`${nb(id)}/invites/${iid}`),
+  removeMember: (id: string, mid: string) => api.del(`${nb(id)}/members/${mid}`),
+  leaveNotebook: (id: string) => api.del(`${nb(id)}/membership`),
+  redeemInvite: (token: string) => api.post<{ notebook: NotebookSummary }>("/invites/redeem", { token }),
 
   listSources: (id: string) => api.get<{ sources: SourceSummary[] }>(`${nb(id)}/sources`),
   addSource: (id: string, source: NewSource) => api.post<{ source: SourceSummary }>(`${nb(id)}/sources`, source),

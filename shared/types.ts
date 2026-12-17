@@ -44,6 +44,27 @@ export interface NotebookSummary {
   created_at: number;
   last_active_at: number;
   delete_after: number;
+  /** "owner" for the caller's own notebooks; "member" for one shared with them. */
+  role: NotebookRole;
+  /** People the notebook is shared with (not counting the owner). */
+  member_count: number;
+}
+
+export type NotebookRole = "owner" | "member";
+
+/** Someone a notebook is shared with, as its owner sees them: the name they gave the invitation. */
+export interface NotebookMember {
+  id: string;
+  label: string;
+  joined_at: number;
+}
+
+/** An invitation link not yet opened. The link itself is shown once, when it is made. */
+export interface NotebookInvite {
+  id: string;
+  label: string;
+  created_at: number;
+  expires_at: number;
 }
 
 export interface Citation {

@@ -82,6 +82,12 @@ interface VectorCache {
   matrix: Int8Array;
 }
 
+/** Who is asking for conversations: a hash of their subject, and whether they own the notebook. */
+export interface ThreadViewer {
+  author: string;
+  owner: boolean;
+}
+
 const PASSAGE_ID = /^S(\d{1,4})\.(\d{1,6})$/u;
 
 export class NotebookStore extends DurableObject {
@@ -548,18 +554,26 @@ export class NotebookStore extends DurableObject {
 
   // ---- Threads and messages ----
 
-  async listThreads(): Promise<Thread[]> {
-    return this.sql.exec("SELECT id, title, created_at FROM threads ORDER BY created_at DESC").toArray().map((row) => ({ id: String(row.id), title: String(row.title), created_at: Number(row.created_at) }));
+  /**
+   * The conversations one person can see: their own, plus, for the owner, those from before
+   * sharing (author NULL). Conversations are private to the person who started them.
+   */
+  async listThreads(viewer: ThreadViewer): Promise<Thread[]> {
+    return this.sql
+      .exec("SELECT id, title, created_at FROM threads WHERE author = ? OR (author IS NULL AND ? = 1) ORDER BY created_at DESC", viewer.author, viewer.owner ? 1 : 0)
+      .toArray()
+      .map((row) => ({ id: String(row.id), title: String(row.title), created_at: Number(row.created_at) }));
   }
 
-  async createThread(title: string): Promise<Thread> {
+  async createThread(title: string, viewer: ThreadViewer): Promise<Thread> {
     const thread = { id: crypto.randomUUID(), title, created_at: Date.now() };
-    this.sql.exec("INSERT INTO threads (id, title, created_at) VALUES (?, ?, ?)", thread.id, thread.title, thread.created_at);
+    this.sql.exec("INSERT INTO threads (id, title, created_at, author) VALUES (?, ?, ?, ?)", thread.id, thread.title, thread.created_at, viewer.author);
     return thread;
   }
 
-  async hasThread(id: string): Promise<boolean> {
-    return this.sql.exec("SELECT 1 FROM threads WHERE id = ?", id).toArray().length > 0;
+  /** True only when the conversation exists and is the viewer's: someone else's is "not found". */
+  async hasThread(id: string, viewer: ThreadViewer): Promise<boolean> {
+    return this.sql.exec("SELECT 1 FROM threads WHERE id = ? AND (author = ? OR (author IS NULL AND ? = 1))", id, viewer.author, viewer.owner ? 1 : 0).toArray().length > 0;
   }
 
   async renameThread(id: string, title: string): Promise<void> {
