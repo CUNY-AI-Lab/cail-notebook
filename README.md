@@ -1,0 +1,78 @@
+# CAIL Notebook
+
+A CUNY AI Lab research notebook: add your own sources (PDFs, Word files, web pages, pasted text,
+transcripts), ask questions and get answers that cite the passages they rest on, and turn the
+sources into summaries, study guides, FAQs, timelines and quizzes. Every citation opens the source
+at the cited passage.
+
+It is an unlisted beta for CUNY AI Lab members, behind CUNY Login, at
+`https://tools.ailab.gc.cuny.edu/notebook/`.
+
+## What is stored, and for how long
+
+Notebooks, the text of their sources, their search index, conversations, notes and saved outputs
+are stored in the CUNY AI Lab's Cloudflare account (one Durable Object per notebook, with an index in
+D1). Uploaded PDF and Word originals are kept in R2 so the viewer can show the original page. A
+notebook is deleted, with everything in it, 180 days after it was last used; the page warns 30 days
+ahead and offers Keep. Deleting a source or a notebook deletes it at once.
+
+Questions and passages are sent through the CUNY AI Lab Gateway to the model the person picks; the
+person's own Gateway allowance pays for every call. Operational logs carry request IDs, route
+templates, status codes, durations and counts only: never a question, a title, source text, a web
+address or the person's identity.
+
+**Do not add student work or identifiable research data.**
+
+## How it works
+
+- `worker/src/index.ts`: a Hono Worker reached only through CAIL Doorway's `NOTEBOOK` service
+  binding (no route, no workers.dev address). Each request carries two identity assertions, one for
+  this tool (`cail:notebook`) and one for the Gateway (`cail:gateway`); both are verified with
+  `@cuny-ai-lab/cail-identity`. Writes must come from `https://tools.ailab.gc.cuny.edu`.
+- `worker/src/store/NotebookStore.ts`: one SQLite Durable Object per notebook, named from the
+  verified subject and the notebook ID (`worker/src/store/address.ts` is the only place that maps
+  them), holding sources, passages, int8 embeddings, an FTS5 index, threads, notes and outputs.
+- Ingestion happens in the browser (pdf.js, mammoth); the Worker splits text into passages of
+  about 120 tokens and embeds them with `bge-m3` through the Gateway in resumable steps. Scanned
+  pages are read by a vision model after the person confirms.
+- Retrieval: vector scan plus BM25 (FTS5) fused by reciprocal rank, with neighbouring passages.
+- Chat (`worker/src/chat.ts`): small notebooks are read whole; larger ones go through at most four
+  rounds of `search`/`read_passages` tool calls before a streamed answer. The model cites passage
+  IDs (`[S2.14]`); the Worker keeps only IDs it supplied that turn and turns them into numbered
+  citation chips.
+- Studio outputs (`worker/src/artifacts/`): one JSON-mode call validated against a schema; an output
+  with too few valid citations is refused.
+- The Gateway is reached only through the `GATEWAY` service binding (`GatewayInternal`).
+
+## Develop
+
+Node 24.7 or later.
+
+```bash
+npm ci
+npm run check   # types, logging rule, release config, worker + client tests, build, dry-run deploy
+npm run dev     # http://127.0.0.1:8787/notebook/ with a test identity issuer and a scripted Gateway
+npm run e2e     # Playwright + axe against `npm run dev` (needs `npx playwright install chromium`)
+```
+
+`npm run dev` runs the real Worker under `wrangler dev` behind `scripts/dev/dev-worker.ts`, a stand-in
+for Doorway that signs both identity legs. With `CAIL_API_KEY` set to a personal Gateway key, model
+calls go to the real Gateway through a local proxy that keeps the key in memory and charges its owner;
+the key is never printed or written. `npm run eval:citations` (same key) runs the citation evaluation.
+
+`docs/eval/` has the Gateway probe, the Doorway streaming check and the citation evaluation.
+
+## Release
+
+Pushing to `main` does not deploy. A release is the "Check and private release" workflow, run by
+hand for an exact `main` commit, in the `production` environment (secrets `CLOUDFLARE_API_TOKEN`,
+`CLOUDFLARE_ACCOUNT_ID`, `CAIL_IDENTITY_JWKS`). It applies D1 migrations, deploys with the commit as
+the version tag, and reads the deployment back with `scripts/verify-release.mjs --deployed`.
+
+## License
+
+GNU Affero General Public License v3.0 or later (`LICENSE`). © 2026 CUNY AI Lab.
+
+Third-party code shipped to the browser: pdf.js (Apache-2.0), mammoth (BSD-2-Clause), markdown-it
+(MIT), React (MIT). In the Worker: Mozilla Readability (Apache-2.0), linkedom (ISC), Hono (MIT), zod
+(MIT).

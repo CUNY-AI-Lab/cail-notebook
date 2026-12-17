@@ -1,0 +1,131 @@
+// API shapes shared by the Worker and the client. JSON only.
+
+export type SourceKind = "pdf" | "docx" | "text" | "url" | "transcript";
+export const SOURCE_KINDS: readonly SourceKind[] = ["pdf", "docx", "text", "url", "transcript"];
+export type SourceStatus = "received" | "ocr" | "indexing" | "ready" | "failed";
+export type JobStateName = "embedding" | "summarising" | "done";
+
+export interface JobState {
+  id: string;
+  source_id: string;
+  state: JobStateName;
+  cursor: number;
+  total: number;
+}
+
+export interface SourceSummary {
+  id: string;
+  /** Stable 1-based number, shown as S<n>; never reused in a notebook. */
+  n: number;
+  kind: SourceKind;
+  title: string;
+  origin: string | null;
+  language: string | null;
+  page_count: number;
+  char_count: number;
+  token_estimate: number;
+  status: SourceStatus;
+  status_detail: string | null;
+  included: boolean;
+  has_original: boolean;
+  original_type: string | null;
+  summary: string | null;
+  topics: string[];
+  job: JobState | null;
+  created_at: number;
+}
+
+export interface NotebookSummary {
+  id: string;
+  title: string;
+  source_count: number;
+  passage_count: number;
+  stored_bytes: number;
+  created_at: number;
+  last_active_at: number;
+  delete_after: number;
+}
+
+export interface Citation {
+  /** The chip number shown in the answer. */
+  marker: number;
+  /** Passage ID, e.g. "S3.41". */
+  id: string;
+  source_id: string;
+  source_n: number;
+  source_title: string;
+  page: string | null;
+  seq: number;
+}
+
+export interface Thread {
+  id: string;
+  title: string;
+  created_at: number;
+}
+
+export interface Message {
+  id: string;
+  thread_id: string;
+  role: "user" | "assistant";
+  /** Assistant content carries [[cite:n]] chips and [[nosource]] marks. */
+  content: string;
+  citations: Citation[];
+  model: string | null;
+  sources_used: string | null;
+  created_at: number;
+}
+
+export interface Note {
+  id: string;
+  title: string;
+  body: string;
+  updated_at: number;
+}
+
+export type ArtifactKind = "summary" | "study_guide" | "faq" | "timeline" | "quiz";
+export const ARTIFACT_KINDS: readonly ArtifactKind[] = ["summary", "study_guide", "faq", "timeline", "quiz"];
+
+export interface Artifact {
+  id: string;
+  kind: ArtifactKind;
+  title: string;
+  /** Validated JSON for the kind; every leaf item carries `citations` (chip numbers). */
+  body: unknown;
+  citations: Citation[];
+  model: string | null;
+  /** "whole" when every passage was read, "summaries" when summaries plus searched passages were. */
+  mode: "whole" | "summaries";
+  created_at: number;
+}
+
+export interface TextWindow {
+  source_id: string;
+  page_count: number;
+  from: number;
+  to: number;
+  pages: Array<{ index: number; label: string | null; start: number; end: number }>;
+  offset: number;
+  text: string;
+  passages: Array<{ seq: number; start: number; end: number }>;
+}
+
+export interface ModelOption {
+  id: string;
+  name: string;
+  recommended: boolean;
+  context_length: number | null;
+}
+
+export interface ModelsResponse {
+  models: ModelOption[];
+  default: string | null;
+}
+
+/** SSE events of a chat turn. */
+export type ChatEvent =
+  | { event: "status"; data: { text: string } }
+  | { event: "delta"; data: { text: string } }
+  | { event: "citations"; data: { citations: Citation[] } }
+  | { event: "done"; data: { message_id: string; user_message_id: string; uncited_count: number; dropped_citations: number; mode: "whole" | "search"; sources_read: string } }
+  | { event: "error"; data: { error: { code: string; message: string; request_id: string; launch?: string } } };

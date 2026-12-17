@@ -1,0 +1,1410 @@
+{
+  "date": "2026-12-17T19:29:53.351Z",
+  "model": "deepseek-v4.1-flash-1214",
+  "judge": "glm-5.3",
+  "corpora": {
+    "en": {
+      "title": "The Federalist No. 10 (Madison, 1787)",
+      "answers": [
+        {
+          "q": "How does Madison define a faction?",
+          "seconds": 1.321,
+          "error": null,
+          "mode": "whole",
+          "cited": true,
+          "no_source": false,
+          "dropped": 0,
+          "uncited_paragraphs": 0,
+          "any_key_cited": true,
+          "citations": [
+            {
+              "id": "S1.6",
+              "page": null,
+              "keyed": true,
+              "supported": true
+            }
+          ],
+          "answer": "Madison defines a faction as \"a number of citizens, whether amounting to a majority or a minority of the whole, who are united and actuated by some common impulse of passion, or of interest, adversed to the rights of other citizens, or to the permanent and aggregate interests of the community\" [[cite:1]]."
+        },
+        {
+          "q": "What are the two methods of curing the mischiefs of faction?",
+          "seconds": 1.605,
+          "error": null,
+          "mode": "whole",
+          "cited": true,
+          "no_source": false,
+          "dropped": 0,
+          "uncited_paragraphs": 0,
+          "any_key_cited": true,
+          "citations": [
+            {
+              "id": "S1.6",
+              "page": null,
+              "keyed": true,
+              "supported": true
+            },
+            {
+              "id": "S1.7",
+              "page": null,
+              "keyed": false,
+              "supported": true
+            }
+          ],
+          "answer": "Madison identifies two methods: \"the one, by removing its causes; the other, by controlling its effects\" [[cite:1]].\n\nHe also notes two ways of removing the causes—destroying liberty, which he calls \"worse than the disease,\" or giving every citizen the same opinions, passions, and interests, which he deems impracticable [[cite:1]][[cite:2]]."
+        },
+        {
+          "q": "Why does Madison reject removing the causes of faction by destroying liberty?",
+          "seconds": 1.676,
+          "error": null,
+          "mode": "whole",
+          "cited": true,
+          "no_source": false,
+          "dropped": 0,
+          "uncited_paragraphs": 0,
+          "any_key_cited": true,
+          "citations": [
+            {
+              "id": "S1.7",
+              "page": null,
+              "keyed": true,
+              "supported": true
+            }
+          ],
+          "answer": "Madison rejects destroying liberty as a remedy because it is \"worse than the disease\" [[cite:1]]. He argues that \"Liberty is to faction what air is to fire, an aliment without which it instantly expires,\" yet abolishing liberty because it nourishes faction would be as foolish as wishing for the annihilation of air because it gives fire its destructive agency [[cite:1]]. Since liberty is \"essential to political life,\" it cannot rightly be abolished on those grounds [[cite:1]]."
+        },
+        {
+          "q": "What does Madison call the most common and durable source of factions?",
+          "seconds": 1.025,
+          "error": null,
+          "mode": "whole",
+          "cited": true,
+          "no_source": false,
+          "dropped": 0,
+          "uncited_paragraphs": 0,
+          "any_key_cited": true,
+          "citations": [
+            {
+              "id": "S1.11",
+              "page": null,
+              "keyed": true,
+              "supported": true
+            }
+          ],
+          "answer": "Madison says that \"the most common and durable source of factions has been the various and unequal distribution of property\" [[cite:1]]. He adds that those who hold property and those without it have always formed distinct interests in society [[cite:1]]."
+        },
+        {
+          "q": "What are the main differences between a democracy and a republic?",
+          "seconds": 3.069,
+          "error": null,
+          "mode": "whole",
+          "cited": true,
+          "no_source": false,
+          "dropped": 0,
+          "uncited_paragraphs": 0,
+          "any_key_cited": true,
+          "citations": [
+            {
+              "id": "S1.22",
+              "page": null,
+              "keyed": true,
+              "supported": true
+            },
+            {
+              "id": "S1.20",
+              "page": null,
+              "keyed": false,
+              "supported": true
+            },
+            {
+              "id": "S1.23",
+              "page": null,
+              "keyed": false,
+              "supported": true
+            },
+            {
+              "id": "S1.24",
+              "page": null,
+              "keyed": false,
+              "supported": true
+            },
+            {
+              "id": "S1.28",
+              "page": null,
+              "keyed": true,
+              "supported": true
+            },
+            {
+              "id": "S1.29",
+              "page": null,
+              "keyed": false,
+              "supported": true
+            },
+            {
+              "id": "S1.21",
+              "page": null,
+              "keyed": false,
+              "supported": true
+            }
+          ],
+          "answer": "Madison identifies two great points of difference between a democracy and a republic: first, the delegation of government in a republic to a small number of citizens elected by the rest, and second, the greater number of citizens and greater sphere of country over which a republic may be extended [[cite:1]].\n\n- **Definition.** A pure democracy is \"a society consisting of a small number of citizens, who assemble and administer the government in person\" [[cite:2]]. A republic is a government \"in which the scheme of representation takes place\" [[cite:1]].\n- **Representation.** In a republic, the public views are passed \"through the medium of a chosen body of citizens,\" which may refine and enlarge them [[cite:3]]. Madison concedes the effect may be inverted, since men of factious tempers may win office and then betray the people's interests [[cite:4]].\n- **Size and territory.** A republic can compass a greater number of citizens and extent of territory, and this is chiefly what makes factious combinations less to be dreaded in a republic than in a democracy [[cite:5]]. Extending the sphere takes in a greater variety of parties and interests and makes it less probable that a majority will share a common motive to invade others' rights [[cite:6]].\n- **Consequences.** Pure democracies \"have ever been spectacles of turbulence and contention\" and have been incompatible with personal security and the rights of property [[cite:7]], and Madison concludes that a pure democracy \"can admit"
+        },
+        {
+          "q": "Why is a large republic better at controlling faction than a small one?",
+          "seconds": 4.846,
+          "error": null,
+          "mode": "whole",
+          "cited": true,
+          "no_source": false,
+          "dropped": 0,
+          "uncited_paragraphs": 3,
+          "any_key_cited": true,
+          "citations": [
+            {
+              "id": "S1.29",
+              "page": null,
+              "keyed": true,
+              "supported": true
+            },
+            {
+              "id": "S1.28",
+              "page": null,
+              "keyed": true,
+              "supported": true
+            },
+            {
+              "id": "S1.30",
+              "page": null,
+              "keyed": false,
+              "supported": true
+            },
+            {
+              "id": "S1.31",
+              "page": null,
+              "keyed": false,
+              "supported": true
+            },
+            {
+              "id": "S1.32",
+              "page": null,
+              "keyed": false,
+              "supported": true
+            },
+            {
+              "id": "S1.22",
+              "page": null,
+              "keyed": true,
+              "supported": true
+            },
+            {
+              "id": "S1.23",
+              "page": null,
+              "keyed": false,
+              "supported": true
+            },
+            {
+              "id": "S1.24",
+              "page": null,
+              "keyed": false,
+              "supported": false
+            },
+            {
+              "id": "S1.26",
+              "page": null,
+              "keyed": true,
+              "supported": true
+            },
+            {
+              "id": "S1.27",
+              "page": null,
+              "keyed": false,
+              "supported": true
+            },
+            {
+              "id": "S1.33",
+              "page": null,
+              "keyed": false,
+              "supported": true
+            }
+          ],
+          "answer": "Madison's answer rests on the claim that the size of the republic itself changes how easily factions can form and act.\n\n**More parties, less chance of a common majority motive**\n\n- Extending the sphere brings in \"a greater variety of parties and interests,\" which makes it less probable that a majority of the whole will share a common motive to invade others' rights [[cite:1]].\n- In a small society, there are fewer distinct parties and interests, so a majority of the same party is found more often, and such a majority can more easily \"concert and execute their plans of oppression\" [[cite:2]].\n\n**Factions are harder to coordinate**\n\n- Even where a common motive exists, it is harder for everyone who feels it to discover their own strength and act in unison [[cite:1]].\n- Where purposes are unjust or dishonorable, communication is checked by distrust \"in proportion to the number whose concurrence is necessary\" [[cite:1]].\n- The advantage of a republic over a democracy in controlling faction is therefore also enjoyed by a large over a small republic, and by the Union over the States composing it [[cite:3]].\n- The greater variety of parties in the Union increases security against any one party outnumbering and oppressing the rest, and the extent of the Union offers \"the most palpable advantage\" against an unjust majority concerting its secret wishes [[cite:4]].\n- A factious leader may \"kindle a flame\" in a particular State but cannot spread a general conflagration through the others"
+        },
+        {
+          "q": "Why can a pure democracy not cure the mischiefs of faction?",
+          "seconds": 1.969,
+          "error": null,
+          "mode": "whole",
+          "cited": true,
+          "no_source": false,
+          "dropped": 0,
+          "uncited_paragraphs": 0,
+          "any_key_cited": true,
+          "citations": [
+            {
+              "id": "S1.20",
+              "page": null,
+              "keyed": true,
+              "supported": true
+            },
+            {
+              "id": "S1.21",
+              "page": null,
+              "keyed": true,
+              "supported": true
+            },
+            {
+              "id": "S1.22",
+              "page": null,
+              "keyed": true,
+              "supported": true
+            }
+          ],
+          "answer": "A pure democracy cannot cure the mischiefs of faction because, in a society of citizens who \"assemble and administer the government in person,\" a common passion or interest will in almost every case be felt by a majority of the whole [[cite:1]]. The form of government itself produces communication and concert among them, and there is nothing to check the inducements to sacrifice the weaker party or an obnoxious individual [[cite:1]].\n\nMadison adds that such democracies \"have ever been spectacles of turbulence and contention,\" have been found incompatible with personal security and the rights of property, and have generally been as short in their lives as they have been violent in their deaths [[cite:2]]. He also notes that theoretic politicians erred in supposing that perfect equality in political rights would equalize possessions, opinions, and passions [[cite:2]].\n\nThe remedy lies instead in a republic, meaning a government in which the scheme of representation takes place [[cite:3]]."
+        },
+        {
+          "q": "What does Madison say about men being judges in their own cause?",
+          "seconds": 2.242,
+          "error": null,
+          "mode": "whole",
+          "cited": true,
+          "no_source": false,
+          "dropped": 0,
+          "uncited_paragraphs": 0,
+          "any_key_cited": true,
+          "citations": [
+            {
+              "id": "S1.13",
+              "page": null,
+              "keyed": true,
+              "supported": true
+            },
+            {
+              "id": "S1.14",
+              "page": null,
+              "keyed": false,
+              "supported": true
+            },
+            {
+              "id": "S1.15",
+              "page": null,
+              "keyed": false,
+              "supported": true
+            }
+          ],
+          "answer": "Madison says that no man is allowed to be a judge in his own cause, because his interest would certainly bias his judgment and might well corrupt his integrity [[cite:1]]. He argues that by equal or greater reason a body of men is unfit to be both judges and parties at the same time [[cite:1]].\n\nHe applies this to legislation: many of the most important legislative acts are judicial determinations concerning the rights of large bodies of citizens, and the different classes of legislators are advocates and parties to the causes they determine [[cite:1]].\n\nHe then gives examples:\n\n- **Private debts:** creditors are parties on one side and debtors on the other, yet the parties themselves must be the judges, so \"the most powerful faction must be expected to prevail\" [[cite:2]].\n- **Encouraging domestic manufactures** through restrictions on foreign ones would be decided differently by the landed and manufacturing classes, \"probably by neither with a sole regard to justice and the public good\" [[cite:2]].\n- **Apportionment of taxes** seems to require the most exact impartiality, yet gives the greatest temptation to a predominant party to trample on justice — \"Every shilling with which they overburden the inferior number, is a shilling saved to their own pockets\" [[cite:3]]."
+        },
+        {
+          "q": "Can enlightened statesmen be relied on to adjust clashing interests?",
+          "seconds": 1.407,
+          "error": null,
+          "mode": "whole",
+          "cited": true,
+          "no_source": false,
+          "dropped": 0,
+          "uncited_paragraphs": 0,
+          "any_key_cited": true,
+          "citations": [
+            {
+              "id": "S1.15",
+              "page": null,
+              "keyed": true,
+              "supported": true
+            },
+            {
+              "id": "S1.16",
+              "page": null,
+              "keyed": true,
+              "supported": true
+            }
+          ],
+          "answer": "No. Madison says \"it is in vain to say that enlightened statesmen will be able to adjust these clashing interests, and render them all subservient to the public good\" [[cite:1]], because \"Enlightened statesmen will not always be at the helm\" [[cite:2]]. Nor can such an adjustment always be made at all without weighing \"indirect and remote considerations, which will rarely prevail over the immediate interest which one party may find in disregarding the rights of another or the good of the whole\" [[cite:2]].\n\nHis conclusion is that \"the CAUSES of faction cannot be removed, and that relief is only to be sought in the means of controlling its EFFECTS\" [[cite:2]]."
+        },
+        {
+          "q": "How is a faction that is less than a majority dealt with?",
+          "seconds": 5.844,
+          "error": null,
+          "mode": "whole",
+          "cited": true,
+          "no_source": false,
+          "dropped": 0,
+          "uncited_paragraphs": 0,
+          "any_key_cited": true,
+          "citations": [
+            {
+              "id": "S1.17",
+              "page": null,
+              "keyed": true,
+              "supported": true
+            }
+          ],
+          "answer": "A faction that is less than a majority is dealt with by the republican principle, which lets the majority defeat its \"sinister views by regular vote\" [[cite:1]]. Such a minority faction may clog the administration or convulse society, but it cannot \"execute and mask its violence under the forms of the Constitution\" [[cite:1]]."
+        }
+      ],
+      "source": {
+        "status": "ready",
+        "token_estimate": 4528,
+        "summary": true,
+        "topics": 5
+      }
+    },
+    "es": {
+      "title": "Nuestra América (José Martí, 1891)",
+      "answers": [
+        {
+          "q": "¿Qué cree el aldeano vanidoso, según Martí?",
+          "seconds": 1.485,
+          "error": null,
+          "mode": "whole",
+          "cited": true,
+          "no_source": false,
+          "dropped": 0,
+          "uncited_paragraphs": 0,
+          "any_key_cited": true,
+          "citations": [
+            {
+              "id": "S1.1",
+              "page": null,
+              "keyed": true,
+              "supported": true
+            }
+          ],
+          "answer": "Según Martí, el aldeano vanidoso cree que el mundo entero es su aldea, y le basta con quedar de alcalde, mortificar al rival que le quitó la novia o ver crecer sus ahorros en la alcancía para dar por bueno el orden universal [[cite:1]]."
+        },
+        {
+          "q": "¿Qué valen más que las trincheras de piedra?",
+          "seconds": 0.942,
+          "error": null,
+          "mode": "whole",
+          "cited": true,
+          "no_source": false,
+          "dropped": 0,
+          "uncited_paragraphs": 0,
+          "any_key_cited": true,
+          "citations": [
+            {
+              "id": "S1.2",
+              "page": null,
+              "keyed": true,
+              "supported": true
+            }
+          ],
+          "answer": "Valen más las trincheras de ideas: «Trincheras de ideas valen más que trincheras de piedra» [[cite:1]]."
+        },
+        {
+          "q": "¿Cómo debe ser el buen gobernante en América?",
+          "seconds": 3.478,
+          "error": null,
+          "mode": "whole",
+          "cited": true,
+          "no_source": false,
+          "dropped": 0,
+          "uncited_paragraphs": 1,
+          "any_key_cited": true,
+          "citations": [
+            {
+              "id": "S1.10",
+              "page": null,
+              "keyed": true,
+              "supported": true
+            },
+            {
+              "id": "S1.11",
+              "page": null,
+              "keyed": true,
+              "supported": true
+            },
+            {
+              "id": "S1.13",
+              "page": null,
+              "keyed": false,
+              "supported": true
+            },
+            {
+              "id": "S1.16",
+              "page": null,
+              "keyed": false,
+              "supported": true
+            },
+            {
+              "id": "S1.9",
+              "page": null,
+              "keyed": false,
+              "supported": true
+            },
+            {
+              "id": "S1.21",
+              "page": null,
+              "keyed": false,
+              "supported": true
+            },
+            {
+              "id": "S1.30",
+              "page": null,
+              "keyed": false,
+              "supported": true
+            },
+            {
+              "id": "S1.35",
+              "page": null,
+              "keyed": false,
+              "supported": true
+            }
+          ],
+          "answer": "Según el texto, el buen gobernante en América «no es el que sabe cómo se gobierna el alemán o el francés, sino el que sabe con que elementos está hecho su país», y sabe cómo guiarlos en conjunto para llegar, mediante métodos e instituciones nacidas del propio país, a un estado en el que cada hombre se conoce y se ejerce, y todos disfrutan de la abundancia que la naturaleza puso para todos [[cite:1]].\n\nA esto se añaden varias ideas del texto:\n\n- El gobierno debe nacer del país: su espíritu debe ser el del país y su forma debe avenirse a la constitución propia del país; el gobierno no es más que el equilibrio de los elementos naturales del país [[cite:2]].\n- «Gobernante, en un pueblo nuevo, quiere decir creador» [[cite:3]].\n- En pueblos compuestos de elementos cultos e incultos, los incultos gobernarán allí donde los cultos no aprendan el arte del gobierno [[cite:3]].\n- Conocer el país y gobernarlo conforme al conocimiento es el único modo de librarlo de tiranías; conocer es resolver [[cite:4]].\n- La incapacidad no está en el país naciente, sino en quienes quieren regir pueblos originales con leyes heredadas de los Estados Unidos o de Francia [[cite:5]].\n- La razón que debe servir de base al gobierno es «la razón de todos en las cosas de todos», y no la razón universitaria de unos sobre la razón campestre de otros [[cite:6]].\n- Los estadistas naturales surgen del estudio directo de la naturaleza: «Leen para aplicar, pero no para copiar» [[cite:7]].\n- Hay que dar a los pueblos «"
+        },
+        {
+          "q": "¿Qué propone Martí sobre la universidad y la enseñanza de la historia?",
+          "seconds": 2.849,
+          "error": null,
+          "mode": "whole",
+          "cited": true,
+          "no_source": false,
+          "dropped": 0,
+          "uncited_paragraphs": 0,
+          "any_key_cited": true,
+          "citations": [
+            {
+              "id": "S1.16",
+              "page": null,
+              "keyed": true,
+              "supported": true
+            },
+            {
+              "id": "S1.13",
+              "page": null,
+              "keyed": false,
+              "supported": true
+            },
+            {
+              "id": "S1.14",
+              "page": null,
+              "keyed": false,
+              "supported": true
+            }
+          ],
+          "answer": "Según *Nuestra América*, la universidad europea «ha de ceder a la universidad americana», y la historia de América, «de los incas a acá», debe enseñarse en detalle, aunque no se enseñe la de los arcontes de Grecia [[cite:1]]. Añade que «Nuestra Grecia es preferible a la Grecia que no es nuestra» [[cite:1]].\n\nMartí pregunta cómo pueden salir los gobernantes de las universidades si no hay en América universidad donde se enseñe lo rudimentario del arte de gobierno, es decir, el análisis de los elementos peculiares de los pueblos americanos [[cite:2]]. Sostiene además que el premio de los certámenes no debe ser para la mejor oda, sino para el mejor estudio de los factores del país en que se vive, y que ese estudio debe llevarse adelante en el periódico, la cátedra y la academia [[cite:3]].\n\nEn la misma línea, afirma que los políticos nacionales han de reemplazar a los exóticos: «Injértese en nuestras repúblicas el mundo; pero el tronco ha de ser el de nuestras repúblicas» [[cite:1]]."
+        },
+        {
+          "q": "¿Qué dice Martí sobre el odio de razas?",
+          "seconds": 1.935,
+          "error": null,
+          "mode": "whole",
+          "cited": true,
+          "no_source": false,
+          "dropped": 0,
+          "uncited_paragraphs": 0,
+          "any_key_cited": true,
+          "citations": [
+            {
+              "id": "S1.35",
+              "page": null,
+              "keyed": true,
+              "supported": true
+            },
+            {
+              "id": "S1.36",
+              "page": null,
+              "keyed": false,
+              "supported": true
+            }
+          ],
+          "answer": "Martí niega que exista el odio de razas: \"No hay odio de razas, porque no hay razas\" [[cite:1]]. Afirma que los pensadores que \"enhebran y recalientan las razas de librería\" no encuentran tales razas en la Naturaleza, donde resalta \"la identidad universal del hombre\" [[cite:1]].\n\nAñade que el alma \"emana, igual y eterna, de los cuerpos diversos en forma y en color\" [[cite:2]], y que \"Peca contra la Humanidad el que fomente y propague la oposición y el odio de las razas\" [[cite:2]].\n\nNo obstante, advierte que en la cercanía de pueblos diversos se condensan caracteres peculiares que, en períodos de desorden interno, \"pudieran... trocarse en amenaza grave para las tierras vecinas, aisladas y débiles\" [[cite:2]]."
+        },
+        {
+          "q": "¿Qué peligro representa el vecino formidable?",
+          "seconds": 2.575,
+          "error": null,
+          "mode": "whole",
+          "cited": true,
+          "no_source": false,
+          "dropped": 0,
+          "uncited_paragraphs": 0,
+          "any_key_cited": true,
+          "citations": [
+            {
+              "id": "S1.34",
+              "page": null,
+              "keyed": true,
+              "supported": true
+            },
+            {
+              "id": "S1.32",
+              "page": null,
+              "keyed": false,
+              "supported": true
+            },
+            {
+              "id": "S1.33",
+              "page": null,
+              "keyed": false,
+              "supported": true
+            },
+            {
+              "id": "S1.37",
+              "page": null,
+              "keyed": false,
+              "supported": false
+            }
+          ],
+          "answer": "En *Nuestra América*, el «vecino formidable» es el peligro mayor de nuestra América, y ese peligro consiste precisamente en su **desdén**: el vecino no la conoce [[cite:1]]. Por ignorancia llegaría tal vez a poner en ella la codicia, mientras que, por el respeto, luego que la conociese, sacaría de ella las manos [[cite:1]].\n\nMartí enmarca ese peligro como algo que «no le viene de sí» a nuestra América, sino «de la diferencia de orígenes, métodos e intereses entre los dos factores continentales», y lo sitúa en «la hora próxima» en que se acerque «un pueblo emprendedor y pujante que la desconoce y la desdeña» [[cite:2]].\n\nDe ahí que el deber urgente sea enseñarse como es, y que el vecino la conozca pronto, «para que no la desdeñe» [[cite:1]]. Aun así, el texto señala que su «decoro de república» le pone un freno ante los pueblos atentos del Universo [[cite:3]], y advierte contra suponer en el «pueblo rubio del continente» una maldad ingénita y fatal, pues el problema puede resolverse con el estudio oportuno y la unión del alma continental [[cite:4]]."
+        },
+        {
+          "q": "¿Cómo deben relacionarse nuestras repúblicas con el resto del mundo?",
+          "seconds": 3.505,
+          "error": null,
+          "mode": "whole",
+          "cited": true,
+          "no_source": false,
+          "dropped": 0,
+          "uncited_paragraphs": 0,
+          "any_key_cited": true,
+          "citations": [
+            {
+              "id": "S1.11",
+              "page": null,
+              "keyed": false,
+              "supported": true
+            },
+            {
+              "id": "S1.9",
+              "page": null,
+              "keyed": false,
+              "supported": true
+            },
+            {
+              "id": "S1.16",
+              "page": null,
+              "keyed": true,
+              "supported": true
+            },
+            {
+              "id": "S1.27",
+              "page": null,
+              "keyed": false,
+              "supported": true
+            },
+            {
+              "id": "S1.30",
+              "page": null,
+              "keyed": false,
+              "supported": false
+            },
+            {
+              "id": "S1.34",
+              "page": null,
+              "keyed": false,
+              "supported": true
+            },
+            {
+              "id": "S1.35",
+              "page": null,
+              "keyed": false,
+              "supported": false
+            },
+            {
+              "id": "S1.36",
+              "page": null,
+              "keyed": false,
+              "supported": false
+            },
+            {
+              "id": "S1.37",
+              "page": null,
+              "keyed": false,
+              "supported": true
+            },
+            {
+              "id": "S1.29",
+              "page": null,
+              "keyed": false,
+              "supported": false
+            }
+          ],
+          "answer": "Según *Nuestra América*, la relación debe partir del conocimiento propio y de la soberanía, no de la imitación. El gobierno ha de nacer del país y avenirse a su constitución propia [[cite:1]], porque la incapacidad no está en el país naciente sino en quienes quieren regirlo con leyes heredadas de los Estados Unidos o de Francia [[cite:2]].\n\nSobre la apertura al mundo, Martí escribe: \"Injértese en nuestras repúblicas el mundo; pero el tronco ha de ser el de nuestras repúblicas\" [[cite:3]]. Y añade que la salvación está en crear, no en imitar [[cite:4]], y que los estadistas naturales \"Leen para aplicar, pero no para copiar\" [[cite:5]].\n\nFrente a las potencias, el deber urgente es enseñarse como se es, una en alma e intento [[cite:6]]. El mayor peligro es el desdén del vecino formidable que no la conoce, y por eso urge que la conozca pronto, para que no la desdeñe [[cite:6]]; con el respeto, luego de conocerla, sacaría de ella las manos [[cite:7]]. También rechaza el odio de razas: \"No hay odio de razas, porque no hay razas\" [[cite:7]], y condena a quien fomente la oposición y el odio racial [[cite:8]].\n\nAdemás, llama a la unión tácita y urgente del alma continental para resolver el problema con el estudio oportuno [[cite:9]], y describe la estrategia como política: los pueblos han de vivir criticándose, \"pero con un solo pecho y una sola mente\" [[cite:10]]."
+        },
+        {
+          "q": "What does Martí say about imported books and the natural man?",
+          "seconds": 2.928,
+          "error": null,
+          "mode": "whole",
+          "cited": true,
+          "no_source": false,
+          "dropped": 0,
+          "uncited_paragraphs": 0,
+          "any_key_cited": true,
+          "citations": [
+            {
+              "id": "S1.11",
+              "page": null,
+              "keyed": true,
+              "supported": true
+            },
+            {
+              "id": "S1.26",
+              "page": null,
+              "keyed": false,
+              "supported": true
+            },
+            {
+              "id": "S1.15",
+              "page": null,
+              "keyed": true,
+              "supported": true
+            },
+            {
+              "id": "S1.12",
+              "page": null,
+              "keyed": true,
+              "supported": true
+            }
+          ],
+          "answer": "Martí says that \"el libro importado ha sido vencido en América por el hombre natural\" [[cite:1]]. He frames this as a victory of natural men over artificial bookmen: \"Los hombres naturales han vencido a los letrados artificiales\" [[cite:1]]. He insists this is not a battle between civilization and barbarism but \"entre la falsa erudición y la naturaleza\" [[cite:1]].\n\nHe adds that \"Ni el libro europeo, ni el libro yanqui, daban la clave del enigma hispanoamericano\" [[cite:2]], and that the natural man rises up to tear down \"la justicia acumulada de los libros\" when it is not administered according to the country's evident needs [[cite:3]].\n\nAs for the natural man himself, Martí describes him as good, respecting and rewarding superior intelligence as long as it does not abuse his submission or offend him by disregarding him [[cite:4]]. He also says the natural man, indignant and strong, overthrows that accumulated book justice [[cite:3]]."
+        },
+        {
+          "q": "Who has defeated the artificial men of letters, according to the essay?",
+          "seconds": 1.301,
+          "error": null,
+          "mode": "whole",
+          "cited": true,
+          "no_source": false,
+          "dropped": 0,
+          "uncited_paragraphs": 0,
+          "any_key_cited": true,
+          "citations": [
+            {
+              "id": "S1.11",
+              "page": null,
+              "keyed": true,
+              "supported": true
+            }
+          ],
+          "answer": "According to the essay, the natural men have defeated the artificial men of letters: \"Los hombres naturales han vencido a los letrados artificiales\" [[cite:1]]. Alongside this, the autochthonous mestizo has defeated the exotic criollo [[cite:1]]."
+        },
+        {
+          "q": "¿Con qué imagen termina el ensayo?",
+          "seconds": 0.996,
+          "error": null,
+          "mode": "whole",
+          "cited": true,
+          "no_source": false,
+          "dropped": 0,
+          "uncited_paragraphs": 0,
+          "any_key_cited": true,
+          "citations": [
+            {
+              "id": "S1.38",
+              "page": null,
+              "keyed": true,
+              "supported": true
+            }
+          ],
+          "answer": "El ensayo termina con la imagen de la América nueva: el Gran Semí, sentado en el lomo del cóndor, riega «del Bravo a Magallanes» la semilla de la América nueva por las naciones románticas del continente y por las islas dolorosas del mar [[cite:1]]."
+        }
+      ],
+      "source": {
+        "status": "ready",
+        "token_estimate": 5283,
+        "summary": true,
+        "topics": 5
+      }
+    },
+    "ocr": {
+      "title": "The Souls of Black Folk (W. E. B. Du Bois, 1903), 216 scanned pages read by OCR",
+      "answers": [
+        {
+          "q": "What does Du Bois mean by double-consciousness?",
+          "seconds": 6.34,
+          "error": null,
+          "mode": "search",
+          "cited": true,
+          "no_source": false,
+          "dropped": 0,
+          "uncited_paragraphs": 0,
+          "any_key_cited": true,
+          "citations": [
+            {
+              "id": "S1.16",
+              "page": "4",
+              "keyed": true,
+              "supported": true
+            },
+            {
+              "id": "S1.17",
+              "page": "4",
+              "keyed": false,
+              "supported": true
+            },
+            {
+              "id": "S1.18",
+              "page": "4",
+              "keyed": false,
+              "supported": false
+            },
+            {
+              "id": "S1.22",
+              "page": "5",
+              "keyed": false,
+              "supported": true
+            },
+            {
+              "id": "S1.611",
+              "page": "171",
+              "keyed": false,
+              "supported": false
+            },
+            {
+              "id": "S1.612",
+              "page": "171",
+              "keyed": false,
+              "supported": false
+            }
+          ],
+          "answer": "In \"Of Our Spiritual Strivings,\" Du Bois names double-consciousness as \"this sense of always looking at one's self through the eyes of others, of measuring one's soul by the tape of a world that looks on in amused contempt and pity\" [[cite:1]]. He sets it in a world that \"yields him no true self-consciousness, but only lets him see himself through the revelation of the other world\" [[cite:1]].\n\n**The \"twoness.\"** He describes it as a felt division: \"an American, a Negro; two souls, two thoughts, two unreconciled strivings; two warring ideals in one dark body, whose dogged strength alone keeps it from being torn asunder\" [[cite:2]].\n\n**What it drives him toward.** The history of the American Negro, he writes, is the history of \"this longing to attain self-conscious manhood, to merge his double self into a better and truer self\" — and in that merging he wishes \"neither of the older selves to be lost\" [[cite:2]]. He would not \"Africanize America,\" nor \"bleach his Negro soul in a flood of white Americanism,\" but simply wishes \"to make it possible for a man to be both a Negro and an American, without being cursed and spit upon by his fellows\" [[cite:2]][[cite:3]].\n\n**Its cost.** Du Bois speaks of \"this waste of double aims, this seeking to satisfy two unreconciled ideals,\" which he says has \"wrought sad havoc with the courage and faith and deeds of ten thousand thousand people\" [[cite:4]]. Elsewhere he returns to the same split as \"the double life every American Negro must live, a"
+        },
+        {
+          "q": "What does Du Bois call the problem of the twentieth century?",
+          "seconds": 4.189,
+          "error": null,
+          "mode": "search",
+          "cited": true,
+          "no_source": false,
+          "dropped": 0,
+          "uncited_paragraphs": 1,
+          "any_key_cited": true,
+          "citations": [
+            {
+              "id": "S1.4",
+              "page": "1",
+              "keyed": false,
+              "supported": true
+            },
+            {
+              "id": "S1.46",
+              "page": "12",
+              "keyed": true,
+              "supported": true
+            },
+            {
+              "id": "S1.132",
+              "page": "37",
+              "keyed": true,
+              "supported": true
+            }
+          ],
+          "answer": "Du Bois calls it **the problem of the color line**.\n\n- In the Forethought he writes that \"the problem of the Twentieth Century is the problem of the color line.\" [[cite:1]]\n- In \"Of the Dawn of Freedom\" he expands on this, defining it as \"the relation of the darker to the lighter races of men in Asia and Africa, in America and the islands of the sea.\" [[cite:2]]\n- He repeats the formulation at the close of that same essay: \"The problem of the Twentieth Century is the problem of the color-line.\" [[cite:3]]"
+        },
+        {
+          "q": "What name does Du Bois give to Booker T. Washington's program of 1895?",
+          "seconds": 4.271,
+          "error": null,
+          "mode": "search",
+          "cited": true,
+          "no_source": false,
+          "dropped": 0,
+          "uncited_paragraphs": 0,
+          "any_key_cited": true,
+          "citations": [
+            {
+              "id": "S1.137",
+              "page": "39",
+              "keyed": true,
+              "supported": true
+            },
+            {
+              "id": "S1.138",
+              "page": "39",
+              "keyed": false,
+              "supported": true
+            },
+            {
+              "id": "S1.135",
+              "page": "38",
+              "keyed": false,
+              "supported": true
+            }
+          ],
+          "answer": "Du Bois calls it the **\"Atlanta Compromise\"** — the word spoken at Atlanta ten years after Tuskegee was founded: \"In all things purely social we can be as separate as the five fingers, and yet one as the hand in all things essential to mutual progress.\" [[cite:1]] He calls it \"by all odds the most notable thing in Mr. Washington's career,\" noting that radicals read it as a complete surrender of the demand for civil and political equality while conservatives took it as a working basis for mutual understanding [[cite:1]][[cite:2]].\n\nHe describes Washington's programme more broadly as \"industrial education, conciliation of the South, and submission and silence as to civil and political rights\" [[cite:3]]."
+        },
+        {
+          "q": "What was the full name of the Freedmen's Bureau?",
+          "seconds": 5.246,
+          "error": null,
+          "mode": "search",
+          "cited": true,
+          "no_source": false,
+          "dropped": 0,
+          "uncited_paragraphs": 0,
+          "any_key_cited": true,
+          "citations": [
+            {
+              "id": "S1.70",
+              "page": "18",
+              "keyed": true,
+              "supported": true
+            },
+            {
+              "id": "S1.71",
+              "page": "19",
+              "keyed": true,
+              "supported": true
+            },
+            {
+              "id": "S1.77",
+              "page": "21",
+              "keyed": false,
+              "supported": false
+            },
+            {
+              "id": "S1.89",
+              "page": "25",
+              "keyed": false,
+              "supported": true
+            }
+          ],
+          "answer": "The full name was the **Bureau of Refugees, Freedmen, and Abandoned Lands**, established in the War Department by the act of 1865 [[cite:1]].\n\nDu Bois notes that this compromise measure was \"a hasty bit of legislation, vague and uncertain in outline,\" creating a Bureau to last \"to continue during the present War of Rebellion, and for one year thereafter,\" charged with \"the supervision and management of all abandoned lands and the control of all subjects relating to refugees and freedmen\" [[cite:2]]. Its head was a Commissioner appointed by the President and Senate, and it was Oliver Howard who was appointed on May 12, 1865 [[cite:3]]. The act of 1866 later gave the Bureau \"its final form\" [[cite:4]]."
+        },
+        {
+          "q": "What became of the promise of forty acres and a mule?",
+          "seconds": 6.42,
+          "error": null,
+          "mode": "search",
+          "cited": true,
+          "no_source": false,
+          "dropped": 0,
+          "uncited_paragraphs": 2,
+          "any_key_cited": true,
+          "citations": [
+            {
+              "id": "S1.105",
+              "page": "30",
+              "keyed": true,
+              "supported": true
+            },
+            {
+              "id": "S1.81",
+              "page": "22",
+              "keyed": false,
+              "supported": true
+            },
+            {
+              "id": "S1.72",
+              "page": "19",
+              "keyed": false,
+              "supported": true
+            },
+            {
+              "id": "S1.104",
+              "page": "30",
+              "keyed": false,
+              "supported": true
+            },
+            {
+              "id": "S1.89",
+              "page": "25",
+              "keyed": false,
+              "supported": true
+            },
+            {
+              "id": "S1.117",
+              "page": "33",
+              "keyed": false,
+              "supported": true
+            },
+            {
+              "id": "S1.118",
+              "page": "33",
+              "keyed": false,
+              "supported": false
+            },
+            {
+              "id": "S1.106",
+              "page": "30",
+              "keyed": false,
+              "supported": true
+            },
+            {
+              "id": "S1.447",
+              "page": "123",
+              "keyed": false,
+              "supported": false
+            },
+            {
+              "id": "S1.386",
+              "page": "106",
+              "keyed": false,
+              "supported": true
+            },
+            {
+              "id": "S1.384",
+              "page": "105",
+              "keyed": false,
+              "supported": false
+            }
+          ],
+          "answer": "**The promise was, in most cases, never kept.**\n\nDu Bois writes that the \"vision of 'forty acres and a mule'—the righteous and reasonable ambition to become a landholder, which the nation had all but categorically promised the freedmen—was destined in most cases to bitter disappointment\" [[cite:1]]. He fixes the moment of loss to when the Commissioner of the Freedmen's Bureau went to South Carolina and told \"the weeping freedmen, after their years of toil, that their land was not theirs, that there was a mistake—somewhere\" [[cite:1]].\n\n**Why it collapsed**\n\n- Congress had appropriated nothing, and \"no sooner did the proclamations of general amnesty appear than the eight hundred thousand acres of abandoned lands in the hands of the Freedmen's Bureau melted quickly away\" [[cite:2]].\n- The original Bureau legislation had placed abandoned property in its hands \"for eventual lease and sale to ex-slaves in forty-acre parcels\" [[cite:3]].\n- In practice, the Bureau was \"from the first handicapped and at last absolutely checked\" in establishing Negroes as peasant proprietors; abandoned lands were only leased while the Bureau held them, and public lands were opened to \"the very few freedmen who had tools and capital\" [[cite:4]].\n- The act of 1866 authorized only \"the sale of certain forfeited lands to freedmen on nominal terms\" [[cite:5]].\n- Du Bois's summary verdict on the Bureau: it \"failed ... to carry out to any considerable extent its implied promises to furnish the freedmen with "
+        },
+        {
+          "q": "Who was Josie, and what did she want?",
+          "seconds": 5.691,
+          "error": null,
+          "mode": "search",
+          "cited": true,
+          "no_source": false,
+          "dropped": 0,
+          "uncited_paragraphs": 0,
+          "any_key_cited": true,
+          "citations": [
+            {
+              "id": "S1.196",
+              "page": "54",
+              "keyed": true,
+              "supported": true
+            },
+            {
+              "id": "S1.194",
+              "page": "53",
+              "keyed": true,
+              "supported": true
+            },
+            {
+              "id": "S1.195",
+              "page": "54",
+              "keyed": true,
+              "supported": true
+            },
+            {
+              "id": "S1.201",
+              "page": "55",
+              "keyed": true,
+              "supported": true
+            },
+            {
+              "id": "S1.210",
+              "page": "58",
+              "keyed": true,
+              "supported": true
+            },
+            {
+              "id": "S1.219",
+              "page": "60",
+              "keyed": true,
+              "supported": true
+            },
+            {
+              "id": "S1.217",
+              "page": "60",
+              "keyed": true,
+              "supported": true
+            },
+            {
+              "id": "S1.231",
+              "page": "64",
+              "keyed": true,
+              "supported": true
+            }
+          ],
+          "answer": "**Josie** is the young woman at the centre of the chapter \"Of the Meaning of Progress,\" in the Tennessee hill country where Du Bois taught school [[cite:1]][[cite:2]].\n\n- **Who she was:** Josie was the daughter of a quiet farmer and a strong, bustling mother, one of a crowd of children in a four-room cottage below the brow of the hill [[cite:3]][[cite:1]]. Du Bois describes her as \"the centre of the family: always busy at service, or at home, or berry-picking,\" a little nervous and inclined to scold like her mother yet faithful like her father, with \"the shadow of an unconscious moral heroism\" about her [[cite:1]].\n- **What she wanted:** She \"longed to learn\" and told Du Bois anxiously that the community wanted a school over the hill, since only once since the war had a teacher been there [[cite:2]]. The longing \"to be a student in the great school at Nashville\" hovered over her \"like a star\" amid her work and worry, and she studied doggedly [[cite:4]]. Her mother said Josie \"longed to go away to school,\" but that it \"looked like\" they never could get far enough ahead to let her [[cite:5]].\n- **How it ended:** Josie toiled a year in Nashville to bring back ninety dollars to furnish the family's new house [[cite:6]]. When her younger sister Lizzie \"bestowed herself on the tempter, and brought home a nameless child,\" Josie \"shivered and worked on, with the vision of schooldays all fled\" — and after another woman married, she \"crept to her mother like a hurt child, and slept—and"
+        },
+        {
+          "q": "Why does Du Bois compare Atlanta to Atalanta?",
+          "seconds": 8.866,
+          "error": null,
+          "mode": "search",
+          "cited": true,
+          "no_source": false,
+          "dropped": 0,
+          "uncited_paragraphs": 5,
+          "any_key_cited": true,
+          "citations": [
+            {
+              "id": "S1.237",
+              "page": "65",
+              "keyed": true,
+              "supported": true
+            },
+            {
+              "id": "S1.238",
+              "page": "65",
+              "keyed": true,
+              "supported": true
+            },
+            {
+              "id": "S1.239",
+              "page": "65",
+              "keyed": true,
+              "supported": true
+            },
+            {
+              "id": "S1.242",
+              "page": "66",
+              "keyed": true,
+              "supported": true
+            },
+            {
+              "id": "S1.243",
+              "page": "66",
+              "keyed": false,
+              "supported": true
+            },
+            {
+              "id": "S1.241",
+              "page": "66",
+              "keyed": true,
+              "supported": true
+            },
+            {
+              "id": "S1.248",
+              "page": "68",
+              "keyed": true,
+              "supported": true
+            },
+            {
+              "id": "S1.249",
+              "page": "68",
+              "keyed": true,
+              "supported": true
+            },
+            {
+              "id": "S1.245",
+              "page": "67",
+              "keyed": true,
+              "supported": true
+            },
+            {
+              "id": "S1.261",
+              "page": "72",
+              "keyed": true,
+              "supported": true
+            },
+            {
+              "id": "S1.268",
+              "page": "73",
+              "keyed": true,
+              "supported": true
+            }
+          ],
+          "answer": "Du Bois uses the Greek myth of Atalanta as an allegory for Atlanta — and for the whole South — in the essay \"Of the Wings of Atalanta.\"\n\n**The myth he invokes**\n\nHe retells the story of \"swarthy Atalanta, tall and wild,\" who would marry only the man who could out-race her, and of \"the wily Hippomenes\" who laid \"three apples of gold in the way\" [[cite:1]]. She paused over the first apple, hovered over the second, lingered over the third — and was caught, so that \"the blazing passion of their love profaned the sanctuary of Love, and they were cursed\" [[cite:1]]. Du Bois then says flatly: \"If Atlanta be not named for Atalanta, she ought to have been\" [[cite:2]].\n\n**Why the comparison: the danger of gold as the goal**\n\nThe parallel is a warning about mistaking wealth for the end of striving. Greed of gold \"led to defile the temple of Love,\" and in \"the race of life\" men sink \"from the high and generous ideals of youth to the gambler's code of the Bourse\" [[cite:2]]. Du Bois asks whether \"the Gospel of Work\" is \"befouled by the Gospel of Pay,\" and whether \"the aim of man is not rightly to be rich\" [[cite:2]]. So the danger is \"lest Atlanta, stooping for mere gold, shall find that gold accursed\" [[cite:3]], and the \"warning is needed lest the wily Hippomenes tempt Atalanta to thinking that golden apples are the goal of racing, and not mere incidents by the way\" [[cite:4]].\n\n**Why Atlanta specifically**\n\n- The city's race began from hard ground: \"a fearful wilderness lay about the f"
+        },
+        {
+          "q": "When did the Fisk Jubilee Singers begin their pilgrimage, and what did they sing?",
+          "seconds": 4.844,
+          "error": null,
+          "mode": "search",
+          "cited": true,
+          "no_source": false,
+          "dropped": 0,
+          "uncited_paragraphs": 0,
+          "any_key_cited": true,
+          "citations": [
+            {
+              "id": "S1.760",
+              "page": "208",
+              "keyed": true,
+              "supported": true
+            },
+            {
+              "id": "S1.759",
+              "page": "208",
+              "keyed": false,
+              "supported": true
+            },
+            {
+              "id": "S1.758",
+              "page": "207",
+              "keyed": true,
+              "supported": true
+            },
+            {
+              "id": "S1.761",
+              "page": "208",
+              "keyed": false,
+              "supported": true
+            },
+            {
+              "id": "S1.766",
+              "page": "209",
+              "keyed": false,
+              "supported": true
+            },
+            {
+              "id": "S1.768",
+              "page": "210",
+              "keyed": false,
+              "supported": false
+            },
+            {
+              "id": "S1.769",
+              "page": "210",
+              "keyed": false,
+              "supported": true
+            }
+          ],
+          "answer": "**When they began:** In 1871 the pilgrimage of the Fisk Jubilee Singers began [[cite:1]]. The group traced its origin to George L. White, a blacksmith's son and Freedmen's Bureau worker at Nashville who formed a Sunday-school class of Black children in 1866 and sang with them and taught them to sing [[cite:2]]. When the pilgrimage started, they rode north to Cincinnati — \"four half-clothed black boys and five girl-women,\" led by a man with a cause and a purpose [[cite:1]]. They stopped at Wilberforce, the oldest of Negro schools, where a black bishop blessed them, then went on \"fighting cold and starvation, shut out of hotels, and cheerfully sneered at,\" until a burst of applause at the Congregational Council at Oberlin revealed them to the world [[cite:1]].\n\n**What they sang:** They sang the slave songs — the \"Jubilee songs\" — \"so deeply into the world's heart that it can never wholly forget them again\" [[cite:3]]. Their songs conquered until they sang across the land and across the sea, before Queen and Kaiser, in Scotland and Ireland, Holland and Switzerland, and in seven years they brought back a hundred and fifty thousand dollars to found Fisk University [[cite:4]].\n\nThe chapter does not attach a set repertoire to the Singers' tour itself; the \"ten master songs\" Du Bois lists — including \"Nobody knows the trouble I've seen,\" \"Swing low, sweet chariot,\" \"Roll, Jordan, roll,\" and \"Steal away\" — are presented as the characteristic Negro folk-songs of the Sorrow Songs chapte"
+        },
+        {
+          "q": "Who was Alexander Crummell?",
+          "seconds": 7.936,
+          "error": null,
+          "mode": "search",
+          "cited": true,
+          "no_source": false,
+          "dropped": 0,
+          "uncited_paragraphs": 1,
+          "any_key_cited": true,
+          "citations": [
+            {
+              "id": "S1.649",
+              "page": "180",
+              "keyed": true,
+              "supported": true
+            },
+            {
+              "id": "S1.650",
+              "page": "180",
+              "keyed": true,
+              "supported": true
+            },
+            {
+              "id": "S1.651",
+              "page": "181",
+              "keyed": false,
+              "supported": false
+            },
+            {
+              "id": "S1.652",
+              "page": "181",
+              "keyed": false,
+              "supported": true
+            },
+            {
+              "id": "S1.660",
+              "page": "183",
+              "keyed": false,
+              "supported": false
+            },
+            {
+              "id": "S1.661",
+              "page": "183",
+              "keyed": false,
+              "supported": true
+            },
+            {
+              "id": "S1.666",
+              "page": "185",
+              "keyed": false,
+              "supported": false
+            },
+            {
+              "id": "S1.672",
+              "page": "186",
+              "keyed": true,
+              "supported": true
+            },
+            {
+              "id": "S1.676",
+              "page": "187",
+              "keyed": true,
+              "supported": true
+            },
+            {
+              "id": "S1.677",
+              "page": "187",
+              "keyed": false,
+              "supported": true
+            },
+            {
+              "id": "S1.678",
+              "page": "187",
+              "keyed": false,
+              "supported": true
+            },
+            {
+              "id": "S1.681",
+              "page": "188",
+              "keyed": true,
+              "supported": true
+            },
+            {
+              "id": "S1.682",
+              "page": "188",
+              "keyed": false,
+              "supported": true
+            },
+            {
+              "id": "S1.683",
+              "page": "189",
+              "keyed": false,
+              "supported": true
+            },
+            {
+              "id": "S1.684",
+              "page": "189",
+              "keyed": true,
+              "supported": true
+            },
+            {
+              "id": "S1.685",
+              "page": "189",
+              "keyed": false,
+              "supported": false
+            },
+            {
+              "id": "S1.157",
+              "page": "44",
+              "keyed": true,
+              "supported": true
+            }
+          ],
+          "answer": "Du Bois devotes a whole chapter of *The Souls of Black Folk* to him — Chapter XII, \"Of Alexander Crummell\" — calling it \"the story of a human heart\" [[cite:1]].\n\n**Who he was in the book's account**\n\n- Du Bois first met him at a Wilberforce commencement season and describes him as \"Tall, frail, and black,\" with \"simple dignity and an unmistakable air of good breeding\" and \"his calm courtesy, the sweetness of his strength\" [[cite:2]][[cite:3]].\n- He was born \"with the Missouri Compromise\" and died amid the echoes of the Spanish-American War battles at Manila and El Caney, after \"Fourscore years\" spent \"within the Veil\" [[cite:4]].\n- He felt called to the Episcopal priesthood, but the General Theological Seminary refused him because he was a Negro [[cite:5]][[cite:6]]; he was eventually ordained, and in 1842 stood in his own chapel in Providence as \"a priest of the Church\" [[cite:7]].\n- When the congregation dwindled he went to Philadelphia, where Bishop Onderdonk offered to receive him only on condition that \"no Negro priest can sit in my church convention, and no Negro church must ask for representation there\"; Crummell answered, \"I will never enter your diocese on such terms\" [[cite:8]][[cite:9]].\n- He then labored in his father's chapel in New York \"in poverty and starvation,\" went to England as \"a beggar with outstretched hands,\" and took his degree at Queen's College, Cambridge, in '53 [[cite:10]].\n- Afterwards he turned toward Africa, spending long years there [[cite:11]"
+        },
+        {
+          "q": "What does Du Bois describe in Dougherty County, Georgia?",
+          "seconds": 8.237,
+          "error": null,
+          "mode": "search",
+          "cited": true,
+          "no_source": false,
+          "dropped": 0,
+          "uncited_paragraphs": 1,
+          "any_key_cited": true,
+          "citations": [
+            {
+              "id": "S1.369",
+              "page": "101",
+              "keyed": true,
+              "supported": true
+            },
+            {
+              "id": "S1.342",
+              "page": "94",
+              "keyed": true,
+              "supported": true
+            },
+            {
+              "id": "S1.343",
+              "page": "94",
+              "keyed": true,
+              "supported": true
+            },
+            {
+              "id": "S1.344",
+              "page": "94",
+              "keyed": false,
+              "supported": false
+            },
+            {
+              "id": "S1.417",
+              "page": "114",
+              "keyed": true,
+              "supported": true
+            },
+            {
+              "id": "S1.416",
+              "page": "114",
+              "keyed": true,
+              "supported": true
+            },
+            {
+              "id": "S1.418",
+              "page": "114",
+              "keyed": false,
+              "supported": true
+            },
+            {
+              "id": "S1.383",
+              "page": "105",
+              "keyed": false,
+              "supported": true
+            },
+            {
+              "id": "S1.483",
+              "page": "133",
+              "keyed": true,
+              "supported": true
+            },
+            {
+              "id": "S1.484",
+              "page": "133",
+              "keyed": true,
+              "supported": true
+            },
+            {
+              "id": "S1.419",
+              "page": "115",
+              "keyed": true,
+              "supported": true
+            },
+            {
+              "id": "S1.420",
+              "page": "115",
+              "keyed": false,
+              "supported": true
+            },
+            {
+              "id": "S1.423",
+              "page": "116",
+              "keyed": true,
+              "supported": true
+            },
+            {
+              "id": "S1.477",
+              "page": "131",
+              "keyed": false,
+              "supported": true
+            },
+            {
+              "id": "S1.390",
+              "page": "107",
+              "keyed": false,
+              "supported": false
+            },
+            {
+              "id": "S1.391",
+              "page": "107",
+              "keyed": true,
+              "supported": true
+            },
+            {
+              "id": "S1.469",
+              "page": "129",
+              "keyed": true,
+              "supported": true
+            },
+            {
+              "id": "S1.495",
+              "page": "136",
+              "keyed": false,
+              "supported": true
+            }
+          ],
+          "answer": "**Dougherty County, Georgia** is Du Bois's case study of the Black Belt — the \"Egypt of the Confederacy,\" a rich land whose people are poor.\n\n**The land and its history**\n- Dougherty lies at the west end of the Black Belt of Georgia, with Albany as its county-seat on the Flint River; Du Bois places it \"two hundred miles south of Atlanta, two hundred miles west of the Atlantic, and one hundred miles north of the Great Gulf\" [[cite:1]][[cite:2]].\n- It was Creek land ceded to Georgia by treaty after Andrew Jackson's 1814 campaign; after the panic of 1837 planters poured in and \"here the corner-stone of the Cotton Kingdom was laid\" [[cite:3]][[cite:4]].\n- In 1860 the county had six thousand slaves worth at least two and a half millions of dollars, and farms estimated at three millions; by 1870 farms were valued at less than two millions [[cite:5]].\n- In 1890 it held ten thousand Negroes and two thousand whites [[cite:6]].\n\n**Debt and the cotton economy**\n- \"The country is rich, yet the people are poor,\" and \"The keynote of the Black Belt is debt\" — the inability of the mass of the population to make income cover expense [[cite:6]].\n- Falling cotton prices, from about fourteen cents a pound in 1860 to four cents in 1898, involved the cotton-belt's owners in debt [[cite:7]].\n- \"a pall of debt hangs over the beautiful land\": merchants owe wholesalers, planters owe merchants, tenants owe planters [[cite:8]].\n- Du Bois compares the county's metayers to Arthur Young's Italy and pre-Rev"
+        }
+      ],
+      "ocr": {
+        "pages": 216,
+        "mean_word_recall": 0.99960431989975,
+        "truncated": 0,
+        "seconds": 362
+      },
+      "source": {
+        "status": "ready",
+        "token_estimate": 99678,
+        "summary": true,
+        "topics": 5
+      }
+    }
+  },
+  "summary": {
+    "answers": 30,
+    "answers_with_valid_citation": 30,
+    "answers_citing_key_passage": 30,
+    "citations": 155,
+    "citations_containing_key": 75,
+    "citations_supported": 135,
+    "citations_unjudged": 0,
+    "dropped_ids": 0,
+    "errors": 0,
+    "gateway_calls": 643,
+    "gateway_errors": 0,
+    "spend_microdollars_estimated": 430633
+  }
+}

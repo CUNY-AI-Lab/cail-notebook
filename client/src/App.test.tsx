@@ -1,0 +1,170 @@
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Citation, Message, NotebookSummary, SourceSummary } from "../../shared/types";
+import { App } from "./App";
+import { AnswerView } from "./chat/AnswerView";
+import { QuotaChip } from "./components/Shell";
+
+const DAY = 86_400_000;
+const now = Date.now();
+const notebook = (over: Partial<NotebookSummary> = {}): NotebookSummary => ({
+  id: "nb-1", title: "HIST 210", source_count: 2, passage_count: 40, stored_bytes: 0, created_at: now - 100 * DAY, last_active_at: now - 160 * DAY, delete_after: now + 20 * DAY, ...over,
+});
+const source = (over: Partial<SourceSummary> = {}): SourceSummary => ({
+  id: "src-1", n: 1, kind: "pdf", title: "Smith 2019", origin: null, language: null, page_count: 12, char_count: 1000, token_estimate: 250, status: "ready",
+  status_detail: null, included: true, has_original: true, original_type: "application/pdf", summary: "A history of the flood.", topics: ["floods"], job: null, created_at: now, ...over,
+});
+const citation: Citation = { marker: 1, id: "S1.4", source_id: "src-1", source_n: 1, source_title: "Smith 2019", page: "7", seq: 4 };
+
+const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json" } });
+
+function mockApi(routes: Record<string, (init?: RequestInit) => Response>) {
+  const calls: Array<{ method: string; url: string; body?: unknown }> = [];
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = init?.method ?? "GET";
+    calls.push({ method, url, ...(typeof init?.body === "string" ? { body: JSON.parse(init.body) } : {}) });
+    const key = `${method} ${url.replace(/\?.*$/u, "")}`;
+    const handler = routes[key];
+    if (!handler) return json({ error: { code: "not_found", message: `No route ${key}`, request_id: "r" } }, 404);
+    return handler(init);
+  }));
+  return calls;
+}
+
+const base = {
+  "GET /notebook/api/quota": () => json({ limit: 10_000_000, estimated_used: 6_580_000, estimated_remaining: 3_420_000, used_percent: 65.8, remaining_percent: 34.2, window_seconds: 30 * 86_400, calculated_at: now }),
+  "GET /notebook/api/models": () => json({ models: [{ id: "m-1", name: "Model One", recommended: true, context_length: 1000 }], default: "m-1" }),
+  "GET /notebook/api/notebooks": () => json({ notebooks: [notebook()], limits: { notebooks: 25, sources: 50, retention_days: 180, retention_warn_days: 30, stored_bytes: 0 } }),
+};
+
+beforeEach(() => {
+  history.replaceState(null, "", "/notebook/");
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe("shell and notebook list", () => {
+  it("shows the logo, Beta tag, allowance in dollars, model picker, storage statement and footer", async () => {
+    mockApi(base);
+    render(<App />);
+    expect(screen.getByRole("img", { name: "CUNY AI Lab" })).toBeTruthy();
+    expect(screen.getByText("Beta")).toBeTruthy();
+    expect(await screen.findByText("$3.42 of $10.00 left this month")).toBeTruthy();
+    const picker = screen.getByLabelText("Model") as HTMLSelectElement;
+    await waitFor(() => expect(within(picker).getByRole("option", { name: /^Model One/u })).toBeTruthy());
+    expect(await screen.findByRole("link", { name: "HIST 210" })).toBeTruthy();
+    expect(screen.getByText(/Do not add student work or identifiable research data/u)).toBeTruthy();
+    expect(screen.getByText(/Will be deleted on/u)).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Report a problem" }).getAttribute("href")).toBe("https://tools.ailab.gc.cuny.edu/help/projects/support/issues/new?topic=other");
+    expect(screen.getByRole("link", { name: "GNU AGPL v3" }).getAttribute("href")).toBe("https://github.com/CUNY-AI-Lab/cail-notebook");
+  });
+
+  it("Keep resets the retention clock", async () => {
+    const calls = mockApi({ ...base, "POST /notebook/api/notebooks/nb-1/keep": () => json({ notebook: notebook({ delete_after: now + 180 * DAY }) }) });
+    render(<App />);
+    await screen.findByRole("link", { name: "HIST 210" });
+    const keep = await screen.findByRole("button", { name: "Keep HIST 210" });
+    await userEvent.click(keep);
+    await waitFor(() => expect(screen.queryByText(/Will be deleted on/u)).toBeNull());
+    expect(calls.some((c) => c.method === "POST" && c.url.endsWith("/keep"))).toBe(true);
+  });
+
+  it("remembers the model choice", async () => {
+    mockApi(base);
+    render(<App />);
+    const picker = (await screen.findByLabelText("Model")) as HTMLSelectElement;
+    await waitFor(() => expect(picker.disabled).toBe(false));
+    await userEvent.selectOptions(picker, "m-1");
+    expect(localStorage.getItem("cail-notebook-model")).toBe("m-1");
+  });
+});
+
+describe("notebook view", () => {
+  it("opens a notebook, renders stored answers with chips, and a chip opens the viewer at the passage", async () => {
+    history.replaceState(null, "", "/notebook/n/nb-1");
+    const messages: Message[] = [
+      { id: "u1", thread_id: "t1", role: "user", content: "When did it flood?", citations: [], model: null, sources_used: null, created_at: now },
+      { id: "a1", thread_id: "t1", role: "assistant", content: "It flooded in 1903 [[cite:1]].", citations: [citation], model: "m-1", sources_used: "Read the source in full", created_at: now },
+    ];
+    const calls = mockApi({
+      ...base,
+      "GET /notebook/api/notebooks/nb-1": () => json({ notebook: notebook(), sources: [source()], threads: [{ id: "t1", title: "Floods", created_at: now }] }),
+      "GET /notebook/api/notebooks/nb-1/notes": () => json({ notes: [] }),
+      "GET /notebook/api/notebooks/nb-1/artifacts": () => json({ artifacts: [] }),
+      "GET /notebook/api/notebooks/nb-1/threads/t1/messages": () => json({ messages }),
+      "GET /notebook/api/notebooks/nb-1/sources/src-1/text": () =>
+        json({ source_id: "src-1", page_count: 12, from: 5, to: 7, pages: [{ index: 6, label: "7", start: 100, end: 160 }], offset: 100, text: "Before the passage. The river flooded in 1903. After it.", passages: [{ seq: 4, start: 120, end: 146 }] }),
+    });
+    render(<App />);
+    expect(await screen.findByRole("heading", { name: "HIST 210", level: 1 })).toBeTruthy();
+    expect(screen.getByText(/This notebook will be deleted on/u)).toBeTruthy();
+    const chip = await screen.findByRole("button", { name: "Citation 1: S1 Smith 2019, page 7" });
+    expect(screen.getByText("Read the source in full")).toBeTruthy();
+    await userEvent.click(chip);
+    const dialog = await screen.findByRole("dialog", { name: "S1 · Smith 2019" });
+    const mark = await within(dialog).findByText("The river flooded in 1903.");
+    expect(mark.closest("mark")).toBeTruthy();
+    expect(within(dialog).getByText("Page 7")).toBeTruthy();
+    expect(calls.some((c) => c.url.endsWith("/sources/src-1/text?around=4"))).toBe(true);
+  });
+
+  it("streams an answer: status, deltas, citations, then the stored message", async () => {
+    history.replaceState(null, "", "/notebook/n/nb-1");
+    const stored: Message[] = [];
+    const encoder = new TextEncoder();
+    const sse = [
+      'event: status\ndata: {"text":"Searching for \\u201cflood\\u201d"}\n\n',
+      'event: citations\ndata: {"citations":[' + JSON.stringify(citation) + "]}\n\n",
+      'event: delta\ndata: {"text":"It flooded "}\n\nevent: delta\ndata: {"text":"in 1903 [[cite:1]]."}\n\n',
+      'event: done\ndata: {"message_id":"a2","user_message_id":"u2","uncited_count":0,"dropped_citations":0,"mode":"search","sources_read":"Searched 1 source"}\n\n',
+    ];
+    const calls = mockApi({
+      ...base,
+      "GET /notebook/api/notebooks/nb-1": () => json({ notebook: notebook({ delete_after: now + 170 * DAY }), sources: [source()], threads: [{ id: "t1", title: "Floods", created_at: now }] }),
+      "GET /notebook/api/notebooks/nb-1/notes": () => json({ notes: [] }),
+      "GET /notebook/api/notebooks/nb-1/artifacts": () => json({ artifacts: [] }),
+      "GET /notebook/api/notebooks/nb-1/threads/t1/messages": () => json({ messages: stored }),
+      "POST /notebook/api/notebooks/nb-1/threads/t1/messages": () => {
+        stored.push(
+          { id: "u2", thread_id: "t1", role: "user", content: "When?", citations: [], model: null, sources_used: null, created_at: now },
+          { id: "a2", thread_id: "t1", role: "assistant", content: "It flooded in 1903 [[cite:1]].", citations: [citation], model: "m-1", sources_used: "Searched 1 source", created_at: now },
+        );
+        return new Response(new ReadableStream({ start(c) { sse.forEach((s) => c.enqueue(encoder.encode(s))); c.close(); } }), { headers: { "content-type": "text/event-stream" } });
+      },
+      "POST /notebook/api/notebooks/nb-1/notes": () => json({ note: { id: "n1", title: "When?", body: "x", updated_at: now } }, 201),
+    });
+    render(<App />);
+    const box = await screen.findByLabelText("Your question");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Ask" })).toBeTruthy());
+    await userEvent.type(box, "When?{Enter}");
+    expect(await screen.findByText("Searched 1 source")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Citation 1: S1 Smith 2019, page 7" })).toBeTruthy();
+    const post = calls.find((c) => c.method === "POST" && c.url.endsWith("/threads/t1/messages"));
+    expect(post?.body).toEqual({ content: "When?" });
+
+    await userEvent.click(screen.getByRole("button", { name: "Save to notes" }));
+    await waitFor(() => expect(calls.some((c) => c.method === "POST" && c.url.endsWith("/notes"))).toBe(true));
+    const note = calls.find((c) => c.method === "POST" && c.url.endsWith("/notes"))?.body as { title: string; body: string };
+    expect(note.title).toBe("When?");
+    expect(note.body).toContain("It flooded in 1903 [S1.4].");
+  });
+});
+
+describe("pieces", () => {
+  it("QuotaChip renders microdollars as dollars", () => {
+    render(<QuotaChip quota={{ limit: 25_000_000, estimated_used: 0, estimated_remaining: 12_345_678, used_percent: 0, remaining_percent: 0, window_seconds: 31 * 86_400, calculated_at: 0 }} failed={false} />);
+    expect(screen.getByText("$12.34 of $25.00 left this month")).toBeTruthy();
+  });
+
+  it("a chip is keyboard-operable and reports its citation", async () => {
+    const onCite = vi.fn();
+    render(<AnswerView content="Claim [[cite:1]]." citations={[citation]} onCite={onCite} />);
+    const chip = screen.getByRole("button", { name: /Citation 1/u });
+    chip.focus();
+    await userEvent.keyboard("{Enter}");
+    expect(onCite).toHaveBeenCalledWith(citation);
+  });
+});

@@ -1,0 +1,90 @@
+// Typed wrappers for the routes in worker/src/routes/api.ts.
+import type { Artifact, ArtifactKind, JobState, Message, ModelsResponse, Note, NotebookSummary, SourceKind, SourceSummary, TextWindow, Thread } from "../../../shared/types";
+import { api } from "./client";
+
+export interface Limits {
+  notebooks: number;
+  sources: number;
+  retention_days: number;
+  retention_warn_days: number;
+  stored_bytes: number;
+}
+
+/** The Gateway quota snapshot (cail-client CailQuotaSnapshot); amounts are microdollars. */
+export interface QuotaSnapshot {
+  limit: number;
+  estimated_used: number;
+  estimated_remaining: number;
+  used_percent: number;
+  remaining_percent: number;
+  window_seconds: number;
+  calculated_at: number;
+  unit?: string;
+  currency?: string;
+}
+
+export interface NewSource {
+  kind: Exclude<SourceKind, "url">;
+  title: string;
+  text: string;
+  pages?: Array<[number, number, string]>;
+  language?: string;
+  origin?: string;
+}
+
+const nb = (id: string) => `/notebooks/${encodeURIComponent(id)}`;
+
+export const endpoints = {
+  quota: (signal?: AbortSignal) => api.get<QuotaSnapshot>("/quota", signal ? { signal } : {}),
+  models: () => api.get<ModelsResponse>("/models"),
+
+  listNotebooks: () => api.get<{ notebooks: NotebookSummary[]; limits: Limits }>("/notebooks"),
+  createNotebook: (title: string) => api.post<{ notebook: NotebookSummary }>("/notebooks", { title }),
+  getNotebook: (id: string) => api.get<{ notebook: NotebookSummary; sources: SourceSummary[]; threads: Thread[] }>(nb(id)),
+  renameNotebook: (id: string, title: string) => api.patch<{ notebook: NotebookSummary }>(nb(id), { title }),
+  deleteNotebook: (id: string) => api.del(nb(id)),
+  keepNotebook: (id: string) => api.post<{ notebook: NotebookSummary }>(`${nb(id)}/keep`, {}),
+
+  listSources: (id: string) => api.get<{ sources: SourceSummary[] }>(`${nb(id)}/sources`),
+  addSource: (id: string, source: NewSource) => api.post<{ source: SourceSummary }>(`${nb(id)}/sources`, source),
+  updateSource: (id: string, sid: string, patch: { title?: string; included?: boolean }) => api.patch<{ source: SourceSummary }>(`${nb(id)}/sources/${sid}`, patch),
+  deleteSource: (id: string, sid: string) => api.del(`${nb(id)}/sources/${sid}`),
+  sourceText: (id: string, sid: string, query: { around?: number; from?: number; to?: number }) => {
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(query)) if (value !== undefined) params.set(key, String(value));
+    return api.get<TextWindow>(`${nb(id)}/sources/${sid}/text?${params.toString()}`);
+  },
+  putOriginal: (id: string, sid: string, file: Blob, type: string) =>
+    api.raw("PUT", `${nb(id)}/sources/${sid}/original`, { body: file, headers: { "content-type": type } }).then((r) => r.json() as Promise<{ source: SourceSummary }>),
+  getOriginal: async (id: string, sid: string, signal?: AbortSignal) => (await api.raw("GET", `${nb(id)}/sources/${sid}/original`, signal ? { signal } : {})).arrayBuffer(),
+  /** A web page becomes a source on the server; a PDF comes back to be read here like an upload. */
+  fromUrl: async (id: string, url: string, signal?: AbortSignal): Promise<{ source: SourceSummary } | { pdf: ArrayBuffer; url: string }> => {
+    const response = await api.raw("POST", `${nb(id)}/sources/from-url`, { body: JSON.stringify({ url }), headers: { "content-type": "application/json" }, ...(signal ? { signal } : {}) });
+    if ((response.headers.get("content-type") ?? "").startsWith("application/pdf")) {
+      return { pdf: await response.arrayBuffer(), url: response.headers.get("x-notebook-source-url") ?? url };
+    }
+    return (await response.json()) as { source: SourceSummary };
+  },
+  step: (id: string, jobId: string, cursor: number, signal?: AbortSignal) =>
+    api.post<{ job: JobState; source: SourceSummary }>(`${nb(id)}/jobs/${jobId}/step`, { cursor }, signal ? { signal } : {}),
+  ocr: (image: string, languageHint: string | undefined, signal?: AbortSignal) =>
+    api.post<{ text: string; truncated: boolean; model: string }>("/ocr", { image, ...(languageHint ? { language_hint: languageHint } : {}) }, signal ? { signal } : {}),
+
+  listThreads: (id: string) => api.get<{ threads: Thread[] }>(`${nb(id)}/threads`),
+  createThread: (id: string, title?: string) => api.post<{ thread: Thread }>(`${nb(id)}/threads`, title ? { title } : {}),
+  deleteThread: (id: string, tid: string) => api.del(`${nb(id)}/threads/${tid}`),
+  messages: (id: string, tid: string) => api.get<{ messages: Message[] }>(`${nb(id)}/threads/${tid}/messages`),
+  /** Starts a chat turn; the caller reads the event stream. */
+  ask: (id: string, tid: string, body: { content: string; model?: string; sourceIds?: string[] }, signal: AbortSignal) =>
+    api.raw("POST", `${nb(id)}/threads/${tid}/messages`, { body: JSON.stringify(body), headers: { "content-type": "application/json", accept: "text/event-stream" }, signal }),
+
+  listNotes: (id: string) => api.get<{ notes: Note[] }>(`${nb(id)}/notes`),
+  createNote: (id: string, note: { title: string; body: string }) => api.post<{ note: Note }>(`${nb(id)}/notes`, note),
+  updateNote: (id: string, nid: string, note: { title: string; body: string }) => api.patch<{ note: Note }>(`${nb(id)}/notes/${nid}`, note),
+  deleteNote: (id: string, nid: string) => api.del(`${nb(id)}/notes/${nid}`),
+
+  listArtifacts: (id: string) => api.get<{ artifacts: Artifact[] }>(`${nb(id)}/artifacts`),
+  createArtifact: (id: string, body: { kind: ArtifactKind; model?: string; language?: string }, signal: AbortSignal) =>
+    api.post<{ artifact: Artifact }>(`${nb(id)}/artifacts`, body, { signal }),
+  deleteArtifact: (id: string, aid: string) => api.del(`${nb(id)}/artifacts/${aid}`),
+};

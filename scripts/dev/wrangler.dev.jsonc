@@ -1,0 +1,15 @@
+// Local development only (`npm run dev`, `npm run eval:citations`): the real Worker behind a stand-in
+// for Doorway. Local D1, R2 and Durable Objects; never deployed.
+{
+  "name": "cail-notebook-dev",
+  "main": "dev-worker.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat", "webcrypto_modern_algorithms"],
+  "workers_dev": false,
+  "assets": { "directory": "../../client/dist", "binding": "ASSETS", "run_worker_first": true, "not_found_handling": "single-page-application" },
+  "d1_databases": [{ "binding": "DB", "database_name": "cail-notebook-dev", "database_id": "00000000-0000-4000-8000-000000000000", "migrations_dir": "../../migrations" }],
+  "r2_buckets": [{ "binding": "FILES", "bucket_name": "cail-notebook-dev-files" }],
+  "durable_objects": { "bindings": [{ "name": "NOTEBOOKS", "class_name": "NotebookStore" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["NotebookStore"] }],
+  "vars": { "EMBEDDING_MODEL": "bge-m3", "OCR_MODELS": "qwen3-vl-235b-a22b-instruct,gemma-4-26b-a4b-it,dev-model" }
+}

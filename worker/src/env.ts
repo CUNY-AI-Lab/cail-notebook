@@ -1,0 +1,29 @@
+import type { NotebookStore } from "./store/NotebookStore";
+
+export interface Env {
+  ASSETS?: Fetcher;
+  /** Service binding to the Gateway Worker (cail-model-api, entrypoint GatewayInternal). */
+  GATEWAY?: Fetcher;
+  DB: D1Database;
+  FILES: R2Bucket;
+  NOTEBOOKS: DurableObjectNamespace<NotebookStore>;
+  CF_VERSION_METADATA?: { id: string; tag: string; timestamp: string };
+  /** Worker secret: Doorway's public JWKS. */
+  CAIL_IDENTITY_JWKS?: string;
+  CAIL_IDENTITY_JWKS_NEXT?: string;
+  CAIL_IDENTITY_ISSUER?: string;
+  CAIL_LOG_ENV?: string;
+  EMBEDDING_MODEL?: string;
+  OCR_MODELS?: string;
+  MAX_NOTEBOOKS?: string;
+  MAX_SOURCES?: string;
+  MAX_PASSAGES?: string;
+  MAX_STORED_BYTES?: string;
+  MAX_SOURCE_CHARS?: string;
+  MAX_JSON_BYTES?: string;
+  MAX_OCR_BYTES?: string;
+  RETENTION_DAYS?: string;
+  RETENTION_WARN_DAYS?: string;
+  WHOLE_CONTEXT_TOKENS?: string;
+  STUDIO_WHOLE_TOKENS?: string;
+}

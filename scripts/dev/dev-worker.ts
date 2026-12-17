@@ -1,0 +1,116 @@
+// Local stand-in for Doorway around the real Worker (`npm run dev`, and the citation evaluation).
+// It signs both identity legs with a throwaway test issuer, presents requests on the tools origin,
+// and gives the Worker a GATEWAY binding that is either a scripted double (default) or a forwarder
+// to a local proxy (GATEWAY_PROXY) that holds a personal Gateway key in its own memory.
+import { createTestIdentityIssuer, TEST_SUBJECTS, type TestIdentityIssuer } from "@cuny-ai-lab/cail-identity/testing";
+import { quotaSnapshotBody } from "@cuny-ai-lab/cail-client/testing";
+import worker from "../../worker/src/index";
+import type { Env } from "../../worker/src/env";
+import { APP_AUDIENCE } from "../../worker/src/identity";
+import { ORIGIN } from "../../worker/src/security";
+
+export { NotebookStore } from "../../worker/src/store/NotebookStore";
+
+interface DevEnv extends Env {
+  GATEWAY_PROXY?: string;
+  DEV_SUBJECT?: string;
+}
+
+let issuer: Promise<TestIdentityIssuer> | undefined;
+
+function vector(text: string): number[] {
+  const v: number[] = Array.from({ length: 1024 }, () => 0);
+  for (const word of text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []) {
+    let h = 2166136261;
+    for (const ch of word) h = Math.imul(h ^ (ch.codePointAt(0) ?? 0), 16777619);
+    const at = (h >>> 0) % 1024;
+    v[at] = (v[at] ?? 0) + 1;
+  }
+  if (!v.some((x) => x !== 0)) v[0] = 1;
+  const norm = Math.hypot(...v);
+  return v.map((x) => x / norm);
+}
+
+const CATALOG = {
+  object: "list",
+  data: [
+    { id: "dev-model", object: "model", name: "Local scripted model", task: "Text Generation", recommended: true, tier: "recommended", order: 1, status: "active", modality: "text", provider: "workers-ai", upstream_model: "dev", pricing_known: "catalog", streaming: true, sunset: null, capabilities: ["text-generation", "function-calling", "vision"], context_length: 131072, registry_url: null, pricing: { currency: "USD", unit: "million_tokens", input: 0, output: 0, basis: "standard" }, model_name: "dev", model_group: "dev" },
+    { id: "bge-m3", object: "model", name: "BGE M3", task: "Text Embeddings", recommended: false, tier: "advanced", order: 11, status: "active", modality: "text", provider: "workers-ai", upstream_model: "bge-m3", pricing_known: "catalog", streaming: false, sunset: null, capabilities: ["text-embedding"], context_length: null, registry_url: null, pricing: { currency: "USD", unit: "million_tokens", input: 0, output: 0, basis: "standard" }, model_name: "bge-m3", model_group: "bge" },
+  ],
+};
+
+/** The scripted Gateway: answers cite the first passages it was shown. */
+async function scripted(request: Request): Promise<Response> {
+  const path = new URL(request.url).pathname;
+  if (path === "/v1/catalog") return Response.json(CATALOG);
+  if (path === "/v1/quota") return Response.json(quotaSnapshotBody());
+  if (path === "/v1/embeddings") {
+    const { input } = (await request.json()) as { input: string[] };
+    return Response.json({ object: "list", model: "bge-m3", data: input.map((text, index) => ({ object: "embedding", index, embedding: vector(text) })) });
+  }
+  if (path === "/v1/chat/completions") {
+    const body = (await request.json()) as { stream?: boolean; response_format?: unknown; messages: Array<{ content: unknown }> };
+    const prompt = body.messages.map((m) => (typeof m.content === "string" ? m.content : "")).join("\n");
+    const ids = [...new Set([...prompt.matchAll(/<passage id="(S\d+\.\d+)"/gu)].map((m) => m[1] as string))].slice(0, 3);
+    let content: string;
+    if (body.response_format) {
+      content = prompt.startsWith("You describe one source")
+        ? JSON.stringify({ summary: "A local summary written by the scripted Gateway.", topics: ["one", "two", "three", "four", "five"] })
+        : JSON.stringify({ items: [{ question: "What is this notebook about?", answer: "Its sources.", citations: ids.slice(0, 1) }] });
+    } else {
+      content = ids.length ? `This is a scripted local answer. It cites the first passage [${ids[0]}].\n\nAnd another [${ids[1] ?? ids[0]}].` : "The sources do not say [no-source].";
+    }
+    if (!body.stream) return Response.json({ id: "dev", object: "chat.completion", choices: [{ index: 0, message: { role: "assistant", content }, finish_reason: "stop" }] });
+    const words = content.split(/(?<= )/u);
+    const stream = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        const enc = new TextEncoder();
+        for (const word of words) {
+          controller.enqueue(enc.encode(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: word }, finish_reason: null }] })}\n\n`));
+          await new Promise((r) => setTimeout(r, 30));
+        }
+        controller.enqueue(enc.encode(`data: ${JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`));
+        controller.close();
+      },
+    });
+    return new Response(stream, { headers: { "content-type": "text/event-stream" } });
+  }
+  return Response.json({ error: { code: "not_found", message: "Not found." } }, { status: 404 });
+}
+
+/** Real mode: forward to the local key-holding proxy. The test-issuer JWT is not sent on. */
+function forwarder(base: string): Fetcher {
+  return {
+    fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = new Request(input, init);
+      const url = new URL(request.url);
+      const headers = new Headers(request.headers);
+      headers.delete("x-cail-identity-jwt");
+      return fetch(`${base}${url.pathname}${url.search}`, { method: request.method, headers, body: request.body, signal: request.signal });
+    },
+  } as unknown as Fetcher;
+}
+
+export default {
+  async fetch(request: Request, env: DevEnv, ctx: ExecutionContext): Promise<Response> {
+    const iss = await (issuer ??= createTestIdentityIssuer());
+    const local = new URL(request.url);
+    const url = new URL(`${local.pathname}${local.search}`, ORIGIN);
+    if (local.pathname === "/" || local.pathname === "/launch/notebook") return Response.redirect(`${local.origin}/notebook/`, 302);
+    const subject = env.DEV_SUBJECT || TEST_SUBJECTS.alice;
+    const headers = new Headers(request.headers);
+    headers.set("x-cail-identity-jwt", await iss.mintIdentityJwt({ audience: APP_AUDIENCE, subject }));
+    headers.set("x-cail-gateway-identity-jwt", await iss.mintIdentityJwt({ audience: "cail:gateway", subject }));
+    if (request.method !== "GET" && request.method !== "HEAD") headers.set("origin", ORIGIN);
+    const forwarded = new Request(url, { method: request.method, headers, body: request.body, signal: request.signal, redirect: "manual" });
+    const gateway = env.GATEWAY_PROXY ? forwarder(env.GATEWAY_PROXY) : ({ fetch: (i: RequestInfo | URL, init?: RequestInit) => scripted(new Request(i, init)) } as unknown as Fetcher);
+    const response = await worker.fetch(forwarded, { ...env, GATEWAY: gateway, CAIL_IDENTITY_JWKS: iss.jwksJson, CAIL_IDENTITY_ISSUER: iss.issuer, CAIL_LOG_ENV: "development" }, ctx);
+    const location = response.headers.get("location");
+    if (location?.startsWith(ORIGIN)) {
+      const out = new Response(response.body, response);
+      out.headers.set("location", location.replace(ORIGIN, local.origin));
+      return out;
+    }
+    return response;
+  },
+} satisfies ExportedHandler<DevEnv>;

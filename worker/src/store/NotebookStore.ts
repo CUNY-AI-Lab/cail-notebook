@@ -1,0 +1,670 @@
+// One SQLite Durable Object per notebook (plan section 2.3). Object name: "<subject>:<notebookId>",
+// built only in store/address.ts. This class makes no network calls: the Worker embeds and calls
+// models, and hands this object text, vectors and results.
+import { DurableObject } from "cloudflare:workers";
+import type { Artifact, ArtifactKind, Citation, JobState, Message, Note, SourceKind, SourceSummary, TextWindow, Thread } from "../../../shared/types";
+import { estimateTokens, normalise, pageAt, splitPassages, type PageRange } from "../passages";
+import { DIMENSIONS, ftsQuery, fuse, normalised, topRows } from "./search";
+import { MIGRATIONS, SCHEMA_VERSION } from "./schema";
+
+/** Source text is stored in chunks: a SQLite row in a Durable Object holds at most 2 MB. */
+const TEXT_CHUNK = 200_000;
+/** Sources without a page map are shown in windows of this many characters. */
+const VIRTUAL_PAGE = 20_000;
+const EMBED_BATCH = 96;
+
+export class StoreError extends Error {
+  constructor(readonly code: string) {
+    super(code);
+    this.name = "StoreError";
+  }
+}
+
+export interface NewSource {
+  kind: SourceKind;
+  title: string;
+  origin: string | null;
+  language: string | null;
+  text: string;
+  pages: PageRange[];
+}
+
+export interface StoreLimits {
+  sources: number;
+  passages: number;
+  sourceChars: number;
+}
+
+export interface Hit {
+  /** Citable passage ID, e.g. "S3.41". */
+  id: string;
+  source_id: string;
+  source_n: number;
+  source_title: string;
+  seq: number;
+  page: string | null;
+  heading: string | null;
+  /** The hit's passage plus one neighbour on each side, for context. */
+  text: string;
+  /** The same span as separate citable passages (the hit and its neighbours), in order. */
+  passages: ContextPassage[];
+}
+
+export interface ContextPassage {
+  id: string;
+  source_n: number;
+  page: string | null;
+  text: string;
+}
+
+export interface SourceForModel {
+  id: string;
+  n: number;
+  title: string;
+  language: string | null;
+  summary: string | null;
+  topics: string[];
+  token_estimate: number;
+  status: string;
+}
+
+export interface Stats {
+  source_count: number;
+  passage_count: number;
+  stored_bytes: number;
+}
+
+type Row = Record<string, SqlStorageValue>;
+
+interface VectorCache {
+  ids: Int32Array;
+  sources: string[];
+  matrix: Int8Array;
+}
+
+const PASSAGE_ID = /^S(\d{1,4})\.(\d{1,6})$/u;
+
+export class NotebookStore extends DurableObject {
+  private sql: SqlStorage;
+  private vectors: VectorCache | null = null;
+  private texts = new Map<string, string>();
+
+  constructor(ctx: DurableObjectState, env: Cloudflare.Env) {
+    super(ctx, env);
+    this.sql = ctx.storage.sql;
+    ctx.blockConcurrencyWhile(async () => this.migrate());
+  }
+
+  private migrate(): void {
+    this.sql.exec("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)");
+    const row = this.sql.exec("SELECT value FROM meta WHERE key = 'schema_version'").toArray()[0];
+    const version = row ? Number(row.value) : 0;
+    for (let v = version; v < SCHEMA_VERSION; v++) {
+      this.ctx.storage.transactionSync(() => {
+        for (const statement of MIGRATIONS[v] ?? []) this.sql.exec(statement);
+        this.sql.exec("INSERT OR REPLACE INTO meta (key, value) VALUES ('schema_version', ?)", String(v + 1));
+      });
+    }
+  }
+
+  private meta(key: string): string | null {
+    const row = this.sql.exec("SELECT value FROM meta WHERE key = ?", key).toArray()[0];
+    return row ? String(row.value) : null;
+  }
+
+  private setMeta(key: string, value: string): void {
+    this.sql.exec("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", key, value);
+  }
+
+  /** Records the owner and the embedding model on first use. Idempotent. */
+  async init(owner: string, embeddingModel: string): Promise<{ embedding_model: string }> {
+    const existing = this.meta("owner_subject");
+    if (existing && existing !== owner) throw new StoreError("not_found");
+    if (!existing) this.setMeta("owner_subject", owner);
+    if (!this.meta("embedding_model")) this.setMeta("embedding_model", embeddingModel);
+    return { embedding_model: this.meta("embedding_model") ?? embeddingModel };
+  }
+
+  async embeddingModel(): Promise<string | null> {
+    return this.meta("embedding_model");
+  }
+
+  async schemaVersion(): Promise<number> {
+    return Number(this.meta("schema_version"));
+  }
+
+  async stats(): Promise<Stats> {
+    const row = this.sql.exec("SELECT (SELECT COUNT(*) FROM sources) AS s, (SELECT COUNT(*) FROM passages) AS p, (SELECT COALESCE(SUM(original_bytes), 0) FROM sources) AS b").one();
+    return { source_count: Number(row.s), passage_count: Number(row.p), stored_bytes: Number(row.b) };
+  }
+
+  // ---- Sources ----
+
+  async addSource(input: NewSource, limits: StoreLimits): Promise<SourceSummary> {
+    const { text, pages } = normalise(input.text, input.pages);
+    if (!text) throw new StoreError("source_empty");
+    if (text.length > limits.sourceChars) throw new StoreError("source_too_long");
+    const stats = await this.stats();
+    if (stats.source_count >= limits.sources) throw new StoreError("too_many_sources");
+    const passages = splitPassages(text, pages, input.language ?? undefined);
+    if (stats.passage_count + passages.length > limits.passages) throw new StoreError("too_many_passages");
+    const id = crypto.randomUUID();
+    const jobId = crypto.randomUUID();
+    const now = Date.now();
+    this.ctx.storage.transactionSync(() => {
+      const n = Number(this.meta("next_source_n") ?? "1");
+      this.setMeta("next_source_n", String(n + 1));
+      this.sql.exec(
+        `INSERT INTO sources (id, n, kind, title, origin, language, page_count, char_count, token_estimate, status, status_detail, pages, included, topics, job_id, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'indexing', NULL, ?, 1, '[]', ?, ?)`,
+        id, n, input.kind, input.title, input.origin, input.language, pages.length, text.length, estimateTokens(text), JSON.stringify(pages), jobId, now,
+      );
+      for (let at = 0, chunk = 0; at < text.length; at += TEXT_CHUNK, chunk++) {
+        this.sql.exec("INSERT INTO source_text (source_id, chunk, text) VALUES (?, ?, ?)", id, chunk, text.slice(at, at + TEXT_CHUNK));
+      }
+      for (const p of passages) {
+        const passageId = Number(
+          this.sql.exec(
+            "INSERT INTO passages (source_id, seq, start_char, end_char, page_label, heading, token_estimate) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id",
+            id, p.seq, p.start, p.end, p.page, p.heading, p.tokens,
+          ).one().id,
+        );
+        this.sql.exec("INSERT INTO passages_fts (rowid, text) VALUES (?, ?)", passageId, text.slice(p.start, p.end));
+      }
+      this.sql.exec("INSERT INTO jobs (id, source_id, kind, cursor, total, state, updated_at) VALUES (?, ?, 'embed', 0, ?, 'embedding', ?)", jobId, id, passages.length, now);
+    });
+    this.texts.set(id, text);
+    return this.summary(id);
+  }
+
+  private summaryRow(row: Row): SourceSummary {
+    const job = row.job_id ? this.jobRow(String(row.job_id)) : null;
+    return {
+      id: String(row.id),
+      n: Number(row.n),
+      kind: String(row.kind) as SourceKind,
+      title: String(row.title),
+      origin: row.origin === null ? null : String(row.origin),
+      language: row.language === null ? null : String(row.language),
+      page_count: Number(row.page_count),
+      char_count: Number(row.char_count),
+      token_estimate: Number(row.token_estimate),
+      status: String(row.status) as SourceSummary["status"],
+      status_detail: row.status_detail === null ? null : String(row.status_detail),
+      included: Number(row.included) === 1,
+      has_original: row.r2_key !== null,
+      original_type: row.original_type === null ? null : String(row.original_type),
+      summary: row.summary === null ? null : String(row.summary),
+      topics: JSON.parse(String(row.topics ?? "[]")) as string[],
+      job: job && job.state !== "done" ? job : null,
+      created_at: Number(row.created_at),
+    };
+  }
+
+  private summary(id: string): SourceSummary {
+    const row = this.sql.exec("SELECT * FROM sources WHERE id = ?", id).toArray()[0];
+    if (!row) throw new StoreError("source_not_found");
+    return this.summaryRow(row);
+  }
+
+  async listSources(): Promise<SourceSummary[]> {
+    return this.sql.exec("SELECT * FROM sources ORDER BY n").toArray().map((row) => this.summaryRow(row));
+  }
+
+  async getSource(id: string): Promise<SourceSummary> {
+    return this.summary(id);
+  }
+
+  async updateSource(id: string, patch: { title?: string; included?: boolean }): Promise<SourceSummary> {
+    this.summary(id);
+    if (patch.title !== undefined) this.sql.exec("UPDATE sources SET title = ? WHERE id = ?", patch.title, id);
+    if (patch.included !== undefined) this.sql.exec("UPDATE sources SET included = ? WHERE id = ?", patch.included ? 1 : 0, id);
+    return this.summary(id);
+  }
+
+  /** Records an original file stored in R2 for a source. */
+  async setOriginal(id: string, r2Key: string, bytes: number, type: string): Promise<SourceSummary> {
+    this.summary(id);
+    this.sql.exec("UPDATE sources SET r2_key = ?, original_bytes = ?, original_type = ? WHERE id = ?", r2Key, bytes, type, id);
+    return this.summary(id);
+  }
+
+  async original(id: string): Promise<{ r2_key: string; type: string } | null> {
+    const row = this.sql.exec("SELECT r2_key, original_type FROM sources WHERE id = ?", id).toArray()[0];
+    if (!row) throw new StoreError("source_not_found");
+    return row.r2_key === null ? null : { r2_key: String(row.r2_key), type: String(row.original_type) };
+  }
+
+  /** Removes a source's rows, FTS entries and vectors in one transaction. Returns its R2 key, if any. */
+  async deleteSource(id: string): Promise<{ r2_key: string | null }> {
+    const row = this.sql.exec("SELECT r2_key FROM sources WHERE id = ?", id).toArray()[0];
+    if (!row) throw new StoreError("source_not_found");
+    this.ctx.storage.transactionSync(() => {
+      for (const passage of this.sql.exec("SELECT id FROM passages WHERE source_id = ?", id)) this.sql.exec("DELETE FROM passages_fts WHERE rowid = ?", passage.id);
+      this.sql.exec("DELETE FROM passages WHERE source_id = ?", id);
+      this.sql.exec("DELETE FROM source_text WHERE source_id = ?", id);
+      this.sql.exec("DELETE FROM jobs WHERE source_id = ?", id);
+      this.sql.exec("DELETE FROM sources WHERE id = ?", id);
+    });
+    this.texts.delete(id);
+    this.vectors = null;
+    return { r2_key: row.r2_key === null ? null : String(row.r2_key) };
+  }
+
+  /** Marks a source as failed with a fixed code (never free text). */
+  async failSource(id: string, code: string): Promise<SourceSummary> {
+    this.summary(id);
+    this.sql.exec("UPDATE sources SET status = 'failed', status_detail = ? WHERE id = ?", code, id);
+    return this.summary(id);
+  }
+
+  private text(id: string): string {
+    const cached = this.texts.get(id);
+    if (cached !== undefined) return cached;
+    const text = this.sql.exec("SELECT text FROM source_text WHERE source_id = ? ORDER BY chunk", id).toArray().map((row) => String(row.text)).join("");
+    this.texts.set(id, text);
+    return text;
+  }
+
+  private pages(id: string): PageRange[] {
+    const row = this.sql.exec("SELECT pages FROM sources WHERE id = ?", id).toArray()[0];
+    return row ? (JSON.parse(String(row.pages ?? "[]")) as PageRange[]) : [];
+  }
+
+  /** Page-ranged text and passage ranges for the viewer. `around` (a passage seq) picks the window. */
+  async textWindow(id: string, request: { from?: number; to?: number; around?: number }): Promise<TextWindow> {
+    this.summary(id);
+    const text = this.text(id);
+    let pages = this.pages(id).map(([start, end, label]) => ({ start, end, label: label as string | null }));
+    if (pages.length === 0) {
+      pages = [];
+      for (let at = 0; at < text.length || at === 0; at += VIRTUAL_PAGE) {
+        pages.push({ start: at, end: Math.min(text.length, at + VIRTUAL_PAGE), label: null });
+        if (text.length === 0) break;
+      }
+    }
+    let from = Math.max(0, Math.min(pages.length - 1, request.from ?? 0));
+    let to = Math.max(from, Math.min(pages.length - 1, request.to ?? from));
+    if (request.around !== undefined) {
+      const passage = this.sql.exec("SELECT start_char FROM passages WHERE source_id = ? AND seq = ?", id, request.around).toArray()[0];
+      if (passage) {
+        const start = Number(passage.start_char);
+        let index = pages.findIndex((page) => start >= page.start && start < page.end);
+        if (index < 0) index = Math.max(0, pages.findLastIndex((page) => page.start <= start));
+        from = Math.max(0, index - 1);
+        to = Math.min(pages.length - 1, index + 1);
+      }
+    }
+    if (to - from > 9) to = from + 9;
+    const startChar = pages[from]?.start ?? 0;
+    const endChar = pages[to]?.end ?? text.length;
+    const passages = this.sql
+      .exec("SELECT seq, start_char, end_char FROM passages WHERE source_id = ? AND end_char > ? AND start_char < ? ORDER BY seq", id, startChar, endChar)
+      .toArray()
+      .map((row) => ({ seq: Number(row.seq), start: Number(row.start_char), end: Number(row.end_char) }));
+    return {
+      source_id: id,
+      page_count: pages.length,
+      from,
+      to,
+      pages: pages.slice(from, to + 1).map((page, i) => ({ index: from + i, ...page })),
+      offset: startChar,
+      text: text.slice(startChar, endChar),
+      passages,
+    };
+  }
+
+  // ---- Indexing jobs ----
+
+  private jobRow(id: string): JobState | null {
+    const row = this.sql.exec("SELECT * FROM jobs WHERE id = ?", id).toArray()[0];
+    if (!row) return null;
+    return { id: String(row.id), source_id: String(row.source_id), state: String(row.state) as JobState["state"], cursor: Number(row.cursor), total: Number(row.total) };
+  }
+
+  async job(id: string): Promise<JobState> {
+    const job = this.jobRow(id);
+    if (!job) throw new StoreError("job_not_found");
+    return job;
+  }
+
+  /** The next passages to embed, or none when the job has moved past embedding. */
+  async nextBatch(jobId: string): Promise<{ job: JobState; passages: Array<{ id: number; text: string }> }> {
+    const job = await this.job(jobId);
+    if (job.state !== "embedding") return { job, passages: [] };
+    const text = this.text(job.source_id);
+    const passages = this.sql
+      .exec("SELECT id, start_char, end_char FROM passages WHERE source_id = ? AND embedded = 0 ORDER BY seq LIMIT ?", job.source_id, EMBED_BATCH)
+      .toArray()
+      .map((row) => ({ id: Number(row.id), text: text.slice(Number(row.start_char), Number(row.end_char)) }));
+    if (passages.length === 0) {
+      this.sql.exec("UPDATE jobs SET state = 'summarising', updated_at = ? WHERE id = ?", Date.now(), jobId);
+      return { job: await this.job(jobId), passages: [] };
+    }
+    return { job, passages };
+  }
+
+  /**
+   * Stores int8 vectors for passages. Idempotent: `cursor` must equal the job's cursor (a replay of
+   * an earlier step is answered with the current state), and a passage already embedded is skipped.
+   */
+  async storeVectors(jobId: string, cursor: number, rows: Array<{ id: number; vector: Uint8Array }>): Promise<JobState> {
+    const job = await this.job(jobId);
+    if (job.state !== "embedding" || job.cursor !== cursor) return job;
+    this.ctx.storage.transactionSync(() => {
+      let written = 0;
+      for (const row of rows) {
+        if (row.vector.byteLength !== DIMENSIONS) throw new StoreError("vector_invalid");
+        written += this.sql.exec("UPDATE passages SET vector = ?, embedded = 1 WHERE id = ? AND source_id = ? AND embedded = 0", row.vector, row.id, job.source_id).rowsWritten;
+      }
+      const embedded = Number(this.sql.exec("SELECT COUNT(*) AS c FROM passages WHERE source_id = ? AND embedded = 1", job.source_id).one().c);
+      this.sql.exec("UPDATE jobs SET cursor = ?, state = CASE WHEN ? >= total THEN 'summarising' ELSE state END, updated_at = ? WHERE id = ?", embedded, embedded, Date.now(), jobId);
+      if (written > 0) this.vectors = null;
+    });
+    return this.job(jobId);
+  }
+
+  /** Passages the summary step reads: the first ones of the source, up to a token budget. */
+  async summaryInput(jobId: string, budgetTokens: number): Promise<{ title: string; text: string }> {
+    const job = await this.job(jobId);
+    const source = this.summary(job.source_id);
+    const text = this.text(job.source_id);
+    let used = 0;
+    let end = 0;
+    for (const row of this.sql.exec("SELECT end_char, token_estimate FROM passages WHERE source_id = ? ORDER BY seq", job.source_id)) {
+      if (used + Number(row.token_estimate) > budgetTokens) break;
+      used += Number(row.token_estimate);
+      end = Number(row.end_char);
+    }
+    return { title: source.title, text: text.slice(0, end || Math.min(text.length, budgetTokens * 4)) };
+  }
+
+  /** Ends a job: stores the summary and topics (when the model gave them) and marks the source ready. */
+  async finishJob(jobId: string, summary: string | null, topics: string[]): Promise<SourceSummary> {
+    const job = await this.job(jobId);
+    if (job.state === "done") return this.summary(job.source_id);
+    this.ctx.storage.transactionSync(() => {
+      this.sql.exec("UPDATE sources SET summary = ?, topics = ?, status = 'ready', status_detail = NULL WHERE id = ?", summary, JSON.stringify(topics), job.source_id);
+      this.sql.exec("UPDATE jobs SET state = 'done', updated_at = ? WHERE id = ?", Date.now(), jobId);
+    });
+    return this.summary(job.source_id);
+  }
+
+  // ---- Retrieval ----
+
+  private loadVectors(): VectorCache {
+    if (this.vectors) return this.vectors;
+    const rows = this.sql.exec("SELECT id, source_id, vector FROM passages WHERE embedded = 1 ORDER BY id").toArray();
+    const ids = new Int32Array(rows.length);
+    const sources: string[] = [];
+    const matrix = new Int8Array(rows.length * DIMENSIONS);
+    rows.forEach((row, i) => {
+      ids[i] = Number(row.id);
+      sources.push(String(row.source_id));
+      matrix.set(new Int8Array(row.vector as ArrayBuffer), i * DIMENSIONS);
+    });
+    this.vectors = { ids, sources, matrix };
+    return this.vectors;
+  }
+
+  private allowedSources(sourceIds?: string[]): Set<string> {
+    const included = this.sql.exec("SELECT id FROM sources WHERE included = 1 AND status != 'failed'").toArray().map((row) => String(row.id));
+    if (!sourceIds?.length) return new Set(included);
+    const wanted = new Set(sourceIds);
+    return new Set(included.filter((id) => wanted.has(id)));
+  }
+
+  /** Hybrid search: int8 vector scan plus FTS5 BM25, fused by reciprocal rank. */
+  async search(request: { query: string; vector: number[] | null; sourceIds?: string[]; k?: number }): Promise<{ hits: Hit[]; vector_used: boolean }> {
+    const allowed = this.allowedSources(request.sourceIds);
+    if (allowed.size === 0) return { hits: [], vector_used: false };
+    const k = Math.max(1, Math.min(30, request.k ?? 12));
+    const lists: number[][] = [];
+    let vectorUsed = false;
+    if (request.vector && request.vector.length === DIMENSIONS) {
+      const cache = this.loadVectors();
+      const query = normalised(request.vector);
+      const top = topRows(cache.matrix, DIMENSIONS, query, (row) => allowed.has(cache.sources[row] as string), 40);
+      lists.push(top.map(({ row }) => cache.ids[row] as number));
+      vectorUsed = true;
+    }
+    const match = ftsQuery(request.query);
+    if (match) {
+      const ids = this.sql
+        .exec(
+          "SELECT p.id AS id FROM passages_fts f JOIN passages p ON p.id = f.rowid WHERE passages_fts MATCH ? AND p.source_id IN (SELECT value FROM json_each(?)) ORDER BY f.rank LIMIT 40",
+          match, JSON.stringify([...allowed]),
+        )
+        .toArray()
+        .map((row) => Number(row.id));
+      lists.push(ids);
+    }
+    const fused = fuse(lists);
+    return { hits: this.hitsFor(fused, k), vector_used: vectorUsed };
+  }
+
+  /** Turns ranked passage row IDs into hits, merging adjacent passages of one source. */
+  private hitsFor(rankedIds: number[], k: number): Hit[] {
+    const rows = new Map<number, Row>();
+    for (const id of rankedIds) {
+      const row = this.sql.exec("SELECT p.id, p.source_id, p.seq, p.page_label, p.heading, s.n, s.title FROM passages p JOIN sources s ON s.id = p.source_id WHERE p.id = ?", id).toArray()[0];
+      if (row) rows.set(id, row);
+    }
+    const hits: Hit[] = [];
+    const taken = new Map<string, Array<{ from: number; to: number }>>();
+    for (const id of rankedIds) {
+      if (hits.length >= k) break;
+      const row = rows.get(id);
+      if (!row) continue;
+      const sourceId = String(row.source_id);
+      const seq = Number(row.seq);
+      const spans = taken.get(sourceId) ?? [];
+      // A passage next to (or inside the context of) one already returned adds nothing new.
+      if (spans.some((span) => seq >= span.from - 1 && seq <= span.to + 1)) continue;
+      spans.push({ from: seq - 1, to: seq + 1 });
+      taken.set(sourceId, spans);
+      const text = this.text(sourceId);
+      const span = this.sql
+        .exec("SELECT seq, start_char, end_char, page_label FROM passages WHERE source_id = ? AND seq BETWEEN ? AND ? ORDER BY seq", sourceId, seq - 1, seq + 1)
+        .toArray();
+      const around = { a: Number(span[0]?.start_char ?? 0), b: Number(span.at(-1)?.end_char ?? 0) };
+      const n = Number(row.n);
+      hits.push({
+        id: `S${Number(row.n)}.${seq}`,
+        source_id: sourceId,
+        source_n: Number(row.n),
+        source_title: String(row.title),
+        seq,
+        page: row.page_label === null ? null : String(row.page_label),
+        heading: row.heading === null ? null : String(row.heading),
+        text: text.slice(around.a, around.b).trim(),
+        passages: span.map((p) => ({ id: `S${n}.${Number(p.seq)}`, source_n: n, page: p.page_label === null ? null : String(p.page_label), text: text.slice(Number(p.start_char), Number(p.end_char)).trim() })),
+      });
+    }
+    return hits;
+  }
+
+  /** Up to 30 consecutive passages of one source, by its number. */
+  async readPassages(sourceN: number, fromSeq: number, toSeq: number): Promise<ContextPassage[]> {
+    const source = this.sql.exec("SELECT id FROM sources WHERE n = ? AND included = 1", sourceN).toArray()[0];
+    if (!source) return [];
+    const id = String(source.id);
+    const from = Math.max(1, Math.floor(fromSeq));
+    const to = Math.min(from + 29, Math.max(from, Math.floor(toSeq)));
+    const text = this.text(id);
+    return this.sql
+      .exec("SELECT seq, start_char, end_char, page_label FROM passages WHERE source_id = ? AND seq BETWEEN ? AND ? ORDER BY seq", id, from, to)
+      .toArray()
+      .map((row) => ({ id: `S${sourceN}.${Number(row.seq)}`, source_n: sourceN, page: row.page_label === null ? null : String(row.page_label), text: text.slice(Number(row.start_char), Number(row.end_char)).trim() }));
+  }
+
+  /** Sources offered to the model: included ones (optionally only those asked for), not failed. */
+  async sourcesForModel(sourceIds?: string[]): Promise<SourceForModel[]> {
+    const allowed = this.allowedSources(sourceIds);
+    return this.sql
+      .exec("SELECT id, n, title, language, summary, topics, token_estimate, status FROM sources ORDER BY n")
+      .toArray()
+      .filter((row) => allowed.has(String(row.id)))
+      .map((row) => ({
+        id: String(row.id),
+        n: Number(row.n),
+        title: String(row.title),
+        language: row.language === null ? null : String(row.language),
+        summary: row.summary === null ? null : String(row.summary),
+        topics: JSON.parse(String(row.topics ?? "[]")) as string[],
+        token_estimate: Number(row.token_estimate),
+        status: String(row.status),
+      }));
+  }
+
+  /** Every passage of the given sources, in order (whole-context mode). */
+  async allPassages(sourceIds: string[]): Promise<ContextPassage[]> {
+    const result: ContextPassage[] = [];
+    for (const id of sourceIds) {
+      const source = this.sql.exec("SELECT n FROM sources WHERE id = ?", id).toArray()[0];
+      if (!source) continue;
+      const text = this.text(id);
+      for (const row of this.sql.exec("SELECT seq, start_char, end_char, page_label FROM passages WHERE source_id = ? ORDER BY seq", id)) {
+        result.push({ id: `S${Number(source.n)}.${Number(row.seq)}`, source_n: Number(source.n), page: row.page_label === null ? null : String(row.page_label), text: text.slice(Number(row.start_char), Number(row.end_char)).trim() });
+      }
+    }
+    return result;
+  }
+
+  /** Resolves passage IDs ("S3.41") to citation details; unknown IDs are left out. */
+  async resolvePassages(ids: string[]): Promise<Array<Omit<Citation, "marker">>> {
+    const result: Array<Omit<Citation, "marker">> = [];
+    for (const id of ids.slice(0, 500)) {
+      const match = PASSAGE_ID.exec(id);
+      if (!match) continue;
+      const row = this.sql
+        .exec("SELECT s.id AS source_id, s.n, s.title, p.seq, p.page_label FROM passages p JOIN sources s ON s.id = p.source_id WHERE s.n = ? AND p.seq = ?", Number(match[1]), Number(match[2]))
+        .toArray()[0];
+      if (!row) continue;
+      result.push({ id, source_id: String(row.source_id), source_n: Number(row.n), source_title: String(row.title), page: row.page_label === null ? null : String(row.page_label), seq: Number(row.seq) });
+    }
+    return result;
+  }
+
+  // ---- Threads and messages ----
+
+  async listThreads(): Promise<Thread[]> {
+    return this.sql.exec("SELECT id, title, created_at FROM threads ORDER BY created_at DESC").toArray().map((row) => ({ id: String(row.id), title: String(row.title), created_at: Number(row.created_at) }));
+  }
+
+  async createThread(title: string): Promise<Thread> {
+    const thread = { id: crypto.randomUUID(), title, created_at: Date.now() };
+    this.sql.exec("INSERT INTO threads (id, title, created_at) VALUES (?, ?, ?)", thread.id, thread.title, thread.created_at);
+    return thread;
+  }
+
+  async hasThread(id: string): Promise<boolean> {
+    return this.sql.exec("SELECT 1 FROM threads WHERE id = ?", id).toArray().length > 0;
+  }
+
+  async renameThread(id: string, title: string): Promise<void> {
+    this.sql.exec("UPDATE threads SET title = ? WHERE id = ?", title, id);
+  }
+
+  async deleteThread(id: string): Promise<void> {
+    this.ctx.storage.transactionSync(() => {
+      this.sql.exec("DELETE FROM messages WHERE thread_id = ?", id);
+      this.sql.exec("DELETE FROM threads WHERE id = ?", id);
+    });
+  }
+
+  private messageRow(row: Row): Message {
+    return {
+      id: String(row.id),
+      thread_id: String(row.thread_id),
+      role: String(row.role) as Message["role"],
+      content: String(row.content),
+      citations: JSON.parse(String(row.citations ?? "[]")) as Citation[],
+      model: row.model === null ? null : String(row.model),
+      sources_used: row.sources_used === null ? null : String(row.sources_used),
+      created_at: Number(row.created_at),
+    };
+  }
+
+  async messages(threadId: string, limit = 500): Promise<Message[]> {
+    return this.sql
+      .exec("SELECT * FROM (SELECT *, rowid AS rid FROM messages WHERE thread_id = ? ORDER BY created_at DESC, rid DESC LIMIT ?) ORDER BY created_at, rid", threadId, limit)
+      .toArray()
+      .map((row) => this.messageRow(row));
+  }
+
+  async addMessage(message: Omit<Message, "id" | "created_at">): Promise<Message> {
+    const row: Message = { ...message, id: crypto.randomUUID(), created_at: Date.now() };
+    this.sql.exec(
+      "INSERT INTO messages (id, thread_id, role, content, citations, model, sources_used, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      row.id, row.thread_id, row.role, row.content, JSON.stringify(row.citations), row.model, row.sources_used, row.created_at,
+    );
+    return row;
+  }
+
+  // ---- Notes ----
+
+  async listNotes(): Promise<Note[]> {
+    return this.sql.exec("SELECT id, title, body, updated_at FROM notes ORDER BY updated_at DESC").toArray().map((row) => ({ id: String(row.id), title: String(row.title), body: String(row.body), updated_at: Number(row.updated_at) }));
+  }
+
+  async saveNote(note: { id?: string; title: string; body: string }): Promise<Note> {
+    const row = { id: note.id ?? crypto.randomUUID(), title: note.title, body: note.body, updated_at: Date.now() };
+    if (note.id) {
+      const written = this.sql.exec("UPDATE notes SET title = ?, body = ?, updated_at = ? WHERE id = ?", row.title, row.body, row.updated_at, row.id).rowsWritten;
+      if (written === 0) throw new StoreError("note_not_found");
+    } else {
+      if (Number(this.sql.exec("SELECT COUNT(*) AS c FROM notes").one().c) >= 500) throw new StoreError("too_many_notes");
+      this.sql.exec("INSERT INTO notes (id, title, body, updated_at) VALUES (?, ?, ?, ?)", row.id, row.title, row.body, row.updated_at);
+    }
+    return row;
+  }
+
+  async deleteNote(id: string): Promise<boolean> {
+    return this.sql.exec("DELETE FROM notes WHERE id = ?", id).rowsWritten > 0;
+  }
+
+  // ---- Studio outputs ----
+
+  private artifactRow(row: Row): Artifact {
+    const stored = JSON.parse(String(row.body)) as { body: unknown; citations: Citation[]; mode: Artifact["mode"] };
+    return { id: String(row.id), kind: String(row.kind) as ArtifactKind, title: String(row.title), body: stored.body, citations: stored.citations, mode: stored.mode, model: row.model === null ? null : String(row.model), created_at: Number(row.created_at) };
+  }
+
+  async listArtifacts(): Promise<Artifact[]> {
+    return this.sql.exec("SELECT * FROM artifacts ORDER BY created_at DESC").toArray().map((row) => this.artifactRow(row));
+  }
+
+  async addArtifact(artifact: Omit<Artifact, "id" | "created_at">): Promise<Artifact> {
+    const row = { ...artifact, id: crypto.randomUUID(), created_at: Date.now() };
+    if (Number(this.sql.exec("SELECT COUNT(*) AS c FROM artifacts").one().c) >= 200) throw new StoreError("too_many_artifacts");
+    this.sql.exec(
+      "INSERT INTO artifacts (id, kind, title, body, model, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+      row.id, row.kind, row.title, JSON.stringify({ body: row.body, citations: row.citations, mode: row.mode }), row.model, row.created_at,
+    );
+    return row;
+  }
+
+  async deleteArtifact(id: string): Promise<boolean> {
+    return this.sql.exec("DELETE FROM artifacts WHERE id = ?", id).rowsWritten > 0;
+  }
+
+  // ---- Deletion ----
+
+  /** Deletes everything this object stores. */
+  async destroy(): Promise<void> {
+    this.vectors = null;
+    this.texts.clear();
+    await this.ctx.storage.deleteAll();
+  }
+
+  /** Rows per table (tests and the deletion check use it). */
+  async rowCounts(): Promise<Record<string, number>> {
+    const tables = this.sql.exec("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' AND name NOT LIKE 'passages_fts_%'").toArray().map((row) => String(row.name));
+    const counts: Record<string, number> = {};
+    for (const table of tables) counts[table] = Number(this.sql.exec(`SELECT COUNT(*) AS c FROM "${table}"`).one().c);
+    return counts;
+  }
+}
+
+export { pageAt };

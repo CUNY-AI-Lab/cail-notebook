@@ -1,0 +1,63 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // CAIL Notebook: mounted by CAIL Doorway at https://tools.ailab.gc.cuny.edu/notebook/
+  // (unlisted beta). The signed-in person's own Gateway allowance pays for every model call.
+  "name": "cail-notebook",
+  "account_id": "452c33847cf5cb1e46f391fca32fd1b5",
+  "main": "worker/src/index.ts",
+  "compatibility_date": "2026-12-01",
+  // webcrypto_modern_algorithms: cail-identity 6 verifies ML-DSA identity JWTs with Web Crypto.
+  "compatibility_flags": ["nodejs_compat", "webcrypto_modern_algorithms"],
+  // Reached only through Doorway's service binding; no public hostname, no preview URLs.
+  "workers_dev": false,
+  "preview_urls": false,
+  // Custom events go through cail-log only; invocation logs (request URLs) are off.
+  "observability": { "enabled": true, "logs": { "enabled": true, "invocation_logs": false } },
+  "version_metadata": { "binding": "CF_VERSION_METADATA" },
+  // The built React client. The Worker runs first so every request is gated.
+  "assets": {
+    "directory": "./client/dist",
+    "binding": "ASSETS",
+    "run_worker_first": true,
+    "not_found_handling": "single-page-application"
+  },
+  // Every model, catalog and quota call goes through this binding. A global fetch() to
+  // tools.ailab.gc.cuny.edu from a Worker in the same zone reaches the zone origin (404).
+  "services": [{ "binding": "GATEWAY", "service": "cail-model-api", "entrypoint": "GatewayInternal" }],
+  // Index only (which notebooks a person has, sizes, retention clock). No source text.
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "cail-notebook",
+      "database_id": "c83091e9-8df3-4e65-a2bb-5a02cff2f2b0",
+      "migrations_dir": "migrations"
+    }
+  ],
+  // Original uploads: u/<subjectHash>/<notebookId>/<sourceId>/original.
+  "r2_buckets": [{ "binding": "FILES", "bucket_name": "cail-notebook-files" }],
+  // One SQLite Durable Object per notebook (sources, passages, vectors, chats, notes, outputs).
+  "durable_objects": { "bindings": [{ "name": "NOTEBOOKS", "class_name": "NotebookStore" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["NotebookStore"] }],
+  // Daily retention sweep, 07:17 UTC.
+  "triggers": { "crons": ["17 7 * * *"] },
+  // CAIL_IDENTITY_JWKS is a secret (Doorway's public JWKS), uploaded with --secrets-file.
+  "secrets": { "required": ["CAIL_IDENTITY_JWKS"] },
+  "vars": {
+    "CAIL_IDENTITY_ISSUER": "https://tools.ailab.gc.cuny.edu/cail-sso",
+    "CAIL_LOG_ENV": "production",
+    "EMBEDDING_MODEL": "bge-m3",
+    "OCR_MODELS": "qwen3-vl-235b-a22b-instruct,gemma-4-26b-a4b-it",
+    // Limits (worker/src/limits.ts builds the same values in as defaults).
+    "MAX_NOTEBOOKS": "25",
+    "MAX_SOURCES": "50",
+    "MAX_PASSAGES": "8000",
+    "MAX_STORED_BYTES": "524288000",
+    "MAX_SOURCE_CHARS": "1500000",
+    "MAX_JSON_BYTES": "6291456",
+    "MAX_OCR_BYTES": "4194304",
+    "RETENTION_DAYS": "180",
+    "RETENTION_WARN_DAYS": "30",
+    "WHOLE_CONTEXT_TOKENS": "60000",
+    "STUDIO_WHOLE_TOKENS": "150000"
+  }
+}

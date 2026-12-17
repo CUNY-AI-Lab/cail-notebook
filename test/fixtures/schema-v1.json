@@ -1,0 +1,14 @@
+[
+  "CREATE TABLE sources (\n      id TEXT PRIMARY KEY,\n      n INTEGER NOT NULL UNIQUE,\n      kind TEXT NOT NULL,\n      title TEXT NOT NULL,\n      origin TEXT,\n      language TEXT,\n      page_count INTEGER NOT NULL DEFAULT 0,\n      char_count INTEGER NOT NULL DEFAULT 0,\n      token_estimate INTEGER NOT NULL DEFAULT 0,\n      status TEXT NOT NULL,\n      status_detail TEXT,\n      pages TEXT NOT NULL DEFAULT '[]',\n      r2_key TEXT,\n      original_bytes INTEGER NOT NULL DEFAULT 0,\n      original_type TEXT,\n      included INTEGER NOT NULL DEFAULT 1,\n      summary TEXT,\n      topics TEXT NOT NULL DEFAULT '[]',\n      job_id TEXT,\n      created_at INTEGER NOT NULL\n    )",
+  "CREATE TABLE source_text (\n      source_id TEXT NOT NULL,\n      chunk INTEGER NOT NULL,\n      text TEXT NOT NULL,\n      PRIMARY KEY (source_id, chunk)\n    )",
+  "CREATE TABLE passages (\n      id INTEGER PRIMARY KEY,\n      source_id TEXT NOT NULL,\n      seq INTEGER NOT NULL,\n      start_char INTEGER NOT NULL,\n      end_char INTEGER NOT NULL,\n      page_label TEXT,\n      heading TEXT,\n      token_estimate INTEGER NOT NULL,\n      embedded INTEGER NOT NULL DEFAULT 0,\n      vector BLOB\n    )",
+  "CREATE UNIQUE INDEX passages_source_seq ON passages(source_id, seq)",
+  "CREATE INDEX passages_embedded ON passages(source_id, embedded)",
+  "CREATE VIRTUAL TABLE passages_fts USING fts5(text, content='', contentless_delete=1, tokenize='unicode61 remove_diacritics 2')",
+  "CREATE TABLE threads (id TEXT PRIMARY KEY, title TEXT NOT NULL, created_at INTEGER NOT NULL)",
+  "CREATE TABLE messages (\n      id TEXT PRIMARY KEY,\n      thread_id TEXT NOT NULL,\n      role TEXT NOT NULL,\n      content TEXT NOT NULL,\n      citations TEXT NOT NULL DEFAULT '[]',\n      model TEXT,\n      sources_used TEXT,\n      created_at INTEGER NOT NULL\n    )",
+  "CREATE INDEX messages_thread ON messages(thread_id, created_at)",
+  "CREATE TABLE notes (id TEXT PRIMARY KEY, title TEXT NOT NULL, body TEXT NOT NULL, updated_at INTEGER NOT NULL)",
+  "CREATE TABLE artifacts (id TEXT PRIMARY KEY, kind TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, model TEXT, created_at INTEGER NOT NULL)",
+  "CREATE TABLE jobs (\n      id TEXT PRIMARY KEY,\n      source_id TEXT NOT NULL,\n      kind TEXT NOT NULL,\n      cursor INTEGER NOT NULL DEFAULT 0,\n      total INTEGER NOT NULL DEFAULT 0,\n      state TEXT NOT NULL,\n      updated_at INTEGER NOT NULL\n    )"
+]

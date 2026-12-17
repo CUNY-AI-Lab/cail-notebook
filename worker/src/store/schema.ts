@@ -1,0 +1,77 @@
+// NotebookStore schema: an append-only list of migrations. Never edit a shipped entry and never use
+// CREATE TABLE IF NOT EXISTS to add a column (a Media Tools production failure): add a new entry.
+// test/store.test.ts checks that a frozen v1 database upgraded to the latest equals a fresh one.
+
+export const MIGRATIONS: readonly (readonly string[])[] = [
+  // v1
+  [
+    `CREATE TABLE sources (
+      id TEXT PRIMARY KEY,
+      n INTEGER NOT NULL UNIQUE,
+      kind TEXT NOT NULL,
+      title TEXT NOT NULL,
+      origin TEXT,
+      language TEXT,
+      page_count INTEGER NOT NULL DEFAULT 0,
+      char_count INTEGER NOT NULL DEFAULT 0,
+      token_estimate INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL,
+      status_detail TEXT,
+      pages TEXT NOT NULL DEFAULT '[]',
+      r2_key TEXT,
+      original_bytes INTEGER NOT NULL DEFAULT 0,
+      original_type TEXT,
+      included INTEGER NOT NULL DEFAULT 1,
+      summary TEXT,
+      topics TEXT NOT NULL DEFAULT '[]',
+      job_id TEXT,
+      created_at INTEGER NOT NULL
+    )`,
+    `CREATE TABLE source_text (
+      source_id TEXT NOT NULL,
+      chunk INTEGER NOT NULL,
+      text TEXT NOT NULL,
+      PRIMARY KEY (source_id, chunk)
+    )`,
+    `CREATE TABLE passages (
+      id INTEGER PRIMARY KEY,
+      source_id TEXT NOT NULL,
+      seq INTEGER NOT NULL,
+      start_char INTEGER NOT NULL,
+      end_char INTEGER NOT NULL,
+      page_label TEXT,
+      heading TEXT,
+      token_estimate INTEGER NOT NULL,
+      embedded INTEGER NOT NULL DEFAULT 0,
+      vector BLOB
+    )`,
+    "CREATE UNIQUE INDEX passages_source_seq ON passages(source_id, seq)",
+    "CREATE INDEX passages_embedded ON passages(source_id, embedded)",
+    "CREATE VIRTUAL TABLE passages_fts USING fts5(text, content='', contentless_delete=1, tokenize='unicode61 remove_diacritics 2')",
+    "CREATE TABLE threads (id TEXT PRIMARY KEY, title TEXT NOT NULL, created_at INTEGER NOT NULL)",
+    `CREATE TABLE messages (
+      id TEXT PRIMARY KEY,
+      thread_id TEXT NOT NULL,
+      role TEXT NOT NULL,
+      content TEXT NOT NULL,
+      citations TEXT NOT NULL DEFAULT '[]',
+      model TEXT,
+      sources_used TEXT,
+      created_at INTEGER NOT NULL
+    )`,
+    "CREATE INDEX messages_thread ON messages(thread_id, created_at)",
+    "CREATE TABLE notes (id TEXT PRIMARY KEY, title TEXT NOT NULL, body TEXT NOT NULL, updated_at INTEGER NOT NULL)",
+    "CREATE TABLE artifacts (id TEXT PRIMARY KEY, kind TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, model TEXT, created_at INTEGER NOT NULL)",
+    `CREATE TABLE jobs (
+      id TEXT PRIMARY KEY,
+      source_id TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      cursor INTEGER NOT NULL DEFAULT 0,
+      total INTEGER NOT NULL DEFAULT 0,
+      state TEXT NOT NULL,
+      updated_at INTEGER NOT NULL
+    )`,
+  ],
+];
+
+export const SCHEMA_VERSION = MIGRATIONS.length;

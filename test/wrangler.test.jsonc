@@ -1,0 +1,12 @@
+{
+  // Test-only bindings for the Vitest/workerd run. Production config is ../wrangler.jsonc.
+  // The Gateway is not bound here: each test builds its env with a scripted GATEWAY double.
+  "name": "cail-notebook-test",
+  "main": "../worker/src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat", "webcrypto_modern_algorithms"],
+  "d1_databases": [{ "binding": "DB", "database_name": "test" }],
+  "r2_buckets": [{ "binding": "FILES", "bucket_name": "test-files" }],
+  "durable_objects": { "bindings": [{ "name": "NOTEBOOKS", "class_name": "NotebookStore" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["NotebookStore"] }]
+}

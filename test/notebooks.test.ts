@@ -1,0 +1,167 @@
+import { env as testEnv } from "cloudflare:workers";
+import { describe, expect, it } from "vitest";
+import { ALICE, BOB, addSource, api, call, createNotebook, json, makeEnv } from "./helpers";
+import { sweep } from "../worker/src/retention";
+import { DAY_MS } from "../worker/src/limits";
+import { notebookStub } from "../worker/src/store/address";
+
+const ESSAY = `# The Federalist No. 10
+
+Among the numerous advantages promised by a well constructed Union, none deserves to be more accurately developed than its tendency to break and control the violence of faction.
+
+By a faction, I understand a number of citizens, whether amounting to a majority or a minority of the whole, who are united and actuated by some common impulse of passion, or of interest.
+
+There are two methods of curing the mischiefs of faction: the one, by removing its causes; the other, by controlling its effects.`;
+
+describe("notebooks", () => {
+  it("creates, lists, renames, keeps and deletes", async () => {
+    const env = await makeEnv();
+    const id = await createNotebook(env, ALICE, "  Readings   for week 1 ");
+    const list = await json(await call(api("/notebooks"), { env }));
+    const mine = list.notebooks.find((n: any) => n.id === id);
+    expect(mine.title).toBe("Readings for week 1");
+    expect(list.limits).toMatchObject({ notebooks: 25, sources: 50, retention_days: 180 });
+
+    const renamed = await call(api(`/notebooks/${id}`), { method: "PATCH", body: { title: "Week 1" }, env });
+    expect((await json(renamed)).notebook.title).toBe("Week 1");
+
+    await testEnv.DB.prepare("UPDATE notebooks SET delete_after = 1 WHERE id = ?").bind(id).run();
+    const kept = await json(await call(api(`/notebooks/${id}/keep`), { method: "POST", env }));
+    expect(kept.notebook.delete_after).toBeGreaterThan(Date.now() + 179 * DAY_MS);
+
+    expect((await call(api(`/notebooks/${id}`), { method: "DELETE", env })).status).toBe(204);
+    expect((await call(api(`/notebooks/${id}`), { env })).status).toBe(404);
+  });
+
+  it("refuses a notebook over the per-person limit", async () => {
+    const env = await makeEnv({ MAX_NOTEBOOKS: "2" });
+    await createNotebook(env, BOB, "a");
+    await createNotebook(env, BOB, "b");
+    const res = await call(api("/notebooks"), { method: "POST", body: { title: "over" }, as: BOB, env });
+    expect(res.status).toBe(409);
+    expect((await json(res)).error.code).toBe("limit_reached");
+  });
+
+  it("adds a text source, indexes it, and serves its text window", async () => {
+    const env = await makeEnv();
+    const id = await createNotebook(env);
+    const source = await addSource(env, id, ESSAY, { title: "Federalist 10" });
+    expect(source.status).toBe("ready");
+    expect(source.n).toBe(1);
+    expect(source.summary).toBeTruthy();
+    const window = await json(await call(api(`/notebooks/${id}/sources/${source.id}/text?around=0`), { env }));
+    expect(window.passages.length).toBeGreaterThan(0);
+    expect(window.text).toContain("faction");
+
+    const notebook = await json(await call(api(`/notebooks/${id}`), { env }));
+    expect(notebook.notebook.source_count).toBe(1);
+    expect(notebook.notebook.passage_count).toBeGreaterThan(0);
+
+    const excluded = await json(await call(api(`/notebooks/${id}/sources/${source.id}`), { method: "PATCH", body: { included: false, title: "F10" }, env }));
+    expect(excluded.source).toMatchObject({ included: false, title: "F10" });
+  });
+
+  it("rejects bad source requests with stable codes", async () => {
+    const env = await makeEnv({ MAX_SOURCE_CHARS: "100" });
+    const id = await createNotebook(env);
+    const empty = await call(api(`/notebooks/${id}/sources`), { method: "POST", body: { kind: "text", title: "x", text: "   " }, env });
+    expect((await json(empty)).error.code).toBe("source_empty");
+    const long = await call(api(`/notebooks/${id}/sources`), { method: "POST", body: { kind: "text", title: "x", text: "a ".repeat(200) }, env });
+    expect(long.status).toBe(413);
+    const kind = await call(api(`/notebooks/${id}/sources`), { method: "POST", body: { kind: "exe", title: "x", text: "hi" }, env });
+    expect(kind.status).toBe(400);
+    const pages = await call(api(`/notebooks/${id}/sources`), { method: "POST", body: { kind: "pdf", title: "x", text: "hello", pages: [[0, 999, "1"]] }, env });
+    expect(pages.status).toBe(400);
+    const notJson = await call(api(`/notebooks/${id}/sources`), { method: "POST", body: "kind=text", headers: { "content-type": "text/plain" }, env });
+    expect(notJson.status).toBe(415);
+  });
+
+  it("indexing steps are idempotent: replaying a cursor does not double-store", async () => {
+    const env = await makeEnv();
+    const id = await createNotebook(env);
+    const res = await call(api(`/notebooks/${id}/sources`), { method: "POST", body: { kind: "text", title: "x", text: ESSAY }, env });
+    const { source } = await json(res);
+    const first = await json(await call(api(`/notebooks/${id}/jobs/${source.job.id}/step`), { method: "POST", env }));
+    const replay = await json(await call(api(`/notebooks/${id}/jobs/${source.job.id}/step`), { method: "POST", body: { cursor: 0 }, env }));
+    expect(replay.job.cursor).toBe(first.job.cursor);
+  });
+
+  it("a 401 from the Gateway during a step leaves the job resumable", async () => {
+    const { cailErrorResponse } = await import("@cuny-ai-lab/cail-client/testing");
+    let fail = true;
+    const env = await makeEnv({}, { embeddings: (inputs) => (fail ? cailErrorResponse(401) : inputs.map(() => new Array(1024).fill(1 / 32))) });
+    const id = await createNotebook(env);
+    const { source } = await json(await call(api(`/notebooks/${id}/sources`), { method: "POST", body: { kind: "text", title: "x", text: ESSAY }, env }));
+    const failed = await call(api(`/notebooks/${id}/jobs/${source.job.id}/step`), { method: "POST", env });
+    expect(failed.status).toBe(401);
+    fail = false;
+    const again = await json(await call(api(`/notebooks/${id}/jobs/${source.job.id}/step`), { method: "POST", env }));
+    expect(again.job.cursor).toBeGreaterThan(0);
+  });
+
+  it("stores and serves an original PDF, counted against the person's storage", async () => {
+    const env = await makeEnv();
+    const id = await createNotebook(env);
+    const source = await addSource(env, id, ESSAY, { kind: "pdf", title: "paper.pdf" });
+    const bytes = new TextEncoder().encode("%PDF-1.7\n% test\n");
+    const put = await call(api(`/notebooks/${id}/sources/${source.id}/original`), { method: "PUT", body: bytes, headers: { "content-type": "application/pdf", "content-length": String(bytes.byteLength) }, env });
+    expect(put.status).toBe(201);
+    const got = await call(api(`/notebooks/${id}/sources/${source.id}/original`), { env });
+    expect(got.headers.get("content-type")).toBe("application/pdf");
+    expect(new Uint8Array(await got.arrayBuffer())).toEqual(bytes);
+    const nb = await json(await call(api(`/notebooks/${id}`), { env }));
+    expect(nb.notebook.stored_bytes).toBeGreaterThanOrEqual(bytes.byteLength);
+
+    const wrongType = await call(api(`/notebooks/${id}/sources/${source.id}/original`), { method: "PUT", body: bytes, headers: { "content-type": "image/png", "content-length": String(bytes.byteLength) }, env });
+    expect(wrongType.status).toBe(415);
+
+    expect((await call(api(`/notebooks/${id}/sources/${source.id}`), { method: "DELETE", env })).status).toBe(204);
+    const listed = await testEnv.FILES.list({ prefix: "u/" });
+    expect(listed.objects.some((o) => o.key.includes(source.id))).toBe(false);
+  });
+
+  it("notes and threads", async () => {
+    const env = await makeEnv();
+    const id = await createNotebook(env);
+    const note = await json(await call(api(`/notebooks/${id}/notes`), { method: "POST", body: { body: "First line\nsecond" }, env }));
+    expect(note.note.title).toBe("First line");
+    const edited = await json(await call(api(`/notebooks/${id}/notes/${note.note.id}`), { method: "PATCH", body: { title: "T", body: "B" }, env }));
+    expect(edited.note).toMatchObject({ title: "T", body: "B" });
+    expect((await call(api(`/notebooks/${id}/notes/${note.note.id}`), { method: "DELETE", env })).status).toBe(204);
+    const thread = await json(await call(api(`/notebooks/${id}/threads`), { method: "POST", body: {}, env }));
+    expect(thread.thread.title).toBe("New conversation");
+    const messages = await call(api(`/notebooks/${id}/threads/${thread.thread.id}/messages`), { env });
+    const body = await json(messages);
+    expect(body, JSON.stringify(body)).toMatchObject({ messages: [] });
+  });
+
+  it("quota and models come through the binding", async () => {
+    const env = await makeEnv();
+    const quota = await call(api("/quota"), { env });
+    expect(quota.status).toBe(200);
+    const models = await json(await call(api("/models"), { env }));
+    expect(models.models.map((m: any) => m.id)).toContain("deepseek-v4.1-flash-1214");
+    expect(models.models.map((m: any) => m.id)).not.toContain("bge-m3");
+    expect(models.default).toBe("deepseek-v4.1-flash-1214");
+  });
+});
+
+describe("retention", () => {
+  it("the sweep deletes expired notebooks with their objects and leaves others", async () => {
+    const env = await makeEnv();
+    const old = await createNotebook(env, ALICE, "old");
+    const fresh = await createNotebook(env, ALICE, "fresh");
+    const source = await addSource(env, old, ESSAY, { kind: "pdf" });
+    const bytes = new TextEncoder().encode("%PDF-1.7\n");
+    await call(api(`/notebooks/${old}/sources/${source.id}/original`), { method: "PUT", body: bytes, headers: { "content-type": "application/pdf", "content-length": String(bytes.byteLength) }, env });
+    await testEnv.DB.prepare("UPDATE notebooks SET delete_after = ? WHERE id = ?").bind(Date.now() - 1000, old).run();
+    const result = await sweep(env);
+    expect(result.deleted).toBeGreaterThanOrEqual(1);
+    expect((await call(api(`/notebooks/${old}`), { env })).status).toBe(404);
+    expect((await call(api(`/notebooks/${fresh}`), { env })).status).toBe(200);
+    const counts = await notebookStub(env, ALICE, old).rowCounts();
+    expect(Object.values(counts).every((n) => n === 0)).toBe(true);
+    const objects = await testEnv.FILES.list({ prefix: "u/" });
+    expect(objects.objects.some((o) => o.key.includes(old))).toBe(false);
+  });
+});

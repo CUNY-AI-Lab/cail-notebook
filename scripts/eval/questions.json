@@ -1,0 +1,54 @@
+{
+  "en": {
+    "title": "The Federalist No. 10 (Madison, 1787)",
+    "file": "en-federalist-10.txt",
+    "language": "en",
+    "questions": [
+      { "q": "How does Madison define a faction?", "keys": ["united and actuated by some common impulse", "By a faction, I understand"] },
+      { "q": "What are the two methods of curing the mischiefs of faction?", "keys": ["two methods of curing the mischiefs of faction", "removing its causes", "controlling its effects"] },
+      { "q": "Why does Madison reject removing the causes of faction by destroying liberty?", "keys": ["Liberty is to faction what air is to fire", "worse than the disease"] },
+      { "q": "What does Madison call the most common and durable source of factions?", "keys": ["unequal distribution of property", "most common and durable source"] },
+      { "q": "What are the main differences between a democracy and a republic?", "keys": ["delegation of the government", "points of difference between a democracy and a republic", "greater number of citizens"] },
+      { "q": "Why is a large republic better at controlling faction than a small one?", "keys": ["Extend the sphere", "greater variety of parties and interests", "greater number of citizens"] },
+      { "q": "Why can a pure democracy not cure the mischiefs of faction?", "keys": ["pure democracy", "spectacles of turbulence and contention"] },
+      { "q": "What does Madison say about men being judges in their own cause?", "keys": ["judge in his own cause"] },
+      { "q": "Can enlightened statesmen be relied on to adjust clashing interests?", "keys": ["Enlightened statesmen will not always be at the helm", "Enlightened statesmen"] },
+      { "q": "How is a faction that is less than a majority dealt with?", "keys": ["less than a majority", "republican principle"] }
+    ]
+  },
+  "es": {
+    "title": "Nuestra América (José Martí, 1891)",
+    "file": "es-nuestra-america.txt",
+    "language": "es",
+    "questions": [
+      { "q": "¿Qué cree el aldeano vanidoso, según Martí?", "keys": ["aldeano vanidoso"] },
+      { "q": "¿Qué valen más que las trincheras de piedra?", "keys": ["Trincheras de ideas valen más que trincheras de piedra", "trincheras de ideas"] },
+      { "q": "¿Cómo debe ser el buen gobernante en América?", "keys": ["buen gobernante", "El gobierno ha de nacer del país"] },
+      { "q": "¿Qué propone Martí sobre la universidad y la enseñanza de la historia?", "keys": ["universidad europea", "historia de América"] },
+      { "q": "¿Qué dice Martí sobre el odio de razas?", "keys": ["odio de razas"] },
+      { "q": "¿Qué peligro representa el vecino formidable?", "keys": ["vecino formidable"] },
+      { "q": "¿Cómo deben relacionarse nuestras repúblicas con el resto del mundo?", "keys": ["Injértese en nuestras repúblicas el mundo", "el tronco ha de ser el de nuestras repúblicas"] },
+      { "q": "What does Martí say about imported books and the natural man?", "keys": ["libro importado", "hombre natural"] },
+      { "q": "Who has defeated the artificial men of letters, according to the essay?", "keys": ["letrados artificiales", "hombres naturales"] },
+      { "q": "¿Con qué imagen termina el ensayo?", "keys": ["Gran Semí"] }
+    ]
+  },
+  "ocr": {
+    "title": "The Souls of Black Folk (W. E. B. Du Bois, 1903), 216 scanned pages read by OCR",
+    "pages": "souls-scans",
+    "originals": "souls-pages",
+    "language": "en",
+    "questions": [
+      { "q": "What does Du Bois mean by double-consciousness?", "keys": ["double-consciousness", "two-ness", "seventh son"] },
+      { "q": "What does Du Bois call the problem of the twentieth century?", "keys": ["problem of the color-line", "color-line"] },
+      { "q": "What name does Du Bois give to Booker T. Washington's program of 1895?", "keys": ["Atlanta Compromise"] },
+      { "q": "What was the full name of the Freedmen's Bureau?", "keys": ["Bureau of Refugees, Freedmen, and Abandoned Lands", "Abandoned Lands"] },
+      { "q": "What became of the promise of forty acres and a mule?", "keys": ["forty acres and a mule"] },
+      { "q": "Who was Josie, and what did she want?", "keys": ["Josie"] },
+      { "q": "Why does Du Bois compare Atlanta to Atalanta?", "keys": ["Atalanta", "Hippomenes", "apples of gold"] },
+      { "q": "When did the Fisk Jubilee Singers begin their pilgrimage, and what did they sing?", "keys": ["Fisk Jubilee Singers", "1871", "slave songs"] },
+      { "q": "Who was Alexander Crummell?", "keys": ["Crummell"] },
+      { "q": "What does Du Bois describe in Dougherty County, Georgia?", "keys": ["Dougherty", "Black Belt"] }
+    ]
+  }
+}

@@ -1,0 +1,55 @@
+{
+  "name": "cail-notebook",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "AGPL-3.0-or-later",
+  "engines": {
+    "node": ">=24.7"
+  },
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "build": "vite build --config client/vite.config.ts",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p client/tsconfig.json",
+    "test": "npm run test:worker && npm run test:client",
+    "test:worker": "vitest run --config vitest.config.ts",
+    "test:client": "vitest run --config client/vitest.config.ts",
+    "check:logging": "bash scripts/check-logging.sh",
+    "check:release-config": "node scripts/verify-release.mjs",
+    "check": "npm run typecheck && npm run check:logging && npm run check:release-config && npm run test && npm run build && wrangler deploy --dry-run --outdir .wrangler/dry-run",
+    "e2e": "playwright test --config e2e/playwright.config.ts",
+    "eval:citations": "node scripts/eval/citations.mjs"
+  },
+  "dependencies": {
+    "@cuny-ai-lab/cail-client": "6.4.0",
+    "@cuny-ai-lab/cail-identity": "6.0.0",
+    "@cuny-ai-lab/cail-log": "0.6.5",
+    "@mozilla/readability": "0.6.0",
+    "hono": "4.13.27",
+    "linkedom": "0.18.15",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
+    "@cloudflare/vitest-plugin": "1.12.1",
+    "@cloudflare/workers-types": "5.20261216.1",
+    "@playwright/test": "1.66.0",
+    "@testing-library/react": "16.3.3",
+    "@testing-library/user-event": "14.6.15",
+    "@types/markdown-it": "14.2.0",
+    "@types/node": "24.19.5",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "5.2.0",
+    "jsdom": "27.4.0",
+    "mammoth": "1.13.1",
+    "markdown-it": "15.1.0",
+    "pdfjs-dist": "6.5.438",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "typescript": "5.9.3",
+    "vite": "7.3.8",
+    "vitest": "4.1.12",
+    "wrangler": "4.175.0"
+  }
+}
