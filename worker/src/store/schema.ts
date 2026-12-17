@@ -75,6 +75,9 @@ export const MIGRATIONS: readonly (readonly string[])[] = [
   // v2: sharing. Each conversation belongs to the person who started it (a hash of their subject);
   // NULL marks conversations from before sharing, which are the owner's.
   ["ALTER TABLE threads ADD COLUMN author TEXT"],
+  // v3: who added each source, note and output (a hash of their subject; NULL is the owner's), so a
+  // member can change or delete only what they added.
+  ["ALTER TABLE sources ADD COLUMN author TEXT", "ALTER TABLE notes ADD COLUMN author TEXT", "ALTER TABLE artifacts ADD COLUMN author TEXT"],
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

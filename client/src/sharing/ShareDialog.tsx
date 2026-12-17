@@ -137,8 +137,8 @@ export function ShareDialog({ notebookId, title, onClose, onCountChange }: { not
       ) : null}
 
       <p className="help share-rules">
-        People you share with can read and add sources, ask questions, and use notes and study outputs. Their conversations stay
-        private to them, and their questions use their own CAIL allowance. Files they add count toward your storage. Only you can
+        People you share with can read and add sources, ask questions, and use notes and study outputs. They can change or delete
+        only what they added. Their conversations stay private to them, and their questions use their own CAIL allowance. Files they add count toward your storage. Only you can
         rename, delete or share this notebook. Links expire after {days} days.
       </p>
     </Modal>

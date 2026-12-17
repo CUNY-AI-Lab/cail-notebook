@@ -88,6 +88,9 @@ export interface ThreadViewer {
   owner: boolean;
 }
 
+export type AuthoredKind = "source" | "note" | "artifact";
+const AUTHORED_TABLES: Record<AuthoredKind, string> = { source: "sources", note: "notes", artifact: "artifacts" };
+
 const PASSAGE_ID = /^S(\d{1,4})\.(\d{1,6})$/u;
 
 export class NotebookStore extends DurableObject {
@@ -550,6 +553,20 @@ export class NotebookStore extends DurableObject {
       result.push({ id, source_id: String(row.source_id), source_n: Number(row.n), source_title: String(row.title), page: row.page_label === null ? null : String(row.page_label), seq: Number(row.seq) });
     }
     return result;
+  }
+
+  // ---- Authorship (sharing) ----
+
+  /** Records who added a source, note or output. Called right after it is created. */
+  async markAuthor(kind: AuthoredKind, id: string, author: string): Promise<void> {
+    this.sql.exec(`UPDATE ${AUTHORED_TABLES[kind]} SET author = ? WHERE id = ?`, author, id);
+  }
+
+  /** Who added it: a subject hash, null for the owner's, or undefined when there is no such item. */
+  async authorOf(kind: AuthoredKind, id: string): Promise<string | null | undefined> {
+    const row = this.sql.exec(`SELECT author FROM ${AUTHORED_TABLES[kind]} WHERE id = ?`, id).toArray()[0];
+    if (!row) return undefined;
+    return row.author === null ? null : String(row.author);
   }
 
   // ---- Threads and messages ----

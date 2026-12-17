@@ -178,8 +178,8 @@ describe("sharing a notebook", () => {
   it("a member's uploads count against the owner's storage", async () => {
     const env = await makeEnv({ MAX_STORED_BYTES: "100" });
     const id = await createNotebook(env, ALICE);
-    const source = await addSource(env, id, "A scanned document about the strike. ".repeat(20), { kind: "pdf" });
     await share(env, id);
+    const source = await addSource(env, id, "A scanned document Bob added about the strike. ".repeat(20), { kind: "pdf", as: BOB });
     const big = new Uint8Array(150);
     const res = await call(api(`/notebooks/${id}/sources/${source.id}/original`), { method: "PUT", as: BOB, env, body: big, headers: { "content-type": "application/pdf", "content-length": "150" } });
     expect(res.status).toBe(409);
@@ -193,5 +193,38 @@ describe("sharing a notebook", () => {
     const over = await call(api(`/notebooks/${id}/invites`), { method: "POST", body: { label: "One too many" }, env });
     expect(over.status).toBe(409);
     expect((await call(api(`/notebooks/${id}/invites`), { method: "POST", body: { label: "" }, env })).status).toBe(400);
+  });
+
+  it("a member changes or deletes only what they added; the owner can change anything", async () => {
+    const env = await makeEnv();
+    const id = await createNotebook(env, ALICE);
+    const aliceSource = await addSource(env, id, "The owner's reading about the strike. ".repeat(20), { kind: "pdf" });
+    const aliceNote = (await json(await call(api(`/notebooks/${id}/notes`), { method: "POST", body: { body: "Owner's note" }, env }))).note;
+    await share(env, id);
+    const bobSource = (await json(await call(api(`/notebooks/${id}/sources`), { method: "POST", as: BOB, env, body: { kind: "text", title: "Bob's", text: "Bob added this text about the strike." } }))).source;
+    const bobNote = (await json(await call(api(`/notebooks/${id}/notes`), { method: "POST", as: BOB, env, body: { body: "Bob's note" } }))).note;
+
+    const bytes = new Uint8Array([37, 80, 68, 70]);
+    for (const [method, path, body, headers] of [
+      ["DELETE", `/notebooks/${id}/sources/${aliceSource.id}`],
+      ["PATCH", `/notebooks/${id}/sources/${aliceSource.id}`, { included: false }],
+      ["PUT", `/notebooks/${id}/sources/${aliceSource.id}/original`, bytes, { "content-type": "application/pdf", "content-length": "4" }],
+      ["PATCH", `/notebooks/${id}/notes/${aliceNote.id}`, { body: "overwritten" }],
+      ["DELETE", `/notebooks/${id}/notes/${aliceNote.id}`],
+    ] as Array<[string, string, unknown?, Record<string, string>?]>) {
+      const res = await call(api(path), { method, as: BOB, env, ...(body !== undefined ? { body } : {}), ...(headers ? { headers } : {}) });
+      expect(res.status, `${method} ${path}`).toBe(403);
+    }
+    const intact = await json(await call(api(`/notebooks/${id}`), { env }));
+    expect(intact.sources.find((s: any) => s.id === aliceSource.id)?.included).toBe(true);
+    expect((await json(await call(api(`/notebooks/${id}/notes`), { env }))).notes.find((n: any) => n.id === aliceNote.id)?.body).toBe("Owner's note");
+
+    // Bob can change his own; Alice can change Bob's.
+    expect((await call(api(`/notebooks/${id}/notes/${bobNote.id}`), { method: "PATCH", as: BOB, env, body: { body: "Bob's edited note" } })).status).toBe(200);
+    expect((await call(api(`/notebooks/${id}/sources/${bobSource.id}`), { method: "PATCH", as: BOB, env, body: { title: "Bob's renamed" } })).status).toBe(200);
+    expect((await call(api(`/notebooks/${id}/notes/${bobNote.id}`), { method: "DELETE", env })).status).toBe(204);
+    expect((await call(api(`/notebooks/${id}/sources/${bobSource.id}`), { method: "DELETE", env })).status).toBe(204);
+    // Something that does not exist is still a 404.
+    expect((await call(api(`/notebooks/${id}/notes/0190a000-0000-7000-8000-000000000009`), { method: "DELETE", as: BOB, env })).status).toBe(404);
   });
 });

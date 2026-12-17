@@ -21,6 +21,7 @@ import { validPages, type PageRange } from "../passages";
 import { sourceSummaryMessages } from "../prompts/chat";
 import { deleteNotebook } from "../retention";
 import { notebookStub, originalKey, subjectHash } from "../store/address";
+import type { AuthoredKind } from "../store/NotebookStore";
 import { quantise } from "../store/search";
 
 export interface Vars {
@@ -57,6 +58,24 @@ async function owned(c: Ctx, options: { ownerOnly?: boolean } = {}) {
   const subject = access.ownerSubject;
   const viewer = { author: await subjectHash(caller), owner: access.role === "owner" };
   return { notebook: access.notebook, stub: notebookStub(c.env, subject, id), subject, role: access.role, viewer };
+}
+
+type Access = Awaited<ReturnType<typeof owned>>;
+
+/**
+ * Members may change or delete only what they added; the owner may change anything. Something that
+ * does not exist is a 404 either way.
+ */
+async function mayChange(access: Access, kind: AuthoredKind, id: string): Promise<void> {
+  const author = await access.stub.authorOf(kind, id);
+  if (author === undefined) throw notFound();
+  if (access.role === "owner") return;
+  if (author !== access.viewer.author) throw new AppError("owner_only", "Only the notebook's owner, or the person who added it, can change or delete this.", 403);
+}
+
+/** Notes who added an item when a member adds it (the owner's items carry no author). */
+async function stamp(access: Access, kind: AuthoredKind, id: string): Promise<void> {
+  if (access.role !== "owner") await access.stub.markAuthor(kind, id, access.viewer.author);
 }
 
 async function reread(c: Ctx, id: string) {
@@ -225,9 +244,11 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
 
   api.post("/notebooks/:id/sources", async (c) => {
     const l = limitsOf(c.env);
-    const { subject, notebook, stub } = await owned(c);
+    const access = await owned(c);
+    const { subject, notebook, stub } = access;
     const body = await readJson(c.req.raw, l.jsonBytes);
     const source = await addSourceFrom(c, l, stub, body);
+    await stamp(access, "source", source.id);
     await refreshCounts(c, subject, notebook.id, stub);
     await touchNotebook(c.env.DB, subject, notebook.id, l.retentionDays);
     return json({ source }, 201);
@@ -235,7 +256,8 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
 
   api.post("/notebooks/:id/sources/from-url", async (c) => {
     const l = limitsOf(c.env);
-    const { subject, notebook, stub } = await owned(c);
+    const access = await owned(c);
+    const { subject, notebook, stub } = access;
     const body = await readJson(c.req.raw, 16 * 1024);
     if (typeof body.url !== "string" || !body.url.trim() || body.url.length > MAX_URL_CHARS) throw new AppError("invalid_request", "Give a web address.", 400);
     const fetched = await fetchSource(body.url, fetch, c.get("signal"));
@@ -244,6 +266,7 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
       return new Response(fetched.body, { status: 200, headers: { "content-type": "application/pdf", "cache-control": "no-store", "x-content-type-options": "nosniff", "x-notebook-source-url": fetched.url } });
     }
     const source = await viaStore(stub.addSource({ kind: "url", title: cleanTitle(fetched.title, 300, fetched.url), origin: fetched.url, language: fetched.language, text: fetched.text, pages: [] }, { sources: l.sources, passages: l.passages, sourceChars: l.sourceChars }));
+    await stamp(access, "source", source.id);
     await refreshCounts(c, subject, notebook.id, stub);
     await touchNotebook(c.env.DB, subject, notebook.id, l.retentionDays);
     return json({ source }, 201);
@@ -255,7 +278,9 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
   });
 
   api.patch("/notebooks/:id/sources/:sid", async (c) => {
-    const { stub } = await owned(c);
+    const access = await owned(c);
+    const { stub } = access;
+    await mayChange(access, "source", sourceId(c));
     const body = await readJson(c.req.raw, 16 * 1024);
     const patch: { title?: string; included?: boolean } = {};
     if (body.title !== undefined) patch.title = cleanTitle(body.title, 300);
@@ -267,7 +292,9 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
   });
 
   api.delete("/notebooks/:id/sources/:sid", async (c) => {
-    const { subject, notebook, stub } = await owned(c);
+    const access = await owned(c);
+    const { subject, notebook, stub } = access;
+    await mayChange(access, "source", sourceId(c));
     const { r2_key } = await viaStore(stub.deleteSource(sourceId(c)));
     if (r2_key) await c.env.FILES.delete(r2_key);
     await refreshCounts(c, subject, notebook.id, stub);
@@ -291,8 +318,10 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
 
   api.put("/notebooks/:id/sources/:sid/original", async (c) => {
     const l = limitsOf(c.env);
-    const { subject, notebook, stub, role } = await owned(c);
+    const access = await owned(c);
+    const { subject, notebook, stub, role } = access;
     const sid = sourceId(c);
+    await mayChange(access, "source", sid);
     const type = (c.req.header("content-type") ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
     const kind = ORIGINAL_TYPES[type];
     if (!kind) throw new AppError("invalid_request", "Only PDF and Word (.docx) originals are kept.", 415);
@@ -482,18 +511,24 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
   });
 
   api.post("/notebooks/:id/notes", async (c) => {
-    const { stub } = await owned(c);
-    return json({ note: await viaStore(stub.saveNote(noteBody(await readJson(c.req.raw, 256 * 1024)))) }, 201);
+    const access = await owned(c);
+    const note = await viaStore(access.stub.saveNote(noteBody(await readJson(c.req.raw, 256 * 1024))));
+    await stamp(access, "note", note.id);
+    return json({ note }, 201);
   });
 
   api.patch("/notebooks/:id/notes/:nid", async (c) => {
-    const { stub } = await owned(c);
+    const access = await owned(c);
+    const { stub } = access;
     const id = sourceId(c, "nid");
+    await mayChange(access, "note", id);
     return json({ note: await viaStore(stub.saveNote({ id, ...noteBody(await readJson(c.req.raw, 256 * 1024)) })) });
   });
 
   api.delete("/notebooks/:id/notes/:nid", async (c) => {
-    const { stub } = await owned(c);
+    const access = await owned(c);
+    const { stub } = access;
+    await mayChange(access, "note", sourceId(c, "nid"));
     if (!(await stub.deleteNote(sourceId(c, "nid")))) throw notFound();
     return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
   });
@@ -507,7 +542,8 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
 
   api.post("/notebooks/:id/artifacts", async (c) => {
     const l = limitsOf(c.env);
-    const { subject, notebook, stub } = await owned(c);
+    const access = await owned(c);
+    const { subject, notebook, stub } = access;
     const body = await readJson(c.req.raw, 16 * 1024);
     if (typeof body.kind !== "string" || !ARTIFACT_KINDS.includes(body.kind as ArtifactKind)) throw new AppError("invalid_request", "Choose a summary, study guide, FAQ, timeline or quiz.", 400);
     const sourceIds = optionalSourceIds(body.sourceIds);
@@ -527,12 +563,15 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
     });
     const { dropped: _dropped, ...artifact } = made;
     const saved = await viaStore(stub.addArtifact(artifact));
+    await stamp(access, "artifact", (saved as { id: string }).id);
     await touchNotebook(c.env.DB, subject, notebook.id, l.retentionDays);
     return json({ artifact: saved }, 201);
   });
 
   api.delete("/notebooks/:id/artifacts/:aid", async (c) => {
-    const { stub } = await owned(c);
+    const access = await owned(c);
+    const { stub } = access;
+    await mayChange(access, "artifact", sourceId(c, "aid"));
     if (!(await stub.deleteArtifact(sourceId(c, "aid")))) throw notFound();
     return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
   });
