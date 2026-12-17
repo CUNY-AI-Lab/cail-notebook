@@ -16,6 +16,8 @@ import type { notebookStub } from "./store/address";
 export const MAX_TOOL_ROUNDS = 4;
 const TOOL_RESULT_TOKENS = 12_000;
 const HISTORY_MESSAGES = 8;
+/** Most passages cited in earlier turns that are shown again on a follow-up (retrieval mode). */
+const EARLIER_PASSAGES = 24;
 const ANSWER_TOKENS = 2_500;
 const MAX_QUESTION_CHARS = 8_000;
 
@@ -156,7 +158,12 @@ export async function runTurn(input: TurnInput, send: Send): Promise<TurnOutcome
       messages.push({ role: "system", content: wholeContextPrompt(sources, passages) }, ...historyMessages, { role: "user", content: input.content });
       finalPayload = { model: model.id, messages, ...controls };
     } else {
-      messages.push({ role: "system", content: retrievalPrompt(sources) }, ...historyMessages, { role: "user", content: input.content });
+      // A follow-up often builds on passages cited before. They go back in with their text, and count
+      // as supplied this turn, so the model can cite them again without a fresh search.
+      const earlierIds = [...new Set(history.flatMap((m: Message) => (m.role === "assistant" ? m.citations.map((c) => c.id) : [])).reverse())].slice(0, EARLIER_PASSAGES);
+      const earlier: ContextPassage[] = earlierIds.length ? await stub.passagesByIds(earlierIds) : [];
+      await register(earlier);
+      messages.push({ role: "system", content: retrievalPrompt(sources, earlier) }, ...historyMessages, { role: "user", content: input.content });
       let vectorFailed = false;
       for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
         signal.throwIfAborted();

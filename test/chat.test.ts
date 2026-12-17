@@ -104,6 +104,37 @@ describe("chat", () => {
     expect(evs.at(-1)!.data.dropped_citations).toBe(1);
   });
 
+  it("retrieval: a follow-up keeps citations to passages cited earlier, with their text resupplied", async () => {
+    // First turn: one search, then an answer citing S1.3. Follow-up: the model answers at once,
+    // without a tool call, citing the same passage again (what the RF CUNY test showed).
+    const { env, ask } = await setup(
+      {
+        chat: (body) => {
+          const all = body.messages.map((m: any) => String(m.content ?? "")).join("\n");
+          const followUp = body.messages.filter((m: any) => m.role === "user").length > 1;
+          if (followUp) {
+            // Cite the passage the earlier answer cited, without searching again.
+            const earlier = /\[(S1\.\d+)\]/u.exec(all)?.[1] ?? "S1.9";
+            return { content: `Again: sown in human nature [${earlier}].` };
+          }
+          const found = /<passage id="(S1\.\d+)"/u.exec(all)?.[1];
+          return found ? { content: `Its causes are sown in human nature [${found}].` } : { tool_calls: [{ id: "c1", name: "search", arguments: JSON.stringify({ query: "causes of faction" }) }] };
+        },
+      },
+      { WHOLE_CONTEXT_TOKENS: "5" },
+    );
+    const first = await events(await ask("Where do factions come from?"));
+    expect(first.filter((e) => e.event === "delta").map((e) => e.data.text).join("")).toContain("[[cite:1]]");
+    const second = await events(await ask("Say that again?"));
+    const text = second.filter((e) => e.event === "delta").map((e) => e.data.text).join("");
+    expect(text).toContain("[[cite:1]]");
+    expect(second.at(-1)!.data.dropped_citations).toBe(0);
+    expect(second.at(-1)!.data.sources_read).not.toMatch(/found no relevant passages/u);
+    const followUpBody = (await answerBodies(env)).at(-1);
+    expect(followUpBody.messages[0].content).toContain("Passages cited earlier in this conversation");
+    expect(followUpBody.messages[0].content).toMatch(/Passages cited earlier in this conversation:\n<passage id="S1\.\d+"/u);
+  });
+
   it("an empty answer cut off by length is model_output_limit", async () => {
     const { ask } = await setup({ chat: () => ({ chunks: [], finish_reason: "length" }) });
     const evs = await events(await ask("Question?"));

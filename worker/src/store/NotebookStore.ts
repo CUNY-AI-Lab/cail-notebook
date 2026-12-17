@@ -507,6 +507,18 @@ export class NotebookStore extends DurableObject {
       .map((row) => ({ id: `S${sourceN}.${Number(row.seq)}`, source_n: sourceN, page: row.page_label === null ? null : String(row.page_label), text: text.slice(Number(row.start_char), Number(row.end_char)).trim() }));
   }
 
+  /** The text of specific passages by ID (only from included sources), in the order asked. */
+  async passagesByIds(ids: string[]): Promise<ContextPassage[]> {
+    const out: ContextPassage[] = [];
+    for (const id of ids.slice(0, 60)) {
+      const match = PASSAGE_ID.exec(id);
+      if (!match) continue;
+      const [passage] = await this.readPassages(Number(match[1]), Number(match[2]), Number(match[2]));
+      if (passage) out.push(passage);
+    }
+    return out;
+  }
+
   /** Sources offered to the model: included ones (optionally only those asked for), not failed. */
   async sourcesForModel(sourceIds?: string[]): Promise<SourceForModel[]> {
     const allowed = this.allowedSources(sourceIds);

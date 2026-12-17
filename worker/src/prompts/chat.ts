@@ -53,7 +53,7 @@ The notebook's sources, in full, split into numbered passages:
 ${bySource}`;
 }
 
-export function retrievalPrompt(sources: SourceForModel[]): string {
+export function retrievalPrompt(sources: SourceForModel[], earlier: ContextPassage[] = []): string {
   return `You are CAIL Notebook, a research assistant for the CUNY AI Lab. You answer questions using only the sources in the person's notebook.
 
 ${CITING_RULES}
@@ -63,9 +63,10 @@ The notebook's sources are too long to show at once. Use the tools before answer
 - read_passages: reads consecutive passages of one source, to see what surrounds a hit.
 - list_sources: the sources with their summaries and topics.
 When you have what you need, answer with citations. If several searches find nothing relevant, say the sources do not answer the question.
+Search again for every new question, including follow-ups: your earlier answers are not sources. You may cite a passage listed under "Passages cited earlier" without searching for it again.
 
 Sources in this notebook:
-${sourceList(sources)}`;
+${sourceList(sources)}${earlier.length ? `\n\nPassages cited earlier in this conversation:\n${passageBlock(earlier)}` : ""}`;
 }
 
 export const TOOLS = [
