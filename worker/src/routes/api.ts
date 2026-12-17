@@ -3,7 +3,7 @@
 // owner's Durable Object: anyone else gets a 404, never a 403. Conversations are private to the
 // person who started them; renaming, deleting and sharing are the owner's alone.
 import { Hono, type Context } from "hono";
-import { ARTIFACT_KINDS, SOURCE_KINDS, type ArtifactKind, type JobState, type SourceKind } from "../../../shared/types";
+import { ARTIFACT_KINDS, SOURCE_KINDS, type ArtifactKind, type JobState, type ShareSuggestion, type SourceKind } from "../../../shared/types";
 import { makeArtifact } from "../artifacts/run";
 import { eventStream, runTurn, validQuestion } from "../chat";
 import type { Env } from "../env";
@@ -14,7 +14,8 @@ import { EMBED_BATCH, embed } from "../gateway/embeddings";
 import { cleanTitle, json, readJson, viaStore, type JsonObject } from "../http";
 import type { Caller } from "../identity";
 import { isId } from "../ids";
-import { accessibleNotebook, createInvite, createNotebook, deleteExpiredInvites, deleteNotebookRow, INVITE_TOKEN, leaveNotebook, listInvites, listMembers, listNotebooks, listSharedNotebooks, newInviteToken, redeemInvite, releaseUpload, removeMember, renameNotebook, reserveUpload, revokeInvite, setCounts, SHARING_LIMITS, touchNotebook } from "../index-db";
+import { accessibleNotebook, addShares, contacts, createNotebook, deleteNotebookRow, hasShares, leaveNotebook, listNotebooks, listSharedNotebooks, listSharedWith, rememberContacts, releaseUpload, removeShare, renameNotebook, reserveUpload, setCounts, setOwnerIdentity, sharersWithMe, touchNotebook } from "../index-db";
+import { handlesFor, SHARE_LIMITS, sharingAvailable, sharingProfile, splitEmails, taughtClasses } from "../sharing";
 import { limits as limitsOf, type Limits } from "../limits";
 import { logChatTurn, logger } from "../logging";
 import { validPages, type PageRange } from "../passages";
@@ -52,7 +53,10 @@ async function owned(c: Ctx, options: { ownerOnly?: boolean } = {}) {
   const id = c.req.param("id");
   if (!isId(id)) throw notFound();
   const caller = c.get("caller").subject;
-  const access = await accessibleNotebook(c.env.DB, caller, id);
+  // Owners and link members are found without Admission; only a notebook with email or class
+  // shares asks for the caller's handles and classes.
+  let access = await accessibleNotebook(c.env.DB, caller, id);
+  if (!access && (await hasShares(c.env.DB, id))) access = await accessibleNotebook(c.env.DB, caller, id, await sharingProfile(c.env, caller));
   if (!access) throw notFound();
   if (options.ownerOnly && access.role !== "owner") throw ownerOnly();
   const subject = access.ownerSubject;
@@ -79,7 +83,8 @@ async function stamp(access: Access, kind: AuthoredKind, id: string): Promise<vo
 }
 
 async function reread(c: Ctx, id: string) {
-  const access = await accessibleNotebook(c.env.DB, c.get("caller").subject, id);
+  const caller = c.get("caller").subject;
+  const access = (await accessibleNotebook(c.env.DB, caller, id)) ?? (await accessibleNotebook(c.env.DB, caller, id, await sharingProfile(c.env, caller)));
   if (!access) throw notFound();
   return access.notebook;
 }
@@ -137,7 +142,7 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
   api.get("/notebooks", async (c) => {
     const l = limitsOf(c.env);
     const { subject } = c.get("caller");
-    const [notebooks, shared] = await Promise.all([listNotebooks(c.env.DB, subject), listSharedNotebooks(c.env.DB, subject)]);
+    const [notebooks, shared] = await Promise.all([listNotebooks(c.env.DB, subject), sharingProfile(c.env, subject).then((profile) => listSharedNotebooks(c.env.DB, subject, profile))]);
     return json({ notebooks, shared, limits: { notebooks: l.notebooks, sources: l.sources, retention_days: l.retentionDays, retention_warn_days: l.retentionWarnDays, stored_bytes: l.storedBytes } });
   });
 
@@ -187,52 +192,111 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
 
   api.get("/notebooks/:id/sharing", async (c) => {
     const { notebook } = await owned(c, { ownerOnly: true });
-    const [members, invites] = await Promise.all([listMembers(c.env.DB, notebook.id), listInvites(c.env.DB, notebook.id)]);
-    return json({ members, invites, limits: SHARING_LIMITS });
+    return json({ shared_with: await listSharedWith(c.env.DB, notebook.id), limits: SHARE_LIMITS, available: sharingAvailable(c.env) });
   });
 
-  api.post("/notebooks/:id/invites", async (c) => {
-    const { subject, notebook } = await owned(c, { ownerOnly: true });
-    const body = await readJson(c.req.raw, 16 * 1024);
-    const label = cleanTitle(body.label, 80, "");
-    if (!label) throw new AppError("invalid_request", "Say who the invitation is for, so you can tell people apart later.", 400);
-    const token = newInviteToken();
+  /** What the Share dialog offers: people shared with before, people who shared with you, and classes you teach. */
+  api.get("/sharing/options", async (c) => {
+    const { subject } = c.get("caller");
+    if (!sharingAvailable(c.env)) return json({ available: false, suggestions: [], classes: [] });
+    const profile = await sharingProfile(c.env, subject);
+    const [mine, sharers, classes] = await Promise.all([contacts(c.env.DB, subject), sharersWithMe(c.env.DB, subject, profile), taughtClasses(c.env, subject)]);
+    const seen = new Set<string>(profile.handles);
+    const suggestions: ShareSuggestion[] = [];
+    for (const contact of mine) {
+      if (seen.has(contact.handle)) continue;
+      seen.add(contact.handle);
+      suggestions.push({ ref: `c:${contact.handle}`, label: contact.email, detail: null });
+    }
+    for (const sharer of sharers) {
+      if (seen.has(sharer.ownerHandle)) continue;
+      seen.add(sharer.ownerHandle);
+      suggestions.push({ ref: `n:${sharer.notebookId}`, label: sharer.ownerName ?? "The person who shared a notebook with you", detail: `shared “${sharer.title}” with you` });
+    }
+    return json({ available: true, suggestions, classes: classes.map((k) => ({ id: k.classId, title: k.title, term: k.termLabel, student_count: k.studentCount })) });
+  });
+
+  /**
+   * Shares with people by email (typed or pasted), by suggestion, or with classes the owner teaches.
+   * The answer is the same whether or not someone has CAIL access yet: they see the notebook once
+   * they sign in with that email.
+   */
+  api.post("/notebooks/:id/shares", async (c) => {
+    const { notebook, subject } = await owned(c, { ownerOnly: true });
+    if (!sharingAvailable(c.env)) throw new AppError("sharing_unavailable", "Sharing by email or class is not available right now. Try again in a minute.", 503, true);
+    const body = await readJson(c.req.raw, 64 * 1024);
+    const emails = splitEmails(body.emails);
+    if (emails.length > SHARE_LIMITS.emailsPerRequest) throw new AppError("invalid_request", `Add up to ${SHARE_LIMITS.emailsPerRequest} addresses at a time.`, 400);
+    const refs = Array.isArray(body.refs) ? body.refs.filter((r): r is string => typeof r === "string").slice(0, 50) : [];
+    const classIds = Array.isArray(body.classIds) ? body.classIds.filter((r): r is string => typeof r === "string").slice(0, SHARE_LIMITS.classes) : [];
+    if (!emails.length && !refs.length && !classIds.length) throw new AppError("invalid_request", "Add at least one email address or class.", 400);
+
+    const profile = await sharingProfile(c.env, subject);
+    const own = new Set(profile.handles);
+    const people: Array<{ target: string; label: string }> = [];
+    const remembered: Array<{ handle: string; email: string }> = [];
+    let invalid: string[] = [];
+    let yourself = 0;
+    if (emails.length) {
+      const resolved = await handlesFor(c.env, emails);
+      invalid = resolved.invalid;
+      for (const { email, handle } of resolved.valid) {
+        if (own.has(handle)) yourself++;
+        else {
+          people.push({ target: handle, label: email });
+          remembered.push({ handle, email });
+        }
+      }
+    }
+    if (refs.length) {
+      const known = new Map((await contacts(c.env.DB, subject)).map((k) => [`c:${k.handle}`, { target: k.handle, label: k.email }]));
+      for (const sharer of await sharersWithMe(c.env.DB, subject, profile)) known.set(`n:${sharer.notebookId}`, { target: sharer.ownerHandle, label: sharer.ownerName ?? "Shared back" });
+      for (const ref of refs) {
+        const entry = known.get(ref);
+        if (!entry) throw new AppError("invalid_request", "One of the suggestions is no longer available. Reopen Share and try again.", 400);
+        if (own.has(entry.target)) yourself++;
+        else people.push(entry);
+      }
+    }
+    let classes: Array<{ target: string; label: string }> = [];
+    if (classIds.length) {
+      const taught = new Map((await taughtClasses(c.env, subject)).map((k) => [k.classId, k]));
+      classes = classIds.map((id) => {
+        const k = taught.get(id);
+        if (!k) throw new AppError("invalid_request", "You can share only with classes you teach.", 400);
+        return { target: k.classId, label: k.termLabel ? `${k.title} (${k.termLabel})` : k.title };
+      });
+    }
     const now = Date.now();
-    await deleteExpiredInvites(c.env.DB, now);
-    const invite = await createInvite(c.env.DB, { ownerSubject: subject, notebookId: notebook.id, label, token, now });
-    if (!invite) throw new AppError("limit_reached", `A notebook can be shared with ${SHARING_LIMITS.members} people and have ${SHARING_LIMITS.invites} unused invitations. Remove one to make room.`, 409);
-    return json({ invite, token }, 201);
+    const personResult = await addShares(c.env.DB, notebook.id, "person", people, SHARE_LIMITS.people, now);
+    const classResult = await addShares(c.env.DB, notebook.id, "class", classes, SHARE_LIMITS.classes, now);
+    await rememberContacts(c.env.DB, subject, remembered, now);
+    await setOwnerIdentity(c.env.DB, notebook.id, subject, profile);
+    return json({
+      added: personResult.added + classResult.added,
+      invalid,
+      yourself,
+      full: personResult.full + classResult.full,
+      shared_with: await listSharedWith(c.env.DB, notebook.id),
+    });
   });
 
-  api.delete("/notebooks/:id/invites/:iid", async (c) => {
+  /** Stops sharing with one person, class or older link member. */
+  api.delete("/notebooks/:id/shares/:sid", async (c) => {
     const { notebook } = await owned(c, { ownerOnly: true });
-    if (!(await revokeInvite(c.env.DB, notebook.id, sourceId(c, "iid")))) throw notFound();
+    if (!(await removeShare(c.env.DB, notebook.id, sourceId(c, "sid")))) throw notFound();
     return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
   });
 
-  api.delete("/notebooks/:id/members/:mid", async (c) => {
-    const { notebook } = await owned(c, { ownerOnly: true });
-    if (!(await removeMember(c.env.DB, notebook.id, sourceId(c, "mid")))) throw notFound();
-    return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
-  });
-
-  /** A member leaves a notebook shared with them (the owner deletes instead). */
+  /** Someone leaves a notebook shared with them (the owner deletes instead). */
   api.delete("/notebooks/:id/membership", async (c) => {
     const { notebook, role } = await owned(c);
     if (role === "owner") throw new AppError("invalid_request", "You own this notebook. Delete it instead of leaving.", 400);
-    await leaveNotebook(c.env.DB, notebook.id, c.get("caller").subject);
+    const caller = c.get("caller").subject;
+    const profile = await sharingProfile(c.env, caller);
+    await leaveNotebook(c.env.DB, notebook.id, caller, profile);
+    if (await accessibleNotebook(c.env.DB, caller, notebook.id, profile)) throw new AppError("shared_with_class", "You have this notebook through a class you are in. Ask its owner to stop sharing it with the class.", 409);
     return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
-  });
-
-  api.post("/invites/redeem", async (c) => {
-    const body = await readJson(c.req.raw, 4096);
-    const token = typeof body.token === "string" ? body.token : "";
-    const gone = () => new AppError("invite_invalid", "This invitation link has already been used, was withdrawn, or has expired. Ask for a new one.", 404);
-    if (!INVITE_TOKEN.test(token)) throw gone();
-    const result = await redeemInvite(c.env.DB, token, c.get("caller").subject);
-    if (!result.ok && result.reason === "full") throw new AppError("limit_reached", `This notebook is already shared with ${SHARING_LIMITS.members} people.`, 409);
-    if (!result.ok) throw gone();
-    return json({ notebook: await reread(c, result.notebookId) });
   });
 
   // ---- Sources ----

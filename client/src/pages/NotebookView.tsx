@@ -171,11 +171,11 @@ export function NotebookView({ id }: { id: string }) {
             {notebook.role === "owner" ? (
               <button type="button" className="button secondary small" onClick={() => setSharing(true)}>
                 Share{notebook.member_count ? ` · ${notebook.member_count}` : ""}
-                {notebook.member_count ? <span className="sr-only"> {notebook.member_count === 1 ? "person has" : "people have"} access</span> : null}
+                {notebook.member_count ? <span className="sr-only"> ({notebook.member_count} with access)</span> : null}
               </button>
             ) : (
               <>
-                <span className="shared-badge">Shared with you</span>
+                <span className="shared-badge">{notebook.owner_name ? `Shared by ${notebook.owner_name}` : "Shared with you"}</span>
                 <button type="button" className="text-button danger" onClick={() => setLeaving(true)}>
                   Leave
                 </button>
@@ -194,7 +194,7 @@ export function NotebookView({ id }: { id: string }) {
         {leaving ? (
           <ConfirmDialog
             title="Leave this notebook?"
-            message={<p>You will no longer see “{notebook.title}”. Your conversations in it stay with the notebook but nobody else can read them. To come back, ask its owner for a new link.</p>}
+            message={<p>You will no longer see “{notebook.title}”. Your conversations in it stay with the notebook but nobody else can read them. To come back, ask its owner to share it with you again.</p>}
             confirmLabel="Leave notebook"
             onConfirm={async () => {
               try {

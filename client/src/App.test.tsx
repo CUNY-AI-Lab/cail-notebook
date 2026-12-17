@@ -9,7 +9,7 @@ import { QuotaChip } from "./components/Shell";
 const DAY = 86_400_000;
 const now = Date.now();
 const notebook = (over: Partial<NotebookSummary> = {}): NotebookSummary => ({
-  id: "nb-1", title: "HIST 210", source_count: 2, passage_count: 40, stored_bytes: 0, created_at: now - 100 * DAY, last_active_at: now - 160 * DAY, delete_after: now + 20 * DAY, role: "owner", member_count: 0, ...over,
+  id: "nb-1", title: "HIST 210", source_count: 2, passage_count: 40, stored_bytes: 0, created_at: now - 100 * DAY, last_active_at: now - 160 * DAY, delete_after: now + 20 * DAY, role: "owner", member_count: 0, owner_name: null, ...over,
 });
 const source = (over: Partial<SourceSummary> = {}): SourceSummary => ({
   id: "src-1", n: 1, kind: "pdf", title: "Smith 2019", origin: null, language: null, page_count: 12, char_count: 1000, token_estimate: 250, status: "ready",
@@ -189,29 +189,37 @@ describe("sharing", () => {
     expect(within(section).queryByRole("button", { name: /Rename|Delete/u })).toBeNull();
   });
 
-  it("the owner makes a single-use link from the Share dialog", async () => {
+  it("the owner shares by pasted emails and a suggestion, and with a class", async () => {
     history.replaceState(null, "", "/notebook/n/nb-1");
-    let made = false;
+    let shared: Array<{ id: string; kind: string; label: string; since: number }> = [];
     const calls = mockApi({
       ...base,
       ...notebookRoutes,
       "GET /notebook/api/notebooks/nb-1": view(),
-      "GET /notebook/api/notebooks/nb-1/sharing": () =>
-        json({ members: [], invites: made ? [{ id: "i1", label: "Zach", created_at: now, expires_at: now + 7 * DAY }] : [], limits: { members: 10, invites: 20, inviteDays: 7 } }),
-      "POST /notebook/api/notebooks/nb-1/invites": () => {
-        made = true;
-        return json({ invite: { id: "i1", label: "Zach", created_at: now, expires_at: now + 7 * DAY }, token: "t".repeat(43) }, 201);
+      "GET /notebook/api/notebooks/nb-1/sharing": () => json({ shared_with: shared, available: true }),
+      "GET /notebook/api/sharing/options": () =>
+        json({ available: true, suggestions: [{ ref: "c:abc", label: "zach@gc.cuny.edu", detail: null }], classes: [{ id: "k1", title: "HIST 210", term: "Spring 2027", student_count: 24 }] }),
+      "POST /notebook/api/notebooks/nb-1/shares": (init) => {
+        const body = JSON.parse(String(init?.body)) as { classIds?: string[] };
+        if (body.classIds) shared = [...shared, { id: "s3", kind: "class", label: "HIST 210 (Spring 2027)", since: now }];
+        else shared = [{ id: "s1", kind: "person", label: "ana@hunter.cuny.edu", since: now }, { id: "s2", kind: "person", label: "zach@gc.cuny.edu", since: now }];
+        return json({ added: body.classIds ? 1 : 2, invalid: body.classIds ? [] : ["nope"], yourself: 0, full: 0, shared_with: shared });
       },
     });
     render(<App />);
     await userEvent.click(await screen.findByRole("button", { name: "Share" }));
     const dialog = await screen.findByRole("dialog", { name: /Share/u });
-    await userEvent.type(within(dialog).getByLabelText("Who is this link for?"), "Zach");
-    await userEvent.click(within(dialog).getByRole("button", { name: "Make link" }));
-    const link = (await within(dialog).findByLabelText(/Link for Zach/u)) as HTMLInputElement;
-    expect(link.value).toBe(`${location.origin}/notebook/join?code=${"t".repeat(43)}`);
-    expect(await within(dialog).findByRole("button", { name: "Withdraw link for Zach" })).toBeTruthy();
-    expect(calls.find((c) => c.method === "POST" && c.url.endsWith("/invites"))?.body).toEqual({ label: "Zach" });
+    await userEvent.type(within(dialog).getByLabelText("Add people by CUNY email"), "ana@hunter.cuny.edu, nope, za");
+    await userEvent.click(await within(dialog).findByRole("button", { name: "+ zach@gc.cuny.edu" }));
+    await userEvent.click(within(dialog).getByRole("button", { name: "Share" }));
+    expect(await within(dialog).findByText(/Shared with 2 more people\. Not an email address: nope\./u)).toBeTruthy();
+    expect(calls.find((c) => c.method === "POST")?.body).toEqual({ emails: "ana@hunter.cuny.edu, nope,", refs: ["c:abc"] });
+    expect(within(dialog).getByRole("button", { name: "Remove ana@hunter.cuny.edu" })).toBeTruthy();
+
+    await userEvent.click(within(dialog).getByRole("button", { name: "Share with class" }));
+    expect(await within(dialog).findByText(/Students who join the class later get it too/u)).toBeTruthy();
+    expect(calls.filter((c) => c.method === "POST").at(-1)?.body).toEqual({ classIds: ["k1"] });
+    expect(within(dialog).getByRole("button", { name: "Remove HIST 210 (Spring 2027)" })).toBeTruthy();
   });
 
   it("a member sees that the notebook is shared with them and has no Share button", async () => {
@@ -221,31 +229,5 @@ describe("sharing", () => {
     expect(await screen.findByText("Shared with you")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Leave" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: /^Share/u })).toBeNull();
-  });
-
-  it("an invitation link is used, its code leaves the address bar, and the notebook opens", async () => {
-    history.replaceState(null, "", `/notebook/join?code=${"c".repeat(43)}`);
-    const calls = mockApi({
-      ...base,
-      ...notebookRoutes,
-      "POST /notebook/api/invites/redeem": () => json({ notebook: notebook({ role: "member" }) }),
-      "GET /notebook/api/notebooks/nb-1": view({ role: "member", member_count: 1 }),
-    });
-    render(<App />);
-    expect(await screen.findByText("Shared with you")).toBeTruthy();
-    expect(location.pathname).toBe("/notebook/n/nb-1");
-    expect(location.search).toBe("");
-    expect(calls.find((c) => c.url.endsWith("/invites/redeem"))?.body).toEqual({ token: "c".repeat(43) });
-  });
-
-  it("a used or expired link says so", async () => {
-    history.replaceState(null, "", `/notebook/join?code=${"c".repeat(43)}`);
-    mockApi({
-      ...base,
-      "POST /notebook/api/invites/redeem": () => json({ error: { code: "invite_invalid", message: "This invitation link has already been used, was withdrawn, or has expired. Ask for a new one.", request_id: "r" } }, 404),
-    });
-    render(<App />);
-    expect(await screen.findByText(/already been used/u)).toBeTruthy();
-    expect(location.search).toBe("");
   });
 });

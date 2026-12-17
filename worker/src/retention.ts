@@ -2,7 +2,7 @@
 // R2 originals under its prefix, then the Durable Object's storage, then the D1 row, so a failure
 // part-way leaves the row in place and the next sweep finishes the job.
 import type { Env } from "./env";
-import { deleteExpiredInvites, deleteNotebookRow, expiredNotebooks } from "./index-db";
+import { deleteNotebookRow, expiredNotebooks, pruneSharingProfiles } from "./index-db";
 import { logger, errorType } from "./logging";
 import { notebookPrefix, notebookStub } from "./store/address";
 
@@ -42,7 +42,7 @@ export async function sweep(env: Env, now = Date.now()): Promise<{ deleted: numb
     }
   }
   try {
-    await deleteExpiredInvites(env.DB, now);
+    await pruneSharingProfiles(env.DB, now);
   } catch (error) {
     failed++;
     logger(env).emit("notebook.retention.failed", { error_type: errorType(error) });

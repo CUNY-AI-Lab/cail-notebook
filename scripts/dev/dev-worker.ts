@@ -1,11 +1,14 @@
 // Local stand-in for Doorway around the real Worker (`npm run dev`, and the citation evaluation).
 // It signs both identity legs with a throwaway test issuer, presents requests on the tools origin,
 // and gives the Worker a GATEWAY binding that is either a scripted double (default) or a forwarder
-// to a local proxy (GATEWAY_PROXY) that holds a personal Gateway key in its own memory.
+// to a local proxy (GATEWAY_PROXY) that holds a personal Gateway key in its own memory, and an
+// ADMISSION_SHARING stand-in: every test subject has the email <name>@example.cuny.edu, and alice
+// teaches one class that bob is in.
 import { createTestIdentityIssuer, TEST_SUBJECTS, type TestIdentityIssuer } from "@cuny-ai-lab/cail-identity/testing";
 import { quotaSnapshotBody } from "@cuny-ai-lab/cail-client/testing";
 import worker from "../../worker/src/index";
 import type { Env } from "../../worker/src/env";
+import type { AdmissionSharing } from "../../worker/src/sharing";
 import { APP_AUDIENCE } from "../../worker/src/identity";
 import { ORIGIN } from "../../worker/src/security";
 
@@ -17,6 +20,32 @@ interface DevEnv extends Env {
 }
 
 let issuer: Promise<TestIdentityIssuer> | undefined;
+
+async function devHandle(email: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`dev-handle:${email.trim().toLowerCase()}`));
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+const DEV_PEOPLE = Object.entries(TEST_SUBJECTS).map(([name, subject]) => ({ name, subject, email: `${name}@example.cuny.edu` }));
+const DEV_CLASS = { classId: "dev-class-hist210", title: "HIST 210 (local)", termLabel: "Spring 2027", studentCount: 1 };
+
+const devAdmission: AdmissionSharing = {
+  async sharingHandles({ emails }) {
+    return {
+      ok: true,
+      results: await Promise.all(
+        emails.map(async (email) => (/^[^@\s]+@[^@\s]+\.[^@\s]+$/u.test(email) ? { email: email.toLowerCase(), handle: await devHandle(email) } : { email, invalid: true as const })),
+      ),
+    };
+  },
+  async sharingProfile({ subject }) {
+    const person = DEV_PEOPLE.find((p) => p.subject === subject);
+    return { ok: true, handles: person ? [await devHandle(person.email)] : [], displayName: person ? person.name[0]!.toUpperCase() + person.name.slice(1) : null, classIds: person?.name === "bob" ? [DEV_CLASS.classId] : [] };
+  },
+  async sharingTaughtClasses({ subject }) {
+    return { ok: true, classes: subject === TEST_SUBJECTS.alice ? [DEV_CLASS] : [] };
+  },
+};
 
 function vector(text: string): number[] {
   const v: number[] = Array.from({ length: 1024 }, () => 0);
@@ -104,7 +133,7 @@ export default {
     if (request.method !== "GET" && request.method !== "HEAD") headers.set("origin", ORIGIN);
     const forwarded = new Request(url, { method: request.method, headers, body: request.body, signal: request.signal, redirect: "manual" });
     const gateway = env.GATEWAY_PROXY ? forwarder(env.GATEWAY_PROXY) : ({ fetch: (i: RequestInfo | URL, init?: RequestInit) => scripted(new Request(i, init)) } as unknown as Fetcher);
-    const response = await worker.fetch(forwarded, { ...env, GATEWAY: gateway, CAIL_IDENTITY_JWKS: iss.jwksJson, CAIL_IDENTITY_ISSUER: iss.issuer, CAIL_LOG_ENV: "development" }, ctx);
+    const response = await worker.fetch(forwarded, { ...env, GATEWAY: gateway, ADMISSION_SHARING: devAdmission, CAIL_IDENTITY_JWKS: iss.jwksJson, CAIL_IDENTITY_ISSUER: iss.issuer, CAIL_LOG_ENV: "development" }, ctx);
     const location = response.headers.get("location");
     if (location?.startsWith(ORIGIN)) {
       const out = new Response(response.body, response);

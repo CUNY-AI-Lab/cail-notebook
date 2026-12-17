@@ -1,9 +1,12 @@
+import type { AdmissionSharing } from "./sharing";
 import type { NotebookStore } from "./store/NotebookStore";
 
 export interface Env {
   ASSETS?: Fetcher;
   /** Service binding to the Gateway Worker (cail-model-api, entrypoint GatewayInternal). */
   GATEWAY?: Fetcher;
+  /** Service binding to Admission (cail-tools-admission, entrypoint AdmissionSharing). Absent: email and class sharing are off. */
+  ADMISSION_SHARING?: AdmissionSharing;
   DB: D1Database;
   FILES: R2Bucket;
   NOTEBOOKS: DurableObjectNamespace<NotebookStore>;

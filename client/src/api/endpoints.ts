@@ -1,5 +1,5 @@
 // Typed wrappers for the routes in worker/src/routes/api.ts.
-import type { Artifact, ArtifactKind, JobState, Message, ModelsResponse, Note, NotebookInvite, NotebookMember, NotebookSummary, SourceKind, SourceSummary, TextWindow, Thread } from "../../../shared/types";
+import type { Artifact, ArtifactKind, JobState, Message, ModelsResponse, Note, NotebookSummary, ShareableClass, SharedWith, ShareSuggestion, SourceKind, SourceSummary, TextWindow, Thread } from "../../../shared/types";
 import { api } from "./client";
 
 export interface Limits {
@@ -45,12 +45,12 @@ export const endpoints = {
   deleteNotebook: (id: string) => api.del(nb(id)),
   keepNotebook: (id: string) => api.post<{ notebook: NotebookSummary }>(`${nb(id)}/keep`, {}),
 
-  sharing: (id: string) => api.get<{ members: NotebookMember[]; invites: NotebookInvite[]; limits: { members: number; invites: number; inviteDays: number } }>(`${nb(id)}/sharing`),
-  createInvite: (id: string, label: string) => api.post<{ invite: NotebookInvite; token: string }>(`${nb(id)}/invites`, { label }),
-  revokeInvite: (id: string, iid: string) => api.del(`${nb(id)}/invites/${iid}`),
-  removeMember: (id: string, mid: string) => api.del(`${nb(id)}/members/${mid}`),
+  sharing: (id: string) => api.get<{ shared_with: SharedWith[]; available: boolean }>(`${nb(id)}/sharing`),
+  sharingOptions: () => api.get<{ available: boolean; suggestions: ShareSuggestion[]; classes: ShareableClass[] }>("/sharing/options"),
+  share: (id: string, body: { emails?: string; refs?: string[]; classIds?: string[] }) =>
+    api.post<{ added: number; invalid: string[]; yourself: number; full: number; shared_with: SharedWith[] }>(`${nb(id)}/shares`, body),
+  unshare: (id: string, sid: string) => api.del(`${nb(id)}/shares/${sid}`),
   leaveNotebook: (id: string) => api.del(`${nb(id)}/membership`),
-  redeemInvite: (token: string) => api.post<{ notebook: NotebookSummary }>("/invites/redeem", { token }),
 
   listSources: (id: string) => api.get<{ sources: SourceSummary[] }>(`${nb(id)}/sources`),
   addSource: (id: string, source: NewSource) => api.post<{ source: SourceSummary }>(`${nb(id)}/sources`, source),

@@ -78,7 +78,8 @@ function NotebookRow({ notebook, warnDays, onChange, onDelete }: { notebook: Not
       )}
       <p className="notebook-meta">
         {plural(notebook.source_count, "source")} · last used {formatDate(notebook.last_active_at)}
-        {notebook.member_count ? ` · shared with ${plural(notebook.member_count, "person", "people")}` : ""}
+        {notebook.role === "member" && notebook.owner_name ? ` · shared by ${notebook.owner_name}` : ""}
+        {notebook.role === "owner" && notebook.member_count ? ` · shared with ${plural(notebook.member_count, "person or class", "people or classes")}` : ""}
       </p>
       {warn ? (
         <p className="retention-warning">
@@ -229,7 +230,7 @@ export function NotebookList() {
       {deleting && deleting.role !== "owner" ? (
         <ConfirmDialog
           title="Leave this notebook?"
-          message={<p>You will no longer see “{deleting.title}”. To come back, ask its owner for a new link.</p>}
+          message={<p>You will no longer see “{deleting.title}”. To come back, ask its owner to share it with you again.</p>}
           confirmLabel="Leave notebook"
           onConfirm={() => remove(deleting)}
           onClose={() => setDeleting(null)}

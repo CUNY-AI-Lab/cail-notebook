@@ -94,18 +94,17 @@ test("keyboard only: create a notebook, add a source and ask", async ({ page }) 
   await expect(page.locator("mark").first()).toBeVisible();
 });
 
-test("the Share dialog makes a link, lists it, and has no serious axe violations", async ({ page }) => {
+test("the Share dialog shares by email and with a class, and has no serious axe violations", async ({ page }) => {
   await newNotebook(page, `Share ${Date.now()}`);
   await page.getByRole("button", { name: "Share" }).click();
   const dialog = page.getByRole("dialog", { name: /^Share/u });
-  await dialog.getByRole("textbox", { name: "Who is this link for?" }).fill("A colleague");
-  await dialog.getByRole("button", { name: "Make link" }).click();
-  await expect(dialog.getByRole("textbox", { name: /Link for A colleague/u })).toHaveValue(/\/notebook\/join\?code=[A-Za-z0-9_-]{43}$/u);
-  await expect(dialog.getByRole("button", { name: "Withdraw link for A colleague" })).toBeVisible();
+  await dialog.getByRole("textbox", { name: "Add people by CUNY email" }).fill("bob@example.cuny.edu, someone@example.cuny.edu");
+  await dialog.getByRole("button", { name: "Share", exact: true }).click();
+  await expect(dialog.getByRole("status")).toContainText("Shared with 2 more people.");
+  await expect(dialog.getByRole("button", { name: "Remove bob@example.cuny.edu" })).toBeVisible();
+  await dialog.getByRole("button", { name: "Share with class" }).click();
+  await expect(dialog.getByRole("button", { name: "Remove HIST 210 (local) (Spring 2027)" })).toBeVisible();
   expect(await seriousViolations(page)).toEqual([]);
-  // The owner opening their own link lands back on the notebook without using it up.
-  const link = await dialog.getByRole("textbox", { name: /Link for A colleague/u }).inputValue();
-  await page.goto(link);
-  await expect(page.getByRole("button", { name: "Share" })).toBeVisible();
-  await expect(page).not.toHaveURL(/code=/u);
+  await dialog.getByRole("button", { name: "Remove someone@example.cuny.edu" }).click();
+  await expect(dialog.getByRole("button", { name: "Remove someone@example.cuny.edu" })).toHaveCount(0);
 });

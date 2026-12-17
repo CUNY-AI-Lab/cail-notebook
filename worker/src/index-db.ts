@@ -1,5 +1,6 @@
 // D1 index of notebooks: listing, ownership, per-person limits, the retention clock. No source text.
-import type { NotebookInvite, NotebookMember, NotebookRole, NotebookSummary } from "../../shared/types";
+import type { NotebookRole, NotebookSummary, SharedWith } from "../../shared/types";
+import type { SharingProfile } from "./sharing";
 import { DAY_MS } from "./limits";
 import { uuidv7 } from "./ids";
 
@@ -14,12 +15,20 @@ interface Row {
   last_active_at: number;
   delete_after: number;
   member_count?: number;
+  owner_name?: string | null;
 }
 
-/** Members per notebook, open invitations per notebook, and how long an invitation link works. */
-export const SHARING_LIMITS = { members: 10, invites: 20, inviteDays: 7 } as const;
+/** People and classes a notebook is shared with (link members from before email sharing, plus shares). */
+const MEMBER_COUNT =
+  "((SELECT COUNT(*) FROM notebook_members m WHERE m.notebook_id = notebooks.id) + (SELECT COUNT(*) FROM notebook_shares x WHERE x.notebook_id = notebooks.id)) AS member_count";
 
-const MEMBER_COUNT = "(SELECT COUNT(*) FROM notebook_members m WHERE m.notebook_id = notebooks.id) AS member_count";
+/** True when the caller may open the notebook as a member: a link member, or shared by handle or class. */
+const MEMBER_OF = `(EXISTS (SELECT 1 FROM notebook_members j WHERE j.notebook_id = notebooks.id AND j.member_subject = ?2)
+  OR EXISTS (SELECT 1 FROM notebook_shares s WHERE s.notebook_id = notebooks.id
+    AND ((s.kind = 'person' AND s.target IN (SELECT value FROM json_each(?3)))
+      OR (s.kind = 'class' AND s.target IN (SELECT value FROM json_each(?4))))))`;
+
+const profileArgs = (profile: SharingProfile | null) => [JSON.stringify(profile?.handles ?? []), JSON.stringify(profile?.classIds ?? [])] as const;
 
 const summary = (row: Row, role: NotebookRole = "owner"): NotebookSummary => ({
   id: row.id,
@@ -32,6 +41,7 @@ const summary = (row: Row, role: NotebookRole = "owner"): NotebookSummary => ({
   delete_after: row.delete_after,
   role,
   member_count: row.member_count ?? 0,
+  owner_name: role === "member" ? (row.owner_name ?? null) : null,
 });
 
 export async function listNotebooks(db: D1Database, subject: string): Promise<NotebookSummary[]> {
@@ -39,11 +49,11 @@ export async function listNotebooks(db: D1Database, subject: string): Promise<No
   return results.map((row) => summary(row));
 }
 
-/** Notebooks other people have shared with the caller. */
-export async function listSharedNotebooks(db: D1Database, subject: string): Promise<NotebookSummary[]> {
+/** Notebooks other people have shared with the caller (by email, by class, or an older link). */
+export async function listSharedNotebooks(db: D1Database, subject: string, profile: SharingProfile | null): Promise<NotebookSummary[]> {
   const { results } = await db
-    .prepare(`SELECT notebooks.*, ${MEMBER_COUNT} FROM notebooks JOIN notebook_members j ON j.notebook_id = notebooks.id WHERE j.member_subject = ? ORDER BY notebooks.last_active_at DESC`)
-    .bind(subject)
+    .prepare(`SELECT notebooks.*, ${MEMBER_COUNT} FROM notebooks WHERE owner_subject != ?2 AND ${MEMBER_OF} ORDER BY notebooks.last_active_at DESC LIMIT ?1`)
+    .bind(200, subject, ...profileArgs(profile))
     .all<Row>();
   return results.map((row) => summary(row, "member"));
 }
@@ -63,15 +73,13 @@ export interface NotebookAccess {
 
 /**
  * The notebook if the caller owns it or it is shared with them, else null. Anyone else gets the
- * same null as for a notebook that does not exist.
+ * same null as for a notebook that does not exist. `profile` is the caller's handles and classes;
+ * null checks ownership and link membership only.
  */
-export async function accessibleNotebook(db: D1Database, subject: string, id: string): Promise<NotebookAccess | null> {
+export async function accessibleNotebook(db: D1Database, subject: string, id: string, profile: SharingProfile | null = null): Promise<NotebookAccess | null> {
   const row = await db
-    .prepare(
-      `SELECT *, ${MEMBER_COUNT} FROM notebooks WHERE id = ?1
-         AND (owner_subject = ?2 OR EXISTS (SELECT 1 FROM notebook_members j WHERE j.notebook_id = notebooks.id AND j.member_subject = ?2))`,
-    )
-    .bind(id, subject)
+    .prepare(`SELECT *, ${MEMBER_COUNT} FROM notebooks WHERE id = ?1 AND (owner_subject = ?2 OR ${MEMBER_OF})`)
+    .bind(id, subject, ...profileArgs(profile))
     .first<Row>();
   if (!row) return null;
   const role: NotebookRole = row.owner_subject === subject ? "owner" : "member";
@@ -119,6 +127,7 @@ export async function deleteNotebookRow(db: D1Database, subject: string, id: str
   await db.batch([
     db.prepare(`DELETE FROM notebook_members WHERE notebook_id = ?1 AND ${mine}`).bind(id, subject),
     db.prepare(`DELETE FROM notebook_invites WHERE notebook_id = ?1 AND ${mine}`).bind(id, subject),
+    db.prepare(`DELETE FROM notebook_shares WHERE notebook_id = ?1 AND ${mine}`).bind(id, subject),
     db.prepare("DELETE FROM upload_reservations WHERE notebook_id = ? AND owner_subject = ?").bind(id, subject),
     db.prepare("DELETE FROM notebooks WHERE id = ? AND owner_subject = ?").bind(id, subject),
   ]);
@@ -163,112 +172,110 @@ export async function expiredNotebooks(db: D1Database, now: number, limit = 100)
 
 // ---- Sharing ----
 
-/** Hex SHA-256 of an invitation secret: only the hash is stored. */
-export async function tokenHash(token: string): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
-  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+export async function hasShares(db: D1Database, notebookId: string): Promise<boolean> {
+  return (await db.prepare("SELECT 1 FROM notebook_shares WHERE notebook_id = ? LIMIT 1").bind(notebookId).first()) !== null;
 }
 
-/** 32 random bytes, base64url: the secret in an invitation link. */
-export function newInviteToken(): string {
-  const bytes = crypto.getRandomValues(new Uint8Array(32));
-  return btoa(String.fromCharCode(...bytes)).replace(/\+/gu, "-").replace(/\//gu, "_").replace(/=+$/u, "");
-}
-
-export const INVITE_TOKEN = /^[A-Za-z0-9_-]{43}$/u;
-
-export async function listMembers(db: D1Database, notebookId: string): Promise<NotebookMember[]> {
-  const { results } = await db.prepare("SELECT id, label, joined_at FROM notebook_members WHERE notebook_id = ? ORDER BY joined_at").bind(notebookId).all<NotebookMember>();
-  return results;
-}
-
-export async function listInvites(db: D1Database, notebookId: string, now = Date.now()): Promise<NotebookInvite[]> {
-  const { results } = await db
-    .prepare("SELECT id, label, created_at, expires_at FROM notebook_invites WHERE notebook_id = ? AND expires_at > ? ORDER BY created_at")
-    .bind(notebookId, now)
-    .all<NotebookInvite>();
-  return results;
+/** Everyone the notebook is shared with, as its owner sees them: never a subject or a handle. */
+export async function listSharedWith(db: D1Database, notebookId: string): Promise<SharedWith[]> {
+  const [shares, members] = await Promise.all([
+    db.prepare("SELECT id, kind, label, created_at FROM notebook_shares WHERE notebook_id = ? ORDER BY kind DESC, created_at, rowid").bind(notebookId).all<{ id: string; kind: "person" | "class"; label: string; created_at: number }>(),
+    db.prepare("SELECT id, label, joined_at FROM notebook_members WHERE notebook_id = ? ORDER BY joined_at").bind(notebookId).all<{ id: string; label: string; joined_at: number }>(),
+  ]);
+  return [
+    ...shares.results.map((r) => ({ id: r.id, kind: r.kind, label: r.label, since: r.created_at })),
+    ...members.results.map((r) => ({ id: r.id, kind: "link" as const, label: r.label, since: r.joined_at })),
+  ];
 }
 
 /**
- * Makes an invitation for a notebook the owner holds, while the notebook is under both the member
- * and open-invitation limits (one statement, so two requests cannot both pass). Returns null when
- * it is full.
+ * Shares the notebook with people (handles) or classes, skipping ones already there, while the
+ * notebook stays under its limit for that kind (each insert checks the count in the same statement).
+ * Returns how many were added and how many did not fit.
  */
-export async function createInvite(
+export async function addShares(
   db: D1Database,
-  r: { ownerSubject: string; notebookId: string; label: string; token: string; now: number },
-): Promise<NotebookInvite | null> {
-  const invite: NotebookInvite = { id: uuidv7(r.now), label: r.label, created_at: r.now, expires_at: r.now + SHARING_LIMITS.inviteDays * DAY_MS };
-  const result = await db
-    .prepare(
-      `INSERT INTO notebook_invites (id, token_hash, notebook_id, label, created_at, expires_at)
-       SELECT ?1, ?2, ?3, ?4, ?5, ?6
-       WHERE EXISTS (SELECT 1 FROM notebooks WHERE id = ?3 AND owner_subject = ?7)
-         AND (SELECT COUNT(*) FROM notebook_members WHERE notebook_id = ?3) < ?8
-         AND (SELECT COUNT(*) FROM notebook_invites WHERE notebook_id = ?3 AND expires_at > ?5) < ?9`,
-    )
-    .bind(invite.id, await tokenHash(r.token), r.notebookId, r.label, r.now, invite.expires_at, r.ownerSubject, SHARING_LIMITS.members, SHARING_LIMITS.invites)
-    .run();
-  return result.meta.changes === 1 ? invite : null;
-}
-
-export async function revokeInvite(db: D1Database, notebookId: string, inviteId: string): Promise<boolean> {
-  const result = await db.prepare("DELETE FROM notebook_invites WHERE id = ? AND notebook_id = ?").bind(inviteId, notebookId).run();
-  return result.meta.changes === 1;
-}
-
-export async function removeMember(db: D1Database, notebookId: string, memberId: string): Promise<boolean> {
-  const result = await db.prepare("DELETE FROM notebook_members WHERE id = ? AND notebook_id = ?").bind(memberId, notebookId).run();
-  return result.meta.changes === 1;
-}
-
-/** A member leaves a notebook shared with them. */
-export async function leaveNotebook(db: D1Database, notebookId: string, subject: string): Promise<boolean> {
-  const result = await db.prepare("DELETE FROM notebook_members WHERE notebook_id = ? AND member_subject = ?").bind(notebookId, subject).run();
-  return result.meta.changes === 1;
-}
-
-export type RedeemResult = { ok: true; notebookId: string } | { ok: false; reason: "invalid" | "full" };
-
-/**
- * Opens an invitation link. The owner opening their own link, or a member opening another, lands
- * on the notebook without using the link up. Anyone else uses it up (deleting it is the gate, so
- * two people opening one link cannot both join) and becomes a member while the notebook is under
- * its member limit.
- */
-export async function redeemInvite(db: D1Database, token: string, subject: string, now = Date.now()): Promise<RedeemResult> {
-  const hash = await tokenHash(token);
-  const found = await db
-    .prepare(
-      `SELECT i.notebook_id AS notebook_id, n.owner_subject AS owner_subject,
-              EXISTS (SELECT 1 FROM notebook_members j WHERE j.notebook_id = i.notebook_id AND j.member_subject = ?2) AS member
-         FROM notebook_invites i JOIN notebooks n ON n.id = i.notebook_id
-        WHERE i.token_hash = ?1 AND i.expires_at > ?3`,
-    )
-    .bind(hash, subject, now)
-    .first<{ notebook_id: string; owner_subject: string; member: number }>();
-  if (!found) return { ok: false, reason: "invalid" };
-  if (found.owner_subject === subject || found.member) return { ok: true, notebookId: found.notebook_id };
-  const taken = await db.prepare("DELETE FROM notebook_invites WHERE token_hash = ? AND expires_at > ? RETURNING notebook_id, label").bind(hash, now).first<{ notebook_id: string; label: string }>();
-  if (!taken) return { ok: false, reason: "invalid" };
-  const joined = await db
-    .prepare(
-      `INSERT INTO notebook_members (id, notebook_id, member_subject, label, joined_at)
-       SELECT ?1, ?2, ?3, ?4, ?5
-       WHERE EXISTS (SELECT 1 FROM notebooks WHERE id = ?2)
-         AND (SELECT COUNT(*) FROM notebook_members WHERE notebook_id = ?2) < ?6
-       ON CONFLICT (notebook_id, member_subject) DO NOTHING`,
-    )
-    .bind(uuidv7(now), taken.notebook_id, subject, taken.label, now, SHARING_LIMITS.members)
-    .run();
-  if (joined.meta.changes !== 1) {
-    const already = await db.prepare("SELECT 1 FROM notebook_members WHERE notebook_id = ? AND member_subject = ?").bind(taken.notebook_id, subject).first();
-    if (!already) return { ok: false, reason: "full" };
+  notebookId: string,
+  kind: "person" | "class",
+  entries: Array<{ target: string; label: string }>,
+  limit: number,
+  now = Date.now(),
+): Promise<{ added: number; full: number }> {
+  let added = 0;
+  let full = 0;
+  for (const entry of entries) {
+    const result = await db
+      .prepare(
+        `INSERT INTO notebook_shares (id, notebook_id, kind, target, label, created_at)
+         SELECT ?1, ?2, ?3, ?4, ?5, ?6 WHERE (SELECT COUNT(*) FROM notebook_shares WHERE notebook_id = ?2 AND kind = ?3) < ?7
+         ON CONFLICT (notebook_id, kind, target) DO NOTHING`,
+      )
+      .bind(uuidv7(now), notebookId, kind, entry.target, entry.label, now, limit)
+      .run();
+    if (result.meta.changes === 1) added++;
+    else {
+      const exists = await db.prepare("SELECT 1 FROM notebook_shares WHERE notebook_id = ? AND kind = ? AND target = ?").bind(notebookId, kind, entry.target).first();
+      if (!exists) full++;
+    }
   }
-  return { ok: true, notebookId: taken.notebook_id };
+  return { added, full };
 }
 
-export async function deleteExpiredInvites(db: D1Database, now: number): Promise<void> {
-  await db.prepare("DELETE FROM notebook_invites WHERE expires_at <= ?").bind(now).run();
+export async function removeShare(db: D1Database, notebookId: string, shareId: string): Promise<boolean> {
+  const share = await db.prepare("DELETE FROM notebook_shares WHERE id = ? AND notebook_id = ?").bind(shareId, notebookId).run();
+  if (share.meta.changes === 1) return true;
+  const member = await db.prepare("DELETE FROM notebook_members WHERE id = ? AND notebook_id = ?").bind(shareId, notebookId).run();
+  return member.meta.changes === 1;
+}
+
+/** A person leaves a notebook shared with them: their link membership and every share to one of their handles. */
+export async function leaveNotebook(db: D1Database, notebookId: string, subject: string, profile: SharingProfile): Promise<void> {
+  await db.batch([
+    db.prepare("DELETE FROM notebook_members WHERE notebook_id = ? AND member_subject = ?").bind(notebookId, subject),
+    db.prepare("DELETE FROM notebook_shares WHERE notebook_id = ? AND kind = 'person' AND target IN (SELECT value FROM json_each(?))").bind(notebookId, JSON.stringify(profile.handles)),
+  ]);
+}
+
+/** Records the owner's name and one of their handles, so people can see who shared and share back. */
+export async function setOwnerIdentity(db: D1Database, notebookId: string, ownerSubject: string, profile: SharingProfile): Promise<void> {
+  await db
+    .prepare("UPDATE notebooks SET owner_name = ?, owner_handle = COALESCE(?, owner_handle) WHERE id = ? AND owner_subject = ?")
+    .bind(profile.displayName, profile.handles[0] ?? null, notebookId, ownerSubject)
+    .run();
+}
+
+/** Remembers the addresses an owner shared with, for suggestions. Keeps the 200 most recent. */
+export async function rememberContacts(db: D1Database, ownerSubject: string, contacts: Array<{ handle: string; email: string }>, now = Date.now()): Promise<void> {
+  if (!contacts.length) return;
+  await db.batch([
+    ...contacts.map((c) =>
+      db
+        .prepare(
+          `INSERT INTO share_contacts (owner_subject, handle, email, last_used_at) VALUES (?1, ?2, ?3, ?4)
+           ON CONFLICT (owner_subject, handle) DO UPDATE SET email = ?3, last_used_at = ?4`,
+        )
+        .bind(ownerSubject, c.handle, c.email, now),
+    ),
+    db
+      .prepare("DELETE FROM share_contacts WHERE owner_subject = ?1 AND handle NOT IN (SELECT handle FROM share_contacts WHERE owner_subject = ?1 ORDER BY last_used_at DESC LIMIT 200)")
+      .bind(ownerSubject),
+  ]);
+}
+
+export async function contacts(db: D1Database, ownerSubject: string): Promise<Array<{ handle: string; email: string }>> {
+  const { results } = await db.prepare("SELECT handle, email FROM share_contacts WHERE owner_subject = ? ORDER BY last_used_at DESC LIMIT 200").bind(ownerSubject).all<{ handle: string; email: string }>();
+  return results;
+}
+
+/** Owners of notebooks shared with the caller who can be shared back with (their name and a handle). */
+export async function sharersWithMe(db: D1Database, subject: string, profile: SharingProfile | null): Promise<Array<{ notebookId: string; ownerName: string | null; ownerHandle: string; title: string }>> {
+  const { results } = await db
+    .prepare(`SELECT id, owner_name, owner_handle, title FROM notebooks WHERE owner_subject != ?2 AND owner_handle IS NOT NULL AND ${MEMBER_OF} ORDER BY last_active_at DESC LIMIT ?1`)
+    .bind(100, subject, ...profileArgs(profile))
+    .all<{ id: string; owner_name: string | null; owner_handle: string; title: string }>();
+  return results.map((r) => ({ notebookId: r.id, ownerName: r.owner_name, ownerHandle: r.owner_handle, title: r.title }));
+}
+
+export async function pruneSharingProfiles(db: D1Database, now: number): Promise<void> {
+  await db.prepare("DELETE FROM sharing_profiles WHERE fetched_at < ?").bind(now - DAY_MS).run();
 }

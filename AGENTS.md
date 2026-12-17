@@ -16,10 +16,12 @@
   only; never put a question, source text, title, file name, web address, subject, token or provider
   body in an event. `route` is a template (`{id}`), `error_type` a code or a packed count slug.
 - Only `worker/src/store/address.ts` turns a subject and notebook ID into a Durable Object stub. Every
-  notebook route checks in D1 first that the caller owns the notebook or is a member of it (shared by
-  an invitation link), then addresses the OWNER's object; anyone else gets a 404. Owner-only routes
+  notebook route checks in D1 first that the caller owns the notebook or it is shared with them (by
+  email handle or class, from Admission's `AdmissionSharing`, or an older link membership), then
+  addresses the OWNER's object; anyone else gets a 404. If Admission is unreachable, shared access
+  fails closed; owners are never affected. Owner-only routes
   (rename, delete, sharing) answer members 403. Conversations are scoped to their author inside the
-  object. Never send a subject to the browser: members are shown by the owner's label.
+  object. Never send a subject or a sharing handle to the browser: people are shown by the email the owner typed.
 - The Gateway is reached only through `env.GATEWAY`; a global `fetch` to the tools host from this
   zone answers 404.
 - `worker/src/store/schema.ts` migrations are append-only; `test/fixtures/schema-v1.json` freezes v1.

@@ -47,13 +47,18 @@ address or the person's identity.
   only), refuses private-looking names and the lab's own hosts, and re-checks every redirect hop.
 - Per-person storage (500 MB) is reserved in D1 in one conditional statement before an upload
   starts, so concurrent uploads cannot pass the limit together.
-- Sharing (`migrations/0003_sharing.sql`, `worker/src/index-db.ts`): Doorway gives the tool only an
-  opaque subject, never an email, so the owner invites someone with a single-use link that expires
-  after 7 days (only its SHA-256 is stored). Whoever opens it while signed in becomes a member: they
-  can read and add sources, chat, and use notes and studio outputs, and change or delete only the
-  sources, notes and outputs they added; conversations stay private to the person who started them; renaming, deleting and sharing are the owner's. Members' uploads count
-  against the owner's storage; their questions spend their own Gateway allowance. Up to 10 members
-  and 20 unused links per notebook.
+- Sharing (`migrations/0004_share_by_email_and_class.sql`, `worker/src/sharing.ts`): Doorway gives
+  the tool only an opaque subject, never an email. The owner types or pastes CUNY email addresses, or
+  picks a class they teach; Admission's `AdmissionSharing` entrypoint turns each address into an
+  opaque sharing handle and tells the tool, for a signed-in person, their handles and current
+  classes (cached in D1 for five minutes). Admission looks nobody up for the owner, so the answer is
+  the same whether or not someone has CAIL access yet; they see the notebook once they sign in with
+  that address. Suggestions are only people the owner shared with before and people who shared with
+  them. People with access can read and add sources, chat, and use notes and studio outputs, and
+  change or delete only what they added; conversations stay private to the person who started them;
+  renaming, deleting and sharing are the owner's. Their uploads count against the owner's storage;
+  their questions spend their own Gateway allowance. Up to 100 people and 10 classes per notebook.
+  The single-use links of `0003_sharing.sql` are gone; people who joined by one keep their access.
 
 ## Develop
 

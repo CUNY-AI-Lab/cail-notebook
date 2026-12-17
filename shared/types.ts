@@ -46,25 +46,36 @@ export interface NotebookSummary {
   delete_after: number;
   /** "owner" for the caller's own notebooks; "member" for one shared with them. */
   role: NotebookRole;
-  /** People the notebook is shared with (not counting the owner). */
+  /** People and classes the notebook is shared with (not counting the owner). */
   member_count: number;
+  /** Who shared it, for a notebook shared with the caller (null for their own, or if unknown). */
+  owner_name: string | null;
 }
 
 export type NotebookRole = "owner" | "member";
 
-/** Someone a notebook is shared with, as its owner sees them: the name they gave the invitation. */
-export interface NotebookMember {
+/** Someone or some class a notebook is shared with, as its owner sees them. */
+export interface SharedWith {
   id: string;
+  /** "person": by email; "class": a class the owner teaches; "link": joined by an older invitation link. */
+  kind: "person" | "class" | "link";
+  /** The email the owner typed, the class title, or the name given to an older link. */
   label: string;
-  joined_at: number;
+  since: number;
 }
 
-/** An invitation link not yet opened. The link itself is shown once, when it is made. */
-export interface NotebookInvite {
-  id: string;
+/** A suggestion in the Share dialog: someone the owner shared with before, or who shared with them. */
+export interface ShareSuggestion {
+  ref: string;
   label: string;
-  created_at: number;
-  expires_at: number;
+  detail: string | null;
+}
+
+export interface ShareableClass {
+  id: string;
+  title: string;
+  term: string | null;
+  student_count: number;
 }
 
 export interface Citation {
