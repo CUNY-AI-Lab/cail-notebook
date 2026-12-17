@@ -120,6 +120,63 @@ describe("notebooks", () => {
     expect(listed.objects.some((o) => o.key.includes(source.id))).toBe(false);
   });
 
+  it("reserves storage before an upload, so concurrent uploads cannot pass the per-person limit together", async () => {
+    // 100 bytes allowed; two 60-byte uploads at once: exactly one may be stored.
+    const env = await makeEnv({ MAX_STORED_BYTES: "100" });
+    const id = await createNotebook(env);
+    const a = await addSource(env, id, ESSAY, { kind: "pdf", title: "a.pdf" });
+    const b = await addSource(env, id, ESSAY, { kind: "pdf", title: "b.pdf" });
+    const bytes = new TextEncoder().encode(`%PDF-1.7\n${"x".repeat(51)}`);
+    expect(bytes.byteLength).toBe(60);
+    // Hold both bodies open until both requests are in flight, so both checks happen before either put.
+    const gates: Array<() => void> = [];
+    const slowBody = () =>
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          gates.push(() => {
+            controller.enqueue(bytes);
+            controller.close();
+          });
+        },
+      });
+    const put = (sid: string) =>
+      call(api(`/notebooks/${id}/sources/${sid}/original`), { method: "PUT", body: slowBody(), headers: { "content-type": "application/pdf", "content-length": "60" }, env });
+    const pending = [put(a.id), put(b.id)];
+    while (gates.length < 2) await new Promise((r) => setTimeout(r, 5));
+    await new Promise((r) => setTimeout(r, 50));
+    for (const open of gates) open();
+    const results = await Promise.all(pending);
+    const statuses = results.map((r) => r.status).sort();
+    expect(statuses).toEqual([201, 409]);
+    const refusedBody = await json(results.find((r) => r.status === 409)!);
+    expect(refusedBody.error.code).toBe("limit_reached");
+    const nb = await json(await call(api(`/notebooks/${id}`), { env }));
+    expect(nb.notebook.stored_bytes).toBe(60);
+    // The reservation is released: after deleting the stored original there is room again.
+    const stored = results[0]!.status === 201 ? a : b;
+    const other = stored === a ? b : a;
+    expect((await call(api(`/notebooks/${id}/sources/${stored.id}`), { method: "DELETE", env })).status).toBe(204);
+    const retry = await call(api(`/notebooks/${id}/sources/${other.id}/original`), { method: "PUT", body: bytes, headers: { "content-type": "application/pdf", "content-length": "60" }, env });
+    expect(retry.status).toBe(201);
+    // Storage is per person across tests in this file: leave none behind.
+    expect((await call(api(`/notebooks/${id}`), { method: "DELETE", env })).status).toBe(204);
+  });
+
+  it("releases the reservation when an upload fails", async () => {
+    const env = await makeEnv({ MAX_STORED_BYTES: "100" });
+    const id = await createNotebook(env);
+    const a = await addSource(env, id, ESSAY, { kind: "pdf", title: "a.pdf" });
+    const bytes = new TextEncoder().encode(`%PDF-1.7\n${"x".repeat(51)}`);
+    // Declares 60 bytes, sends 10: the fixed-length stream refuses it.
+    const short = await call(api(`/notebooks/${id}/sources/${a.id}/original`), { method: "PUT", body: bytes.slice(0, 10), headers: { "content-type": "application/pdf", "content-length": "60" }, env });
+    expect(short.status).toBeGreaterThanOrEqual(400);
+    const listed = await testEnv.FILES.list({ prefix: "u/" });
+    expect(listed.objects.some((o) => o.key.includes(a.id))).toBe(false);
+    const ok = await call(api(`/notebooks/${id}/sources/${a.id}/original`), { method: "PUT", body: bytes, headers: { "content-type": "application/pdf", "content-length": "60" }, env });
+    expect(ok.status).toBe(201);
+    expect((await call(api(`/notebooks/${id}`), { method: "DELETE", env })).status).toBe(204);
+  });
+
   it("notes and threads", async () => {
     const env = await makeEnv();
     const id = await createNotebook(env);

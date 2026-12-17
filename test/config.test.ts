@@ -24,6 +24,9 @@ describe("wrangler.jsonc as deployed", () => {
     expect(config.vars.CAIL_IDENTITY_JWKS).toBeUndefined();
     expect(config.vars.CAIL_IDENTITY_ISSUER).toBe("https://tools.ailab.gc.cuny.edu/cail-sso");
     expect(config.compatibility_flags).toEqual(expect.arrayContaining(["nodejs_compat", "webcrypto_modern_algorithms"]));
+    // Web-page sources are fetched with the global fetch: egress must be public addresses only, so a
+    // public name that resolves to a private address cannot reach anything internal.
+    expect(config.compatibility_flags).toContain("global_fetch_strictly_public");
     expect(config.triggers.crons).toEqual(["17 7 * * *"]);
     expect(config.account_id).toBe("452c33847cf5cb1e46f391fca32fd1b5");
     expect(config.observability?.logs?.invocation_logs ?? config.observability?.invocation_logs).toBe(false);

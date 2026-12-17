@@ -42,11 +42,6 @@ export async function countNotebooks(db: D1Database, subject: string): Promise<n
   return row?.c ?? 0;
 }
 
-export async function storedBytes(db: D1Database, subject: string): Promise<number> {
-  const row = await db.prepare("SELECT COALESCE(SUM(stored_bytes), 0) AS b FROM notebooks WHERE owner_subject = ?").bind(subject).first<{ b: number }>();
-  return row?.b ?? 0;
-}
-
 /** Inserts a notebook only while the person is under `max` (one statement, so two requests cannot both pass). */
 export async function createNotebook(db: D1Database, subject: string, title: string, max: number, retentionDays: number, now = Date.now()): Promise<NotebookSummary | null> {
   const id = uuidv7(now);
@@ -78,7 +73,42 @@ export async function setCounts(db: D1Database, subject: string, id: string, cou
 }
 
 export async function deleteNotebookRow(db: D1Database, subject: string, id: string): Promise<void> {
-  await db.prepare("DELETE FROM notebooks WHERE id = ? AND owner_subject = ?").bind(id, subject).run();
+  await db.batch([
+    db.prepare("DELETE FROM upload_reservations WHERE notebook_id = ? AND owner_subject = ?").bind(id, subject),
+    db.prepare("DELETE FROM notebooks WHERE id = ? AND owner_subject = ?").bind(id, subject),
+  ]);
+}
+
+/** How long an upload's reservation counts if the Worker never releases it (past the request deadline). */
+export const RESERVATION_TTL_MS = 15 * 60 * 1000;
+
+/**
+ * Holds `bytes` of the person's storage for an upload in flight. One statement, so the check and the
+ * hold cannot interleave with another upload's: the row is inserted only if stored bytes, live
+ * reservations and this upload together fit `limit`. Returns false when they do not.
+ */
+export async function reserveUpload(
+  db: D1Database,
+  r: { id: string; subject: string; notebookId: string; bytes: number; limit: number; now: number },
+): Promise<boolean> {
+  const result = await db
+    .prepare(
+      `INSERT INTO upload_reservations (id, owner_subject, notebook_id, bytes, expires_at)
+       SELECT ?1, ?2, ?3, ?4, ?5
+       WHERE (SELECT COALESCE(SUM(stored_bytes), 0) FROM notebooks WHERE owner_subject = ?2)
+           + (SELECT COALESCE(SUM(bytes), 0) FROM upload_reservations WHERE owner_subject = ?2 AND expires_at > ?6)
+           + ?4 <= ?7`,
+    )
+    .bind(r.id, r.subject, r.notebookId, r.bytes, r.now + RESERVATION_TTL_MS, r.now, r.limit)
+    .run();
+  return result.meta.changes === 1;
+}
+
+export async function releaseUpload(db: D1Database, id: string, now: number): Promise<void> {
+  await db.batch([
+    db.prepare("DELETE FROM upload_reservations WHERE id = ?").bind(id),
+    db.prepare("DELETE FROM upload_reservations WHERE expires_at <= ?").bind(now),
+  ]);
 }
 
 export async function expiredNotebooks(db: D1Database, now: number, limit = 100): Promise<Array<{ id: string; owner_subject: string }>> {

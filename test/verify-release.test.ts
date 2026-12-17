@@ -34,7 +34,7 @@ describe("release check", () => {
       id: "v1",
       annotations: { "workers/tag": sha, "workers/message": `commit ${sha}` },
       resources: {
-        script_runtime: { compatibility_date: "2026-12-01", compatibility_flags: ["webcrypto_modern_algorithms", "nodejs_compat"] },
+        script_runtime: { compatibility_date: "2026-12-01", compatibility_flags: ["webcrypto_modern_algorithms", "global_fetch_strictly_public", "nodejs_compat"] },
         bindings: [
           { name: "CF_VERSION_METADATA", type: "version_metadata" },
           { name: "CAIL_IDENTITY_JWKS", type: "secret_text" },

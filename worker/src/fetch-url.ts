@@ -1,6 +1,12 @@
 // Web page sources (plan section 2.4, "URL fetch rules"). The Worker fetches a public page, keeps
 // only its main text, and never stores HTML. A PDF is handed back to the page, which reads it with
 // pdf.js like an upload.
+//
+// Two layers keep the fetch on the public web. The Worker runs with the `global_fetch_strictly_public`
+// compatibility flag, so its global fetch reaches public addresses only, whatever a name resolves to.
+// On top, checkUrl refuses private-looking names and the lab's own hosts (tools.ailab.gc.cuny.edu
+// would otherwise reach Doorway as a member), and every redirect hop is checked again before it is
+// requested.
 import { Readability } from "@mozilla/readability";
 import { parseHTML } from "linkedom";
 import { AppError } from "./errors";

@@ -4,6 +4,8 @@
   "name": "cail-notebook-dev",
   "main": "dev-worker.ts",
   "compatibility_date": "2026-12-01",
+  // Without global_fetch_strictly_public (which the deployed Worker has): real-Gateway mode reaches
+  // the key-holding proxy on 127.0.0.1. Web-page sources fetched locally are not egress-restricted.
   "compatibility_flags": ["nodejs_compat", "webcrypto_modern_algorithms"],
   "workers_dev": false,
   "assets": { "directory": "../../client/dist", "binding": "ASSETS", "run_worker_first": true, "not_found_handling": "single-page-application" },

@@ -4,7 +4,7 @@
   "name": "cail-notebook-test",
   "main": "../worker/src/index.ts",
   "compatibility_date": "2026-12-01",
-  "compatibility_flags": ["nodejs_compat", "webcrypto_modern_algorithms"],
+  "compatibility_flags": ["nodejs_compat", "webcrypto_modern_algorithms", "global_fetch_strictly_public"],
   "d1_databases": [{ "binding": "DB", "database_name": "test" }],
   "r2_buckets": [{ "binding": "FILES", "bucket_name": "test-files" }],
   "durable_objects": { "bindings": [{ "name": "NOTEBOOKS", "class_name": "NotebookStore" }] },

@@ -7,7 +7,7 @@
   "main": "worker/src/index.ts",
   "compatibility_date": "2026-12-01",
   // webcrypto_modern_algorithms: cail-identity 6 verifies ML-DSA identity JWTs with Web Crypto.
-  "compatibility_flags": ["nodejs_compat", "webcrypto_modern_algorithms"],
+  "compatibility_flags": ["nodejs_compat", "webcrypto_modern_algorithms", "global_fetch_strictly_public"],
   // Reached only through Doorway's service binding; no public hostname, no preview URLs.
   "workers_dev": false,
   "preview_urls": false,

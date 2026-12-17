@@ -43,6 +43,10 @@ address or the person's identity.
 - Studio outputs (`worker/src/artifacts/`): one JSON-mode call validated against a schema; an output
   with too few valid citations is refused.
 - The Gateway is reached only through the `GATEWAY` service binding (`GatewayInternal`).
+- Web-page sources: the Worker runs with `global_fetch_strictly_public` (egress to public addresses
+  only), refuses private-looking names and the lab's own hosts, and re-checks every redirect hop.
+- Per-person storage (500 MB) is reserved in D1 in one conditional statement before an upload
+  starts, so concurrent uploads cannot pass the limit together.
 
 ## Develop
 

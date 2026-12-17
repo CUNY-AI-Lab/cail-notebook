@@ -18,7 +18,9 @@ describe("URL rules", () => {
       "http://db.internal/",
       "http://printer.local/",
       "https://tools.ailab.gc.cuny.edu/notebook/",
+      "https://TOOLS.AILAB.GC.CUNY.EDU./notebook/",
       "https://ailab.gc.cuny.edu/",
+      "https://anything.ailab.gc.cuny.edu/",
       "https://cail-notebook.someone.workers.dev/",
       "https://example.org:8443/",
       "https://user:pass@example.org/",
@@ -29,6 +31,9 @@ describe("URL rules", () => {
   it("accepts public pages", () => {
     expect(checkUrl("https://en.wikipedia.org/wiki/Federalist_No._10#Background").href).toBe("https://en.wikipedia.org/wiki/Federalist_No._10");
     expect(checkUrl("http://example.org/a?b=c").hostname).toBe("example.org");
+    // Public CUNY pages are legitimate sources; only the lab's own hosts are refused.
+    expect(checkUrl("https://www.cuny.edu/about/").hostname).toBe("www.cuny.edu");
+    expect(checkUrl("https://www.gc.cuny.edu/news").hostname).toBe("www.gc.cuny.edu");
   });
 });
 
@@ -47,6 +52,14 @@ describe("fetching", () => {
   it("re-checks every redirect and stops after three", async () => {
     const toLocal = await fetchSource("https://example.org/", async () => new Response(null, { status: 302, headers: { location: "http://127.0.0.1/admin" } })).catch((e) => e);
     expect(toLocal.code).toBe("url_refused");
+    const seen: string[] = [];
+    const toLab = await fetchSource("https://www.cuny.edu/", async (input) => {
+      seen.push(String(input));
+      return new Response(null, { status: 302, headers: { location: "https://tools.ailab.gc.cuny.edu/notebook/api/session" } });
+    }).catch((e) => e);
+    expect(toLab.code).toBe("url_refused");
+    // The refused hop is never requested.
+    expect(seen).toEqual(["https://www.cuny.edu/"]);
     let hops = 0;
     const loop = await fetchSource("https://example.org/", async () => new Response(null, { status: 301, headers: { location: `https://example.org/${++hops}` } })).catch((e) => e);
     expect(loop.code).toBe("url_unreachable");

@@ -13,7 +13,7 @@ import { EMBED_BATCH, embed } from "../gateway/embeddings";
 import { cleanTitle, json, readJson, viaStore, type JsonObject } from "../http";
 import type { Caller } from "../identity";
 import { isId } from "../ids";
-import { createNotebook, deleteNotebookRow, listNotebooks, ownedNotebook, renameNotebook, setCounts, storedBytes, touchNotebook } from "../index-db";
+import { createNotebook, deleteNotebookRow, listNotebooks, ownedNotebook, releaseUpload, renameNotebook, reserveUpload, setCounts, touchNotebook } from "../index-db";
 import { limits as limitsOf, type Limits } from "../limits";
 import { logChatTurn, logger } from "../logging";
 import { validPages, type PageRange } from "../passages";
@@ -231,17 +231,32 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
     if (!Number.isSafeInteger(length) || length <= 0) throw new AppError("length_required", "The upload must declare its size.", 411);
     if (length > (kind === "pdf" ? l.pdfBytes : l.docxBytes)) throw new AppError("body_too_large", kind === "pdf" ? "PDFs can be up to 50 MB." : "Word files can be up to 20 MB.", 413);
     await viaStore(stub.getSource(sid));
-    if ((await storedBytes(c.env.DB, subject)) + length > l.storedBytes) throw new AppError("limit_reached", "Your stored files have reached 500 MB. Delete a notebook or source to make room.", 409);
     const body = c.req.raw.body;
     if (!body) throw new AppError("invalid_request", "The upload was empty.", 400);
+    // Hold the bytes first (atomically, in D1) so concurrent uploads cannot together pass the limit.
+    const reservation = crypto.randomUUID();
+    const reserved = await reserveUpload(c.env.DB, { id: reservation, subject, notebookId: notebook.id, bytes: length, limit: l.storedBytes, now: Date.now() });
+    if (!reserved) throw new AppError("limit_reached", "Your stored files have reached 500 MB. Delete a notebook or source to make room.", 409);
     const key = await originalKey(subject, notebook.id, sid);
-    // R2 needs a declared length: the stream is passed through a FixedLengthStream of that length,
-    // which also refuses a body longer or shorter than declared.
-    const fixed = new FixedLengthStream(length);
-    const piping = body.pipeTo(fixed.writable);
-    await Promise.all([c.env.FILES.put(key, fixed.readable, { httpMetadata: { contentType: type } }), piping]);
-    const source = await viaStore(stub.setOriginal(sid, key, length, type));
-    await refreshCounts(c, subject, notebook.id, stub);
+    let source: Awaited<ReturnType<typeof stub.setOriginal>>;
+    try {
+      // R2 needs a declared length: the stream is passed through a FixedLengthStream of that length,
+      // which also refuses a body longer or shorter than declared.
+      const fixed = new FixedLengthStream(length);
+      const piping = body.pipeTo(fixed.writable);
+      try {
+        await Promise.all([c.env.FILES.put(key, fixed.readable, { httpMetadata: { contentType: type } }), piping]);
+        source = await viaStore(stub.setOriginal(sid, key, length, type));
+      } catch (error) {
+        await c.env.FILES.delete(key).catch(() => undefined);
+        if (error instanceof AppError) throw error;
+        throw new AppError("invalid_request", "The upload did not arrive whole. Try again.", 400);
+      }
+      await refreshCounts(c, subject, notebook.id, stub);
+    } finally {
+      // Released only after the stored bytes are counted, so the upload is never uncounted.
+      await releaseUpload(c.env.DB, reservation, Date.now());
+    }
     return json({ source }, 201);
   });
 
