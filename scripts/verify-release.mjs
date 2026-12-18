@@ -54,7 +54,15 @@ export function verifyConfig(text) {
   expect(assets.directory === "./client/dist" && assets.binding === "ASSETS" && assets.run_worker_first === true, "assets must serve ./client/dist through ASSETS with run_worker_first true");
   expect(config.version_metadata?.binding === "CF_VERSION_METADATA", "version_metadata must bind CF_VERSION_METADATA");
   // Same-zone global fetch() to the Gateway URL reaches the zone origin (404); only this binding reaches it.
-  expect(JSON.stringify(config.services) === JSON.stringify([{ binding: "GATEWAY", service: "cail-model-api", entrypoint: "GatewayInternal" }]), "services must be exactly GATEWAY -> cail-model-api (GatewayInternal)");
+  // Sharing reaches Admission only through its named AdmissionSharing entrypoint.
+  expect(
+    JSON.stringify(config.services) ===
+      JSON.stringify([
+        { binding: "GATEWAY", service: "cail-model-api", entrypoint: "GatewayInternal" },
+        { binding: "ADMISSION_SHARING", service: "cail-tools-admission", entrypoint: "AdmissionSharing" },
+      ]),
+    "services must be exactly GATEWAY -> cail-model-api (GatewayInternal) and ADMISSION_SHARING -> cail-tools-admission (AdmissionSharing)",
+  );
   const d1 = config.d1_databases ?? [];
   expect(d1.length === 1 && d1[0].binding === "DB" && d1[0].database_name === "cail-notebook" && d1[0].database_id === D1_ID && d1[0].migrations_dir === "migrations", "d1_databases must be DB -> cail-notebook with the provisioned id");
   expect(JSON.stringify(config.r2_buckets) === JSON.stringify([{ binding: "FILES", bucket_name: BUCKET }]), `r2_buckets must be exactly FILES -> ${BUCKET}`);
@@ -91,6 +99,7 @@ export async function verifyDeployed({ account, token, sha, fetchImpl = fetch })
   has((b) => b.name === "CAIL_IDENTITY_ISSUER" && b.text === ISSUER, "Issuer differs from canonical issuer");
   has((b) => b.name === "ASSETS" && b.type === "assets", "Assets binding is absent");
   has((b) => b.name === "GATEWAY" && b.type === "service" && b.service === "cail-model-api" && b.entrypoint === "GatewayInternal", "GATEWAY service binding to cail-model-api (GatewayInternal) is absent");
+  has((b) => b.name === "ADMISSION_SHARING" && b.type === "service" && b.service === "cail-tools-admission" && b.entrypoint === "AdmissionSharing", "ADMISSION_SHARING service binding to cail-tools-admission (AdmissionSharing) is absent");
   has((b) => b.name === "DB" && b.type === "d1" && (b.id === D1_ID || b.database_id === D1_ID), "D1 binding to cail-notebook is absent");
   has((b) => b.name === "FILES" && b.type === "r2_bucket" && b.bucket_name === BUCKET, "R2 binding is absent");
   has((b) => b.name === "NOTEBOOKS" && b.type === "durable_object_namespace" && b.class_name === "NotebookStore", "Durable Object binding is absent");

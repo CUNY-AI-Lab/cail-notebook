@@ -19,7 +19,10 @@ describe("wrangler.jsonc as deployed", () => {
     expect(config.workers_dev).toBe(false);
     expect(config.preview_urls).toBe(false);
     expect(config.routes ?? config.route).toBeUndefined();
-    expect(config.services).toEqual([{ binding: "GATEWAY", service: "cail-model-api", entrypoint: "GatewayInternal" }]);
+    expect(config.services).toEqual([
+      { binding: "GATEWAY", service: "cail-model-api", entrypoint: "GatewayInternal" },
+      { binding: "ADMISSION_SHARING", service: "cail-tools-admission", entrypoint: "AdmissionSharing" },
+    ]);
     expect(config.secrets).toEqual({ required: ["CAIL_IDENTITY_JWKS"] });
     expect(config.vars.CAIL_IDENTITY_JWKS).toBeUndefined();
     expect(config.vars.CAIL_IDENTITY_ISSUER).toBe("https://tools.ailab.gc.cuny.edu/cail-sso");

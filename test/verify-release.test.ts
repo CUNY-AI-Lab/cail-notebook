@@ -41,6 +41,7 @@ describe("release check", () => {
           { name: "CAIL_IDENTITY_ISSUER", type: "plain_text", text: "https://tools.ailab.gc.cuny.edu/cail-sso" },
           { name: "ASSETS", type: "assets" },
           { name: "GATEWAY", type: "service", service: "cail-model-api", entrypoint: "GatewayInternal" },
+          { name: "ADMISSION_SHARING", type: "service", service: "cail-tools-admission", entrypoint: "AdmissionSharing" },
           { name: "DB", type: "d1", id: "c83091e9-8df3-4e65-a2bb-5a02cff2f2b0" },
           { name: "FILES", type: "r2_bucket", bucket_name: "cail-notebook-files" },
           { name: "NOTEBOOKS", type: "durable_object_namespace", class_name: "NotebookStore" },
