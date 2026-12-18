@@ -148,6 +148,12 @@ describe("sharing with a class", () => {
     const left = await call(api(`/notebooks/${id}/membership`), { method: "DELETE", as: CAROL, env });
     expect(left.status).toBe(409);
     expect((await json(left)).error.code).toBe("shared_with_class");
+
+    // Leaving with both a personal and a class share changes nothing: the personal share stays.
+    await share(env, id, { emails: ["carol@bmcc.cuny.edu"] });
+    expect((await call(api(`/notebooks/${id}/membership`), { method: "DELETE", as: CAROL, env })).status).toBe(409);
+    const kinds = (await json(await call(api(`/notebooks/${id}/sharing`), { env }))).shared_with.map((s: any) => s.kind).sort();
+    expect(kinds).toEqual(["class", "person"]);
   });
 });
 

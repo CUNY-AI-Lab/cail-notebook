@@ -172,6 +172,14 @@ export async function expiredNotebooks(db: D1Database, now: number, limit = 100)
 
 // ---- Sharing ----
 
+/** True when the notebook is shared with one of these classes. */
+export async function sharedWithClasses(db: D1Database, notebookId: string, classIds: string[]): Promise<boolean> {
+  if (!classIds.length) return false;
+  return (
+    (await db.prepare("SELECT 1 FROM notebook_shares WHERE notebook_id = ? AND kind = 'class' AND target IN (SELECT value FROM json_each(?)) LIMIT 1").bind(notebookId, JSON.stringify(classIds)).first()) !== null
+  );
+}
+
 export async function hasShares(db: D1Database, notebookId: string): Promise<boolean> {
   return (await db.prepare("SELECT 1 FROM notebook_shares WHERE notebook_id = ? LIMIT 1").bind(notebookId).first()) !== null;
 }

@@ -14,7 +14,7 @@ import { EMBED_BATCH, embed } from "../gateway/embeddings";
 import { cleanTitle, json, readJson, viaStore, type JsonObject } from "../http";
 import type { Caller } from "../identity";
 import { isId } from "../ids";
-import { accessibleNotebook, addShares, contacts, createNotebook, deleteNotebookRow, hasShares, leaveNotebook, listNotebooks, listSharedNotebooks, listSharedWith, rememberContacts, releaseUpload, removeShare, renameNotebook, reserveUpload, setCounts, setOwnerIdentity, sharersWithMe, touchNotebook } from "../index-db";
+import { accessibleNotebook, addShares, contacts, createNotebook, deleteNotebookRow, hasShares, leaveNotebook, listNotebooks, listSharedNotebooks, listSharedWith, rememberContacts, releaseUpload, removeShare, renameNotebook, sharedWithClasses, reserveUpload, setCounts, setOwnerIdentity, sharersWithMe, touchNotebook } from "../index-db";
 import { handlesFor, SHARE_LIMITS, sharingAvailable, sharingProfile, splitEmails, taughtClasses } from "../sharing";
 import { limits as limitsOf, type Limits } from "../limits";
 import { logChatTurn, logger } from "../logging";
@@ -260,7 +260,7 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
     }
     let classes: Array<{ target: string; label: string }> = [];
     if (classIds.length) {
-      const taught = new Map((await taughtClasses(c.env, subject)).map((k) => [k.classId, k]));
+      const taught = new Map((await taughtClasses(c.env, subject, true)).map((k) => [k.classId, k]));
       classes = classIds.map((id) => {
         const k = taught.get(id);
         if (!k) throw new AppError("invalid_request", "You can share only with classes you teach.", 400);
@@ -294,8 +294,11 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
     if (role === "owner") throw new AppError("invalid_request", "You own this notebook. Delete it instead of leaving.", 400);
     const caller = c.get("caller").subject;
     const profile = await sharingProfile(c.env, caller);
+    // Shared with a class the person is in: leaving would not remove it, so change nothing.
+    if (await sharedWithClasses(c.env.DB, notebook.id, profile.classIds)) {
+      throw new AppError("shared_with_class", "You have this notebook through a class you are in. Ask its owner to stop sharing it with the class.", 409);
+    }
     await leaveNotebook(c.env.DB, notebook.id, caller, profile);
-    if (await accessibleNotebook(c.env.DB, caller, notebook.id, profile)) throw new AppError("shared_with_class", "You have this notebook through a class you are in. Ask its owner to stop sharing it with the class.", 409);
     return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
   });
 

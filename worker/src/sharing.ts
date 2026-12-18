@@ -110,17 +110,26 @@ export async function handlesFor(env: Env, emails: string[]): Promise<{ valid: A
   return { valid, invalid };
 }
 
-export async function taughtClasses(env: Env, subject: string): Promise<TaughtClass[]> {
-  if (!env.ADMISSION_SHARING) return [];
-  try {
-    const result = await env.ADMISSION_SHARING.sharingTaughtClasses({ subject });
-    if (!result.ok) return [];
-    return result.classes
-      .filter((c) => typeof c.classId === "string" && CLASS_ID.test(c.classId) && typeof c.title === "string")
-      .map((c) => ({ classId: c.classId, title: c.title.slice(0, 200), termLabel: typeof c.termLabel === "string" ? c.termLabel.slice(0, 80) : null, studentCount: Number.isSafeInteger(c.studentCount) ? c.studentCount : 0 }));
-  } catch {
+/** Classes the person teaches. `strict` turns an Admission failure into a 503 instead of an empty list. */
+export async function taughtClasses(env: Env, subject: string, strict = false): Promise<TaughtClass[]> {
+  if (!env.ADMISSION_SHARING) {
+    if (strict) throw unavailable();
     return [];
   }
+  let result;
+  try {
+    result = await env.ADMISSION_SHARING.sharingTaughtClasses({ subject });
+  } catch {
+    if (strict) throw unavailable();
+    return [];
+  }
+  if (!result.ok) {
+    if (strict) throw unavailable();
+    return [];
+  }
+  return result.classes
+    .filter((c) => typeof c.classId === "string" && CLASS_ID.test(c.classId) && typeof c.title === "string")
+    .map((c) => ({ classId: c.classId, title: c.title.slice(0, 200), termLabel: typeof c.termLabel === "string" ? c.termLabel.slice(0, 80) : null, studentCount: Number.isSafeInteger(c.studentCount) ? c.studentCount : 0 }));
 }
 
 /** Splits pasted text into candidate addresses: commas, semicolons, spaces or new lines. */
