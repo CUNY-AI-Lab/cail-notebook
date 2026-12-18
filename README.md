@@ -8,13 +8,28 @@ at the cited passage.
 It is an unlisted beta for CUNY AI Lab members, behind CUNY Login, at
 `https://tools.ailab.gc.cuny.edu/notebook/`.
 
+## Using it
+
+- **Add sources** with Add source, or drop files anywhere on a notebook. Several files can be
+  chosen or dropped at once; each gets its own row with its progress, and can be retried, read
+  as scanned pages, or cancelled on its own. Pasted text and web addresses use the same dialog.
+- **Ask** in the conversation. Answers stream in and cite numbered passages; resting on a number
+  previews the passage, and choosing it opens the source beside the answer (a sheet on a phone).
+- **Studio**: the tiles make a summary, a study guide, an FAQ, a timeline or a quiz from the
+  ticked sources. Notes sit beside them.
+- **Go to… (Ctrl K, or ⌘K on a Mac)** finds a notebook, a source or an action by typing. The same
+  button is in the top bar.
+- On a phone the three panes are tabs (Sources, Chat, Studio) that can also be swiped.
+
 ## What is stored, and for how long
 
 Notebooks, the text of their sources, their search index, conversations, notes and saved outputs
 are stored in the CUNY AI Lab's Cloudflare account (one Durable Object per notebook, with an index in
 D1). Uploaded PDF and Word originals are kept in R2 so the viewer can show the original page. A
 notebook is deleted, with everything in it, 180 days after it was last used; the page warns 30 days
-ahead and offers Keep. Deleting a source or a notebook deletes it at once.
+ahead and offers Keep. Deleting a notebook deletes it at once, after a confirmation. Removing a
+source or a note takes it off the screen at once with Undo for a few seconds; the delete is sent
+when the Undo bar goes (or, with `keepalive`, when the page is closed).
 
 Questions and passages are sent through the CUNY AI Lab Gateway to the model the person picks; the
 person's own Gateway allowance pays for every call. Operational logs carry request IDs, route

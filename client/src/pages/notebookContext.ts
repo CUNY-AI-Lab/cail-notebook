@@ -40,6 +40,8 @@ export interface NotebookState {
   dismissNotice: (sourceId: string) => void;
   /** Shows the Undo bar for something just removed (see components/UndoBar). */
   offerUndo: (item: Undoable) => void;
+  /** Brings a pane into view: its tab on a phone; out of its rail on a wide screen. */
+  showPane: (pane: "sources" | "conversation" | "studio") => void;
   /** An opened study aid widens the Studio pane on a wide screen. */
   setStudioWide: (wide: boolean) => void;
 }

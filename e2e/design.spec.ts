@@ -39,4 +39,34 @@ test("pages reflow at 320 px without sideways scrolling @theme", async ({ page }
   expect(await overflowsSideways(page)).toBe(false);
   await newNotebook(page, `Reflow ${Date.now()}`);
   expect(await overflowsSideways(page)).toBe(false);
+  // Every pane of the swiping layout is reachable, and fits the width (no content lost sideways).
+  for (const tab of ["Sources", "Chat", "Studio"]) {
+    await page.getByRole("tab", { name: tab }).click();
+    const region = page.locator(".pane:not([inert])").first();
+    await expect(region).toBeInViewport({ ratio: 0.9 });
+    const fits = await region.evaluate((el: any) => el.scrollWidth <= el.clientWidth + 1);
+    expect(fits).toBe(true);
+  }
+  await page.getByRole("button", { name: /Go to…/u }).click();
+  await expect(page.getByRole("combobox", { name: "Go to a notebook, a source or an action" })).toBeFocused();
+  expect(await overflowsSideways(page)).toBe(false);
+});
+
+test("with reduced motion nothing animates: no Web Animations and no CSS animation longer than a frame @theme", async ({ page }) => {
+  test.skip(test.info().project.name === "chromium", "reduced motion is on in the dark and phone projects");
+  const record = () =>
+    page.evaluate(() =>
+      (globalThis as any).document
+        .getAnimations()
+        .map((a: any) => ({ kind: a.constructor.name, name: a.animationName ?? a.transitionProperty ?? a.id ?? "", ms: Number(a.effect?.getComputedTiming().duration ?? 0) }))
+        .filter((a: any) => a.ms > 1),
+    );
+  await newNotebook(page, `Still ${Date.now()}`);
+  expect(await record()).toEqual([]);
+  await page.getByRole("button", { name: /Go to…/u }).click();
+  expect(await record()).toEqual([]);
+  await page.keyboard.press("Escape");
+  await page.getByRole("link", { name: "All notebooks" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Your notebooks" })).toBeVisible();
+  expect(await record()).toEqual([]);
 });

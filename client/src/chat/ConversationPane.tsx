@@ -12,6 +12,7 @@ import { CitationPreview, useCitationPreview } from "./CitationPreview";
 import { chipsToIds } from "./render";
 import { runTurn } from "./turn";
 import { useStreamBuffer } from "./useStreamBuffer";
+import { useCommands } from "../lib/commands";
 
 const MAX_QUESTION = 8000;
 const STARTERS = ["What are the main arguments?", "Where do these sources disagree?", "What should I read first, and why?"];
@@ -182,7 +183,7 @@ function EmptyState({ onStarter }: { onStarter: (text: string) => void }) {
 }
 
 export function ConversationPane({ initialThreads }: { initialThreads: Thread[] }) {
-  const { notebookId, sources, openViewer, touched } = useNotebook();
+  const { notebookId, sources, openViewer, touched, showPane } = useNotebook();
   const { model, refreshQuota } = useApp();
   const [threads, setThreads] = useState<Thread[]>(initialThreads);
   const [threadId, setThreadId] = useState<string | null>(initialThreads[0]?.id ?? null);
@@ -338,6 +339,20 @@ export function ConversationPane({ initialThreads }: { initialThreads: Thread[] 
       void ask();
     }
   };
+
+  useCommands("conversation", () => [
+    {
+      id: "ask",
+      label: "Ask a question",
+      group: "Action",
+      icon: "chat",
+      run: () => {
+        showPane("conversation");
+        requestAnimationFrame(() => box.current?.focus());
+      },
+    },
+    { id: "new-conversation", label: "Start a new conversation", group: "Action", icon: "plus", run: () => void newThread().then(() => box.current?.focus()) },
+  ]);
 
   const startWith = (text: string) => {
     setQuestion(text);

@@ -16,3 +16,13 @@ export function cachedNotebook(id: string): NotebookSummary | null {
 export function forgetNotebook(id: string): void {
   summaries.delete(id);
 }
+
+/** Every summary seen this page, in the order the list gave them. */
+export function cachedNotebooks(): NotebookSummary[] {
+  return [...summaries.values()];
+}
+
+/** For tests: forget everything. */
+export function clearNotebookCache(): void {
+  summaries.clear();
+}

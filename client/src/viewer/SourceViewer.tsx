@@ -7,6 +7,7 @@ import { reducedMotion } from "../lib/motion";
 import { windowAround } from "../lib/sourceWindows";
 import { useNotebook, type ViewerTarget } from "../pages/notebookContext";
 import { OriginalPage } from "./OriginalPage";
+import { Skeleton } from "../components/Skeleton";
 
 export interface PageSlice {
   index: number;
@@ -90,7 +91,15 @@ function SourceReader({ target }: { target: ViewerTarget }) {
 
   let content: ReactNode;
   if (error) content = <p className="error-text" role="alert">{error}</p>;
-  else if (!view) content = <p className="loading" role="status">Loading the source…</p>;
+  else if (!view)
+    content = (
+      <Skeleton label="Loading the source">
+        <span className="skeleton skeleton-line short" />
+        <span className="skeleton skeleton-line" />
+        <span className="skeleton skeleton-line" />
+        <span className="skeleton skeleton-line short" />
+      </Skeleton>
+    );
   else
     content = (
       <div className="viewer-text" aria-busy={loading}>

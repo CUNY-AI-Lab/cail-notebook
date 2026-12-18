@@ -1,5 +1,6 @@
 import { cleanup } from "@testing-library/react";
 import { afterEach } from "vitest";
+import { clearNotebookCache } from "./lib/notebookCache";
 import { clearWindows } from "./lib/sourceWindows";
 
 // jsdom lacks matchMedia; components ask it for the phone breakpoint and for reduced motion.
@@ -16,6 +17,7 @@ if (typeof window.matchMedia !== "function") {
 afterEach(() => {
   cleanup();
   clearWindows();
+  clearNotebookCache();
   sessionStorage.clear();
   localStorage.clear();
 });

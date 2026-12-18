@@ -4,6 +4,7 @@ import type { QuotaSnapshot } from "../api/endpoints";
 import { useApp } from "../lib/appContext";
 import { formatQuota } from "../lib/format";
 import { linkClick, listPath } from "../lib/route";
+import { CommandPalette } from "./CommandPalette";
 import { Logo } from "./Logo";
 
 export function QuotaChip({ quota, failed }: { quota: QuotaSnapshot | null; failed: boolean }) {
@@ -49,6 +50,7 @@ export function Header({ quota, quotaFailed }: { quota: QuotaSnapshot | null; qu
           </span>
         </a>
         <div className="header-tools">
+          <CommandPalette />
           <QuotaChip quota={quota} failed={quotaFailed} />
           <ModelPicker />
         </div>

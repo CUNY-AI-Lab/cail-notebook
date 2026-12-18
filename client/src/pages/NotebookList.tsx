@@ -5,7 +5,9 @@ import { endpoints, type Limits } from "../api/endpoints";
 import { ConfirmDialog } from "../components/Modal";
 import { formatDate, nearDeletion, plural } from "../lib/format";
 import { openNotebook } from "../lib/morph";
-import { forgetNotebook, rememberNotebooks } from "../lib/notebookCache";
+import { useDelayed } from "../components/Skeleton";
+import { useCommands } from "../lib/commands";
+import { cachedNotebooks, forgetNotebook, rememberNotebooks } from "../lib/notebookCache";
 import { notebookPath } from "../lib/route";
 
 export function StorageStatement({ retentionDays = 180 }: { retentionDays?: number }) {
@@ -131,6 +133,21 @@ function NotebookTile({ notebook, warnDays, onChange, onDelete }: { notebook: No
   );
 }
 
+/** Three tile shapes after 150 ms, if the list is slow to come. */
+function TileSkeletons() {
+  const shown = useDelayed();
+  if (!shown) return null;
+  return (
+    <>
+      {[0, 1, 2].map((i) => (
+        <li key={i} className="tile-skeleton" aria-hidden="true">
+          <span className="skeleton skeleton-tile" />
+        </li>
+      ))}
+    </>
+  );
+}
+
 /** The grid of tiles; the first tile on "Your notebooks" makes a new one. */
 function Tiles({ first, children }: { first?: ReactNode; children: ReactNode }) {
   return (
@@ -142,14 +159,20 @@ function Tiles({ first, children }: { first?: ReactNode; children: ReactNode }) 
 }
 
 export function NotebookList() {
-  const [notebooks, setNotebooks] = useState<NotebookSummary[] | null>(null);
-  const [shared, setShared] = useState<NotebookSummary[]>([]);
+  // What this page has already seen shows at once (so a notebook can close back into its tile);
+  // the list is then fetched again.
+  const [notebooks, setNotebooks] = useState<NotebookSummary[] | null>(() => {
+    const seen = cachedNotebooks();
+    return seen.length ? seen.filter((n) => n.role === "owner") : null;
+  });
+  const [shared, setShared] = useState<NotebookSummary[]>(() => cachedNotebooks().filter((n) => n.role !== "owner"));
   const [limits, setLimits] = useState<Limits | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [title, setTitle] = useState("");
   const [creating, setCreating] = useState(false);
   const [deleting, setDeleting] = useState<NotebookSummary | null>(null);
   const titleId = useId();
+  useCommands("list", () => [{ id: "new-notebook", label: "New notebook", group: "Action", icon: "plus", run: () => document.getElementById(titleId)?.focus() }]);
 
   useEffect(() => {
     document.title = "CAIL Notebook · CUNY AI Lab";
@@ -226,14 +249,22 @@ export function NotebookList() {
           <h2 id="notebooks-heading" className="sr-only">
             Notebooks
           </h2>
-          {notebooks === null && !error ? <p className="loading" role="status">Loading notebooks…</p> : null}
+          {notebooks === null && !error ? (
+            <p className="sr-only" role="status">
+              Loading notebooks…
+            </p>
+          ) : null}
           <Tiles first={newTile}>
+            {notebooks === null && !error ? <TileSkeletons /> : null}
             {(notebooks ?? []).map((notebook) => (
                 <NotebookTile
                   key={notebook.id}
                   notebook={notebook}
                   warnDays={limits?.retention_warn_days ?? 30}
-                  onChange={(updated) => setNotebooks((list) => (list ?? []).map((n) => (n.id === updated.id ? updated : n)))}
+                  onChange={(updated) => {
+                    rememberNotebooks([updated]);
+                    setNotebooks((list) => (list ?? []).map((n) => (n.id === updated.id ? updated : n)));
+                  }}
                   onDelete={() => setDeleting(notebook)}
                 />
             ))}
@@ -252,7 +283,10 @@ export function NotebookList() {
                     key={notebook.id}
                     notebook={notebook}
                     warnDays={limits?.retention_warn_days ?? 30}
-                    onChange={(updated) => setShared((list) => list.map((n) => (n.id === updated.id ? updated : n)))}
+                    onChange={(updated) => {
+                      rememberNotebooks([updated]);
+                      setShared((list) => list.map((n) => (n.id === updated.id ? updated : n)));
+                    }}
                     onDelete={() => setDeleting(notebook)}
                   />
                 ))}

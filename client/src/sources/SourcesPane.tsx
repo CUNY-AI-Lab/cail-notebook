@@ -8,6 +8,8 @@ import { animate, EASE_IN, pulse } from "../lib/motion";
 import { useFlipList } from "../lib/useFlipList";
 import { useNotebook } from "../pages/notebookContext";
 import type { Upload } from "./uploads";
+import { useCommands } from "../lib/commands";
+import { Skeleton } from "../components/Skeleton";
 
 const KIND_LABEL: Record<SourceKind, string> = { pdf: "PDF", docx: "Word", text: "Text", url: "Web page", transcript: "Transcript" };
 
@@ -249,7 +251,12 @@ function UploadItem({ upload }: { upload: Upload }) {
 }
 
 export function SourcesPane({ collapse }: { collapse?: ReactNode }) {
-  const { sources, addSource, uploads, loaded } = useNotebook();
+  const { sources, addSource, uploads, loaded, openViewer } = useNotebook();
+  useCommands("sources", () =>
+    sources
+      .filter((s) => s.status === "ready")
+      .map((s) => ({ id: `source:${s.id}`, label: `S${s.n} · ${s.title}`, group: "Source" as const, icon: "sources" as const, run: () => openViewer({ sourceId: s.id }) })),
+  );
   const list = useRef<HTMLUListElement>(null);
   const included = sources.filter((s) => s.included && s.status === "ready").length;
   useFlipList(list, `${sources.map((s) => s.id).join()}|${uploads.map((u) => u.id).join()}`);
@@ -265,11 +272,11 @@ export function SourcesPane({ collapse }: { collapse?: ReactNode }) {
         </div>
       </div>
       {!loaded ? (
-        <div className="pane-skeleton" role="group" aria-busy="true" aria-label="Loading the sources">
+        <Skeleton label="Loading the sources">
           <span className="skeleton skeleton-row" />
           <span className="skeleton skeleton-row" />
           <span className="skeleton skeleton-row" />
-        </div>
+        </Skeleton>
       ) : null}
       <p className="pane-note" hidden={!loaded}>
         {sources.length || uploads.length

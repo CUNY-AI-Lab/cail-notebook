@@ -7,6 +7,8 @@ import { JobQueue, needsIndexing } from "../ingest/jobs";
 import { formatDate, nearDeletion } from "../lib/format";
 import { linkClick, listPath, navigate } from "../lib/route";
 import { backToList } from "../lib/morph";
+import { useCommands, type Command } from "../lib/commands";
+import { Skeleton } from "../components/Skeleton";
 import { cachedNotebook, rememberNotebooks } from "../lib/notebookCache";
 import { Icon } from "../components/Icon";
 import { ConfirmDialog } from "../components/Modal";
@@ -187,9 +189,13 @@ export function NotebookView({ id }: { id: string }) {
     setNotebook((n) => (n ? { ...n, last_active_at: Date.now(), delete_after: Date.now() + retentionDays * DAY_MS } : n));
   }, [retentionDays]);
 
+  // Set below, once the layout helpers exist; read through a ref so the context stays stable.
+  const showPaneRef = useRef<(pane: Tab) => void>(() => undefined);
+
   const state = useMemo<NotebookState>(
     () => ({
       notebookId: id,
+      showPane: (pane) => showPaneRef.current(pane),
       loaded,
       sources,
       updateSource,
@@ -324,6 +330,27 @@ export function NotebookView({ id }: { id: string }) {
     setTab(id);
     scrollToTab(TABS.findIndex((t) => t.id === id), smooth);
   };
+  showPaneRef.current = (pane: Tab) => {
+    if (narrow) selectTab(pane);
+    else if (pane === "sources" && railed("left")) setPane("left", true, "splitter");
+    else if (pane === "studio" && railed("right")) setPane("right", true, "splitter");
+  };
+
+  useCommands("notebook", () => {
+    if (!notebook) return [];
+    const list: Command[] = [
+      { id: "add-source", label: "Add a source", group: "Action", icon: "plus", run: () => setAdding("file") },
+    ];
+    if (notebook.role === "owner") list.push({ id: "share", label: "Share this notebook", group: "Action", icon: "share", run: () => setSharing(true) });
+    if (!narrow) {
+      list.push(
+        { id: "toggle-sources", label: railed("left") ? "Show sources" : "Hide sources", group: "Action", icon: railed("left") ? "panel-left-open" : "panel-left-close", run: () => setPane("left", railed("left"), "splitter") },
+        { id: "toggle-studio", label: railed("right") ? "Show studio and notes" : "Hide studio and notes", group: "Action", icon: railed("right") ? "panel-right-open" : "panel-right-close", run: () => setPane("right", railed("right"), "splitter") },
+      );
+    }
+    list.push({ id: "all-notebooks", label: "All notebooks", group: "Action", icon: "back", run: () => backToList(listPath(), id) });
+    return list;
+  });
   useLayoutEffect(() => {
     if (narrow) scrollToTab(tabIndex, false);
     // Only on entering the phone layout or opening the notebook: later moves come from the tabs or a swipe.
@@ -558,11 +585,11 @@ export function NotebookView({ id }: { id: string }) {
             {threads ? (
               <ConversationPane initialThreads={threads} />
             ) : (
-              <div className="pane-skeleton" role="group" aria-busy="true" aria-label="Loading the conversation">
+              <Skeleton label="Loading the conversation">
                 <span className="skeleton skeleton-line short" />
                 <span className="skeleton skeleton-block" />
                 <span className="skeleton skeleton-field" />
-              </div>
+              </Skeleton>
             )}
           </section>
           {splitter("right")}

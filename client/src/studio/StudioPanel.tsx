@@ -15,6 +15,7 @@ import { useNotebook } from "../pages/notebookContext";
 import { ArtifactBody } from "./ArtifactView";
 import { artifactToMarkdown } from "./markdown";
 import { read } from "./types";
+import { useCommands } from "../lib/commands";
 
 const KINDS: Array<{ kind: ArtifactKind; label: string; noun: string; hint: string }> = [
   { kind: "summary", label: "Summary", noun: "a summary", hint: "The main points, cited" },
@@ -162,7 +163,7 @@ function ArtifactDoc({ artifact, onClose, onDelete, onCite, sheet }: { artifact:
 }
 
 export function StudioPanel({ collapse }: { collapse?: ReactNode }) {
-  const { notebookId, sources, openViewer, touched, notes, setStudioWide } = useNotebook();
+  const { notebookId, sources, openViewer, touched, notes, setStudioWide, showPane } = useNotebook();
   const { model, refreshQuota } = useApp();
   const narrow = useNarrow();
   const [artifacts, setArtifacts] = useState<Artifact[] | null>(null);
@@ -254,6 +255,22 @@ export function StudioPanel({ collapse }: { collapse?: ReactNode }) {
       refreshQuota();
     }
   };
+
+  useCommands("studio", () =>
+    ready && !making
+      ? KINDS.map((k) => ({
+          id: `make:${k.kind}`,
+          label: `Make ${k.noun}`,
+          group: "Study aid" as const,
+          icon: `k-${k.kind}` as const,
+          run: () => {
+            showPane("studio");
+            const tile = document.querySelector<HTMLElement>(`.tile.k-${k.kind}`);
+            if (tile) void make(k.kind, tile);
+          },
+        }))
+      : [],
+  );
 
   const remove = async (artifact: Artifact) => {
     try {
