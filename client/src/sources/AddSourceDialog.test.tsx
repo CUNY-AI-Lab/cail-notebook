@@ -46,8 +46,8 @@ describe("adding a source", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Add source" }));
     const dialog = await screen.findByRole("dialog", { name: "Add a source" });
     const file = new File(["1\n00:00:01,000 --> 00:00:02,000\nHello.\n\n2\n00:02:00,000 --> 00:02:03,000\nLater.\n"], "interview.srt", { type: "" });
-    await userEvent.upload(within(dialog).getByLabelText("File"), file);
-    await userEvent.click(within(dialog).getByRole("button", { name: "Add source" }));
+    // Choosing files closes the dialog at once; the file goes on as a row in the list.
+    await userEvent.upload(within(dialog).getByLabelText("Files"), file);
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Add a source" })).toBeNull());
     expect(await screen.findByText("Ready")).toBeTruthy();
     const post = calls.find((c) => c.key === "POST /notebook/api/notebooks/nb-1/sources")?.body as { kind: string; title: string; text: string; pages: unknown };
@@ -66,13 +66,79 @@ describe("adding a source", () => {
     expect((await within(dialog).findByRole("alert")).textContent).toBe("A notebook can hold 50 sources. Remove one to add another.");
   });
 
-  it("refuses a file type it cannot read", async () => {
-    mock({});
+  it("refuses a file type it cannot read, in its own row, with a plain message", async () => {
+    const calls = mock({});
     render(<NotebookView id="nb-1" />);
     await userEvent.click(await screen.findByRole("button", { name: "Add source" }));
     const dialog = await screen.findByRole("dialog", { name: "Add a source" });
-    await userEvent.upload(within(dialog).getByLabelText("File"), new File(["x"], "slides.pptx"), { applyAccept: false });
-    await userEvent.click(within(dialog).getByRole("button", { name: "Add source" }));
-    expect((await within(dialog).findByRole("alert")).textContent).toMatch(/cannot be added/u);
+    await userEvent.upload(within(dialog).getByLabelText("Files"), new File(["x"], "slides.pptx"), { applyAccept: false });
+    const list = await screen.findByRole("list", { name: "Sources" });
+    const row = within(list).getByText("slides.pptx", { selector: ".upload-name" }).closest("li") as HTMLElement;
+    expect(row.textContent).toMatch(/cannot be added/u);
+    expect(within(row).queryByRole("button", { name: /Retry/u })).toBeNull();
+    expect(calls.some((c) => c.key === "POST /notebook/api/notebooks/nb-1/sources")).toBe(false);
+    await userEvent.click(within(row).getByRole("button", { name: "Remove slides.pptx" }));
+    expect(screen.queryByText("slides.pptx")).toBeNull();
+  });
+
+  it("choosing three files creates three rows at once, saved one after another", async () => {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let n = 0;
+    const posted: string[] = [];
+    mock({
+      "POST /notebook/api/notebooks/nb-1/sources": (init) => {
+        const body = JSON.parse(String(init?.body)) as { title: string };
+        posted.push(body.title);
+        const k = ++n;
+        // The first save is held until the rows have been seen.
+        return (k === 1 ? gate : Promise.resolve()).then(() => json({ source: source("ready", null, { id: `src-${k}`, n: k, kind: "text", title: body.title }) }, 201)) as unknown as Response;
+      },
+    });
+    render(<NotebookView id="nb-1" />);
+    await userEvent.click(await screen.findByRole("button", { name: "Add source" }));
+    const dialog = await screen.findByRole("dialog", { name: "Add a source" });
+    const files = [new File(["one"], "one.txt", { type: "text/plain" }), new File(["two"], "two.md", { type: "text/markdown" }), new File(["three"], "three.txt", { type: "text/plain" })];
+    await userEvent.upload(within(dialog).getByLabelText("Files"), files);
+    const list = await screen.findByRole("list", { name: "Sources" });
+    for (const name of ["one.txt", "two.md", "three.txt"]) expect(within(list).getByText(name, { selector: ".upload-name" })).toBeTruthy();
+    await waitFor(() => expect(posted).toEqual(["one"]));
+    expect(within(list).getAllByText("Waiting").length).toBe(2);
+    release();
+    await waitFor(() => expect(posted).toEqual(["one", "two", "three"]));
+    await waitFor(() => expect(within(list).getAllByText("Ready").length).toBe(3));
+    expect(within(list).queryByText("one.txt", { selector: ".upload-name" })).toBeNull();
+  });
+
+  it("removing a source hides it at once and sends nothing until the Undo bar goes; Undo brings it back", async () => {
+    const calls = mock({
+      "GET /notebook/api/notebooks/nb-1": () => json({ notebook: { id: "nb-1", title: "N", role: "owner", source_count: 1, passage_count: 0, stored_bytes: 0, created_at: now, last_active_at: now, delete_after: now + 170 * 86_400_000 }, sources: [source("ready", null)], threads: [] }),
+    });
+    render(<NotebookView id="nb-1" />);
+    await userEvent.click(await screen.findByRole("button", { name: "Actions for S3" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Remove" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: /Open S3/u })).toBeNull());
+    expect(screen.getByText("Removed “Interview”.").closest('[role="status"]')).toBeTruthy();
+    expect(calls.some((c) => c.key.startsWith("DELETE"))).toBe(false);
+    await userEvent.click(screen.getByRole("button", { name: "Undo" }));
+    expect(await screen.findByRole("button", { name: /Open S3/u })).toBeTruthy();
+    expect(calls.some((c) => c.key.startsWith("DELETE"))).toBe(false);
+  });
+
+  it("renames a source in place: Enter saves at once, and the old title returns if the server refuses", async () => {
+    mock({
+      "GET /notebook/api/notebooks/nb-1": () => json({ notebook: { id: "nb-1", title: "N", role: "owner", source_count: 1, passage_count: 0, stored_bytes: 0, created_at: now, last_active_at: now, delete_after: now + 170 * 86_400_000 }, sources: [source("ready", null)], threads: [] }),
+      "PATCH /notebook/api/notebooks/nb-1/sources/src-9": () => json({ error: { code: "bad_request", message: "That title is too long.", request_id: "r" } }, 400),
+    });
+    render(<NotebookView id="nb-1" />);
+    await userEvent.click(await screen.findByRole("button", { name: "Actions for S3" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Rename" }));
+    const field = screen.getByRole("textbox", { name: "New title for S3" });
+    await userEvent.clear(field);
+    await userEvent.type(field, "Oral history{Enter}");
+    expect(await screen.findByRole("button", { name: /Open S3/u })).toBeTruthy();
+    expect((await screen.findByRole("alert")).textContent).toContain("That title is too long.");
+    expect(screen.getByRole("button", { name: /Open S3/u }).textContent).toContain("Interview");
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: /Open S3/u }));
   });
 });

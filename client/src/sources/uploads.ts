@@ -1,0 +1,213 @@
+// Files being added: each chosen or dropped file is a row from the moment it arrives, and the
+// files are read and saved one after another (reading a PDF is heavy). A PDF with scanned pages
+// waits for the person to choose whether to read them with the vision model; the queue goes on
+// with the other files meanwhile. Nothing about a file's content is logged.
+import type { SourceSummary } from "../../../shared/types";
+import { isAbort, messageOf } from "../api/client";
+import { fileBytes, fileType, IngestError, LIMITS, MIME, ocrPages, pdfSource, readPdf, readTextFile, submitSource, titleFromName, type PdfRead } from "../ingest/ingest";
+import { plural } from "../lib/format";
+
+export type UploadState = "waiting" | "reading" | "scanned" | "ocr" | "saving" | "failed";
+
+export interface Upload {
+  id: string;
+  name: string;
+  state: UploadState;
+  /** What is happening, in words: the row's status text. */
+  detail: string;
+  /** Progress through reading, 0–1, when known. */
+  progress: number | null;
+  /** Whether Retry can help (not for a kind of file that can't be added). */
+  retry: boolean;
+}
+
+export interface Saved {
+  source: SourceSummary;
+  /** Things the person should know: pages that could not be read, an original not kept. */
+  notice?: string;
+  /** The vision model was used, so the allowance changed. */
+  usedOcr: boolean;
+}
+
+interface Item extends Upload {
+  file: File;
+  language?: string;
+  read?: PdfRead;
+  controller?: AbortController;
+}
+
+export const UNSUPPORTED = "This kind of file cannot be added. Use a PDF, a Word file (.docx), plain text or Markdown, SRT or VTT captions, or a Media Tools transcript (.json).";
+
+let counter = 0;
+
+export class UploadQueue {
+  private items: Item[] = [];
+  private tasks: Array<{ id: string; run: () => Promise<void> }> = [];
+  private busy = false;
+  private stopped = false;
+
+  constructor(
+    private notebookId: string,
+    private onChange: (uploads: Upload[]) => void,
+    private onSaved: (saved: Saved) => void,
+  ) {}
+
+  get uploads(): Upload[] {
+    return this.items.map(({ id, name, state, detail, progress, retry }) => ({ id, name, state, detail, progress, retry }));
+  }
+
+  /** Adds files: every one gets a row now; the readable ones are queued. */
+  add(files: Iterable<File>, language?: string): Upload[] {
+    const added: Item[] = [];
+    for (const file of files) {
+      const item: Item = { id: `upload-${++counter}`, name: file.name, state: "waiting", detail: "Waiting", progress: null, retry: true, file, ...(language ? { language } : {}) };
+      this.items.push(item);
+      added.push(item);
+      if (!fileType(file)) this.fail(item, UNSUPPORTED, false);
+      else this.queue(item.id, () => this.read(item));
+    }
+    this.emit();
+    void this.pump();
+    return added.map(({ id, name, state, detail, progress, retry }) => ({ id, name, state, detail, progress, retry }));
+  }
+
+  retry(id: string): void {
+    const item = this.find(id);
+    if (!item || item.state !== "failed" || !item.retry) return;
+    this.set(item, { state: "waiting", detail: "Waiting", progress: null });
+    this.queue(id, () => this.read(item));
+    void this.pump();
+  }
+
+  /** Reads the scanned pages of a waiting PDF with the vision model, then saves it. */
+  readScanned(id: string): void {
+    const item = this.find(id);
+    if (!item?.read || item.state !== "scanned") return;
+    this.set(item, { state: "waiting", detail: "Waiting to read the scanned pages" });
+    this.queue(id, () => this.ocr(item));
+    void this.pump();
+  }
+
+  /** Saves a waiting PDF without its scanned pages. */
+  skipScanned(id: string): void {
+    const item = this.find(id);
+    if (!item?.read || item.state !== "scanned") return;
+    this.set(item, { state: "waiting", detail: "Waiting" });
+    this.queue(id, () => this.save(item, false));
+    void this.pump();
+  }
+
+  /** Cancels a file (stopping its reading if it has started) and removes its row. */
+  remove(id: string): void {
+    const item = this.find(id);
+    if (!item) return;
+    item.controller?.abort();
+    void item.read?.doc.loadingTask.destroy();
+    this.tasks = this.tasks.filter((t) => t.id !== id);
+    this.items = this.items.filter((i) => i.id !== id);
+    this.emit();
+  }
+
+  stop(): void {
+    this.stopped = true;
+    for (const item of this.items) {
+      item.controller?.abort();
+      void item.read?.doc.loadingTask.destroy();
+    }
+    this.tasks = [];
+  }
+
+  private find(id: string) {
+    return this.items.find((i) => i.id === id);
+  }
+
+  private queue(id: string, run: () => Promise<void>) {
+    this.tasks.push({ id, run });
+  }
+
+  private emit() {
+    if (!this.stopped) this.onChange(this.uploads);
+  }
+
+  private set(item: Item, patch: Partial<Upload>) {
+    Object.assign(item, patch);
+    this.emit();
+  }
+
+  private fail(item: Item, message: string, retry = true) {
+    item.controller = undefined;
+    Object.assign(item, { state: "failed", detail: message, progress: null, retry });
+    this.emit();
+  }
+
+  private async pump(): Promise<void> {
+    if (this.busy) return;
+    this.busy = true;
+    try {
+      for (let task = this.tasks.shift(); task && !this.stopped; task = this.tasks.shift()) {
+        const item = this.find(task.id);
+        if (!item) continue;
+        try {
+          await task.run();
+        } catch (error) {
+          if (!this.find(task.id)) continue;
+          if (isAbort(error)) this.remove(task.id);
+          else this.fail(item, error instanceof IngestError || error instanceof Error ? messageOf(error) : "Something went wrong. Try again.");
+        }
+      }
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  private async read(item: Item): Promise<void> {
+    const type = fileType(item.file);
+    if (!type) return this.fail(item, UNSUPPORTED, false);
+    const controller = (item.controller = new AbortController());
+    this.set(item, { state: "reading", detail: "Reading the file", progress: null });
+    if (type === "pdf") {
+      if (item.file.size > LIMITS.pdfBytes) throw new IngestError("PDFs can be up to 50 MB.");
+      const read = await readPdf(await fileBytes(item.file), (done, total) => this.set(item, { detail: `Reading page ${done} of ${total}`, progress: done / total }), controller.signal);
+      item.read = read;
+      if (read.scanned.length) {
+        const n = read.scanned.length;
+        this.set(item, { state: "scanned", detail: `${plural(n, "page")} ${n === 1 ? "looks" : "look"} scanned. Read ${n === 1 ? "it" : "them"} with a vision model? This uses your allowance.`, progress: null });
+        return;
+      }
+      return this.save(item, false);
+    }
+    const read = await readTextFile(item.file, type);
+    this.set(item, { state: "saving", detail: "Saving", progress: null });
+    const result = await submitSource(this.notebookId, { ...read.source, title: titleFromName(item.file.name), ...(item.language ? { language: item.language } : {}) }, read.original);
+    this.done(item, { source: result.source, ...(result.warning ? { notice: result.warning } : {}), usedOcr: false });
+  }
+
+  private async ocr(item: Item): Promise<void> {
+    const read = item.read;
+    if (!read) return;
+    if (read.scanned.length > LIMITS.scannedPages) throw new IngestError(`A source can have up to ${LIMITS.scannedPages} scanned pages read this way. Split the PDF into parts.`);
+    const controller = (item.controller = new AbortController());
+    this.set(item, { state: "ocr", detail: `Reading scanned page 0 of ${read.scanned.length}`, progress: 0 });
+    const { truncated, failed } = await ocrPages(read, item.language, (done, total) => this.set(item, { detail: `Reading scanned page ${done} of ${total}`, progress: done / total }), controller.signal);
+    const extra = `${failed ? `${plural(failed, "scanned page")} could not be read. ` : ""}${truncated ? `${plural(truncated, "page")} had more text than the model could return.` : ""}`.trim();
+    return this.save(item, true, extra || undefined);
+  }
+
+  private async save(item: Item, usedOcr: boolean, extra?: string): Promise<void> {
+    const read = item.read;
+    if (!read) return;
+    this.set(item, { state: "saving", detail: "Saving the text and the original file", progress: null });
+    const body = pdfSource(read);
+    const result = await submitSource(this.notebookId, { ...body, title: titleFromName(item.file.name), ...(item.language ? { language: item.language } : {}) }, { blob: item.file, type: MIME.pdf });
+    void read.doc.loadingTask.destroy();
+    item.read = undefined;
+    const notice = [extra, result.warning].filter(Boolean).join(" ");
+    this.done(item, { source: result.source, ...(notice ? { notice } : {}), usedOcr });
+  }
+
+  private done(item: Item, saved: Saved) {
+    this.items = this.items.filter((i) => i !== item);
+    this.onSaved(saved);
+    this.emit();
+  }
+}

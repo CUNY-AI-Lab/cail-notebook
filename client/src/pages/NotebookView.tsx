@@ -19,6 +19,11 @@ import { SourcesPane } from "../sources/SourcesPane";
 import { StudioPanel } from "../studio/StudioPanel";
 import { DockedReader, ReaderSheet } from "../viewer/SourceViewer";
 import { AddSourceDialog } from "../sources/AddSourceDialog";
+import { UploadQueue, type Upload } from "../sources/uploads";
+import { useDropFiles } from "../sources/useDropFiles";
+import { useUndo } from "../components/UndoBar";
+import { useApp } from "../lib/appContext";
+import { plural } from "../lib/format";
 import { NotebookContext, type AddMode, type NotebookState, type ViewerTarget } from "./notebookContext";
 
 // On a wide screen the three panes are labelled regions side by side; on a phone they are tab
@@ -53,6 +58,14 @@ export function NotebookView({ id }: { id: string }) {
   const [sharing, setSharing] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const queue = useRef<JobQueue | null>(null);
+  const uploadQueue = useRef<UploadQueue | null>(null);
+  const [uploads, setUploads] = useState<Upload[]>([]);
+  const [notices, setNotices] = useState<Map<string, string>>(new Map());
+  const [announce, setAnnounce] = useState("");
+  // Sources removed but held for Undo: job updates must not bring them back.
+  const removed = useRef<Set<string>>(new Set());
+  const { refreshQuota } = useApp();
+  const { offer, bar: undoBar } = useUndo();
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const narrow = useNarrow();
   const workspace = useRef<HTMLDivElement | null>(null);
@@ -64,6 +77,7 @@ export function NotebookView({ id }: { id: string }) {
   const paneButtons = useRef<Record<string, HTMLButtonElement | null>>({});
 
   const updateSource = useCallback((source: SourceSummary) => {
+    if (removed.current.has(source.id)) return;
     setSources((list) => (list.some((s) => s.id === source.id) ? list.map((s) => (s.id === source.id ? source : s)) : [...list, source].sort((a, b) => a.n - b.n)));
   }, []);
 
@@ -74,6 +88,14 @@ export function NotebookView({ id }: { id: string }) {
       setActiveJob(event.active);
     });
     queue.current = jobs;
+    const files = new UploadQueue(id, setUploads, (saved) => {
+      updateSource(saved.source);
+      jobs.enqueue(saved.source);
+      if (saved.notice) setNotices((m) => new Map(m).set(saved.source.id, saved.notice as string));
+      if (saved.usedOcr) refreshQuota();
+      setNotebook((n) => (n ? { ...n, last_active_at: Date.now() } : n));
+    });
+    uploadQueue.current = files;
     let live = true;
     endpoints.getNotebook(id).then(
       (r) => {
@@ -102,8 +124,56 @@ export function NotebookView({ id }: { id: string }) {
     return () => {
       live = false;
       jobs.stop();
+      files.stop();
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id, updateSource]);
+
+  // One polite announcement when a source becomes ready (and none for those ready on arrival).
+  const statuses = useRef<Map<string, string> | null>(null);
+  useEffect(() => {
+    if (!notebook) return;
+    const before = statuses.current;
+    statuses.current = new Map(sources.map((s) => [s.id, s.status]));
+    if (!before) return;
+    const ready = sources.filter((s) => s.status === "ready" && before.has(s.id) && before.get(s.id) !== "ready");
+    if (ready.length) setAnnounce(ready.map((s) => `S${s.n} ${s.title} is ready.`).join(" "));
+  }, [sources, notebook]);
+
+  const uploadFiles = useCallback((files: File[], language?: string) => {
+    if (!files.length) return;
+    uploadQueue.current?.add(files, language);
+    setAnnounce(`${plural(files.length, "file")} added to the Sources list.`);
+  }, []);
+  const dropping = useDropFiles(uploadFiles, Boolean(notebook));
+
+  const removeWithUndo = useCallback(
+    (source: SourceSummary) => {
+      removed.current.add(source.id);
+      setSources((list) => list.filter((s) => s.id !== source.id));
+      setViewer((v) => (v?.sourceId === source.id ? null : v));
+      offer({
+        key: source.id,
+        message: `Removed “${source.title}”.`,
+        undo: () => {
+          removed.current.delete(source.id);
+          updateSource(source);
+          setAnnounce(`S${source.n} ${source.title} is back.`);
+        },
+        commit: async () => {
+          try {
+            await endpoints.deleteSource(id, source.id);
+          } catch (e) {
+            removed.current.delete(source.id);
+            updateSource(source);
+            setError(`“${source.title}” could not be removed: ${messageOf(e)}`);
+          }
+        },
+        leave: () => endpoints.deleteSourceOnLeave(id, source.id),
+      });
+    },
+    [id, offer, updateSource],
+  );
 
   const touched = useCallback(() => {
     setNotebook((n) => (n ? { ...n, last_active_at: Date.now(), delete_after: Date.now() + retentionDays * DAY_MS } : n));
@@ -123,8 +193,25 @@ export function NotebookView({ id }: { id: string }) {
       setNotes: (update) => setNotesState((current) => update(current ?? [])),
       touched,
       addSource: (mode = "file") => setAdding(mode),
+      uploads,
+      uploadFiles,
+      uploadAction: (uid, action) => {
+        const q = uploadQueue.current;
+        if (!q) return;
+        if (action === "retry") q.retry(uid);
+        else if (action === "read-scanned") q.readScanned(uid);
+        else if (action === "skip-scanned") q.skipScanned(uid);
+        else q.remove(uid);
+      },
+      removeWithUndo,
+      notices,
+      dismissNotice: (sid) => setNotices((m) => {
+        const next = new Map(m);
+        next.delete(sid);
+        return next;
+      }),
     }),
-    [id, sources, updateSource, jobErrors, activeJob, notes, touched],
+    [id, sources, updateSource, jobErrors, activeJob, notes, touched, uploads, uploadFiles, removeWithUndo, notices],
   );
 
   const keep = async () => {
@@ -474,6 +561,18 @@ export function NotebookView({ id }: { id: string }) {
         ) : null}
       </div>
       {adding ? <AddSourceDialog initialMode={adding} onClose={() => setAdding(null)} /> : null}
+      {dropping ? (
+        <div className="drop-overlay" aria-hidden="true">
+          <div className="drop-card">
+            <Icon name="upload" />
+            <p>Drop to add to this notebook</p>
+          </div>
+        </div>
+      ) : null}
+      {undoBar}
+      <p className="sr-only" aria-live="polite">
+        {announce}
+      </p>
       {viewer && narrow ? <ReaderSheet target={viewer} onClose={() => setViewer(null)} /> : null}
     </NotebookContext.Provider>
   );

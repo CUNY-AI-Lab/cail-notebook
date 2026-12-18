@@ -58,4 +58,25 @@ describe("indexing step loop", () => {
     expect(step).toHaveBeenCalledTimes(1);
     expect(events).toContain("src-1");
   });
+
+  it("runs queued jobs in the order they were added, and reports each step's progress", async () => {
+    const order: string[] = [];
+    const progress: Array<[string, number, number]> = [];
+    const step: StepFn = async (_nb, jobId, cursor) => {
+      order.push(`${jobId}@${cursor}`);
+      const next = cursor + 150;
+      const j: JobState = { id: jobId, source_id: jobId.replace("job", "src"), state: next >= 300 ? "done" : "embedding", cursor: Math.min(next, 300), total: 300 };
+      return { job: j, source: { ...source(j, j.state === "done" ? "ready" : "indexing"), id: j.source_id } };
+    };
+    const at = (id: string): SourceSummary => ({ ...source({ id: `job-${id}`, source_id: `src-${id}`, state: "embedding", cursor: 0, total: 300 }), id: `src-${id}` });
+    const queue = new JobQueue("nb", (e) => {
+      if (e.source?.job) progress.push([e.source.id, e.source.job.cursor, e.source.job.total]);
+    }, step);
+    queue.enqueue(at("a"));
+    queue.enqueue(at("b"));
+    queue.enqueue(at("c"));
+    await vi.waitFor(() => expect(order.length).toBe(6));
+    expect(order).toEqual(["job-a@0", "job-a@150", "job-b@0", "job-b@150", "job-c@0", "job-c@150"]);
+    expect(progress.filter(([id]) => id === "src-b")).toEqual([["src-b", 150, 300], ["src-b", 300, 300]]);
+  });
 });

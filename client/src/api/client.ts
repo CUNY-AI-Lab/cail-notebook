@@ -127,7 +127,7 @@ export function createApi(options: ApiOptions = {}) {
   }
 
   /** Sends a request and returns the Response when it is OK; any error goes through `fail`. */
-  async function raw(method: string, path: string, init: { body?: BodyInit | null; headers?: Record<string, string>; signal?: AbortSignal } = {}): Promise<Response> {
+  async function raw(method: string, path: string, init: { body?: BodyInit | null; headers?: Record<string, string>; signal?: AbortSignal; keepalive?: boolean } = {}): Promise<Response> {
     let response: Response;
     try {
       response = await fetchImpl(`${API}${path}`, {
@@ -136,6 +136,7 @@ export function createApi(options: ApiOptions = {}) {
         headers: { "x-cail-request-id": crypto.randomUUID(), ...(init.headers ?? {}) },
         ...(init.body !== undefined ? { body: init.body } : {}),
         ...(init.signal ? { signal: init.signal } : {}),
+        ...(init.keepalive ? { keepalive: true } : {}),
       });
     } catch (error) {
       if (init.signal?.aborted || isAbort(error)) throw error;

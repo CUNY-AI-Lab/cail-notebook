@@ -3,7 +3,7 @@ import type { SourceSummary } from "../../../shared/types";
 import { isAbort, messageOf } from "../api/client";
 import { endpoints, type NewSource } from "../api/endpoints";
 import { Modal } from "../components/Modal";
-import { ACCEPT, fileBytes, fileType, IngestError, LIMITS, MIME, ocrPages, pdfSource, readPdf, readTextFile, submitSource, titleFromName, validLanguage, type PdfRead } from "../ingest/ingest";
+import { ACCEPT, IngestError, LIMITS, MIME, ocrPages, pdfSource, readPdf, submitSource, titleFromName, validLanguage, type PdfRead } from "../ingest/ingest";
 import { useApp } from "../lib/appContext";
 import { plural } from "../lib/format";
 import { useNotebook, type AddMode } from "../pages/notebookContext";
@@ -19,17 +19,21 @@ interface PendingPdf {
 }
 
 const MODES: Array<{ id: Mode; label: string }> = [
-  { id: "file", label: "Upload a file" },
+  { id: "file", label: "Upload files" },
   { id: "paste", label: "Paste text" },
   { id: "url", label: "Web address" },
 ];
 
+/**
+ * The Add a source dialog. Files leave it at once: choosing them closes the dialog and each file
+ * becomes a row in the Sources list with its own progress (several at a time; they can also be
+ * dropped anywhere on the notebook). Pasted text and web addresses are added here.
+ */
 export function AddSourceDialog({ onClose, initialMode = "file" }: { onClose: () => void; initialMode?: AddMode }) {
-  const { notebookId, updateSource, index, touched } = useNotebook();
+  const { notebookId, updateSource, index, touched, uploadFiles } = useNotebook();
   const { refreshQuota } = useApp();
   const [mode, setMode] = useState<Mode>(initialMode);
   const [phase, setPhase] = useState<Phase>("form");
-  const [file, setFile] = useState<File | null>(null);
   const [title, setTitle] = useState("");
   const [text, setText] = useState("");
   const [url, setUrl] = useState("");
@@ -158,21 +162,7 @@ export function AddSourceDialog({ onClose, initialMode = "file" }: { onClose: ()
         await startPdf(result.pdf, new Blob([result.pdf], { type: MIME.pdf }), title.trim() || titleFromName(name), result.url);
         return;
       }
-      if (!file) throw new IngestError("Choose a file first.");
-      const type = fileType(file);
-      if (!type) throw new IngestError("This kind of file cannot be added. Use a PDF, a Word file (.docx), plain text or Markdown, SRT or VTT captions, or a Media Tools transcript (.json).");
-      const sourceTitle = title.trim() || titleFromName(file.name);
-      if (type === "pdf") {
-        if (file.size > LIMITS.pdfBytes) throw new IngestError("PDFs can be up to 50 MB.");
-        await startPdf(await fileBytes(file), file, sourceTitle);
-        return;
-      }
-      setPhase("reading");
-      setProgress("Reading the file…");
-      const read = await readTextFile(file, type);
-      setPhase("saving");
-      setProgress("Saving…");
-      finish(await submitSource(notebookId, { ...read.source, title: sourceTitle, ...sourceFields() }, read.original));
+      throw new IngestError("Choose files to add.");
     } catch (e) {
       fail(e);
     }
@@ -240,11 +230,35 @@ export function AddSourceDialog({ onClose, initialMode = "file" }: { onClose: ()
           </fieldset>
 
           {mode === "file" ? (
-            <div className="field">
-              <label htmlFor={ids.file}>File</label>
-              <input id={ids.file} type="file" accept={ACCEPT} disabled={busy} onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
-              <p className="help">PDF (up to 50 MB; scanned pages can be read by a vision model), Word .docx (20 MB), TXT or Markdown, SRT or VTT captions, or a Media Tools transcript (.json).</p>
-            </div>
+            <>
+              <div className="field field-narrow">
+                <label htmlFor={ids.language}>
+                  Language <span className="optional">(optional)</span>
+                </label>
+                <input id={ids.language} value={language} maxLength={20} onChange={(e) => setLanguage(e.target.value.trim())} placeholder="e.g. en, es" aria-describedby={ids.languageHelp} />
+              </div>
+              <div className="field">
+                <label htmlFor={ids.file}>Files</label>
+                <input
+                  id={ids.file}
+                  type="file"
+                  accept={ACCEPT}
+                  multiple
+                  onChange={(e) => {
+                    const files = Array.from(e.target.files ?? []);
+                    if (!files.length) return;
+                    if (!validLanguage(language)) {
+                      setError("Write the language as a code like en, es or zh-Hant, or leave it empty.");
+                      e.target.value = "";
+                      return;
+                    }
+                    uploadFiles(files, language || undefined);
+                    onClose();
+                  }}
+                />
+                <p className="help">Choose one or several. PDF (up to 50 MB; scanned pages can be read by a vision model), Word .docx (20 MB), TXT or Markdown, SRT or VTT captions, or a Media Tools transcript (.json). You can also drop files anywhere on the notebook.</p>
+              </div>
+            </>
           ) : null}
           {mode === "paste" ? (
             <div className="field">
@@ -260,18 +274,20 @@ export function AddSourceDialog({ onClose, initialMode = "file" }: { onClose: ()
             </div>
           ) : null}
 
-          <div className="field-row">
-            <div className="field">
-              <label htmlFor={ids.title}>Title {mode !== "paste" ? <span className="optional">(optional)</span> : null}</label>
-              <input id={ids.title} value={title} maxLength={300} disabled={busy} onChange={(e) => setTitle(e.target.value)} placeholder={mode === "file" && file ? titleFromName(file.name) : ""} />
+          {mode !== "file" ? (
+            <div className="field-row">
+              <div className="field">
+                <label htmlFor={ids.title}>Title {mode !== "paste" ? <span className="optional">(optional)</span> : null}</label>
+                <input id={ids.title} value={title} maxLength={300} disabled={busy} onChange={(e) => setTitle(e.target.value)} />
+              </div>
+              <div className="field field-narrow">
+                <label htmlFor={ids.language}>
+                  Language <span className="optional">(optional)</span>
+                </label>
+                <input id={ids.language} value={language} maxLength={20} disabled={busy} onChange={(e) => setLanguage(e.target.value.trim())} placeholder="e.g. en, es" aria-describedby={ids.languageHelp} />
+              </div>
             </div>
-            <div className="field field-narrow">
-              <label htmlFor={ids.language}>
-                Language <span className="optional">(optional)</span>
-              </label>
-              <input id={ids.language} value={language} maxLength={20} disabled={busy} onChange={(e) => setLanguage(e.target.value.trim())} placeholder="e.g. en, es" aria-describedby={ids.languageHelp} />
-            </div>
-          </div>
+          ) : null}
           <p className="help" id={ids.languageHelp}>
             The language helps split the text into sentences and read scanned pages.
           </p>
@@ -295,9 +311,11 @@ export function AddSourceDialog({ onClose, initialMode = "file" }: { onClose: ()
                 Close
               </button>
             )}
-            <button type="submit" className="button primary" disabled={busy}>
-              {busy ? "Working…" : "Add source"}
-            </button>
+            {mode !== "file" ? (
+              <button type="submit" className="button primary" disabled={busy}>
+                {busy ? "Working…" : "Add source"}
+              </button>
+            ) : null}
           </div>
         </form>
       )}

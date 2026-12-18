@@ -1,10 +1,13 @@
-import { useId, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { SourceKind, SourceSummary } from "../../../shared/types";
 import { messageOf } from "../api/client";
 import { endpoints } from "../api/endpoints";
-import { ConfirmDialog } from "../components/Modal";
+import { Menu, type MenuItem } from "../components/Menu";
 import { plural } from "../lib/format";
+import { animate, EASE_IN, pulse } from "../lib/motion";
+import { useFlipList } from "../lib/useFlipList";
 import { useNotebook } from "../pages/notebookContext";
+import type { Upload } from "./uploads";
 
 const KIND_LABEL: Record<SourceKind, string> = { pdf: "PDF", docx: "Word", text: "Text", url: "Web page", transcript: "Transcript" };
 
@@ -17,7 +20,7 @@ export function statusText(source: SourceSummary): string {
     case "indexing": {
       const job = source.job;
       if (job?.state === "summarising") return "Summarising";
-      if (job && job.total > 0) return `Indexing ${Math.min(job.cursor, job.total)} of ${job.total} passages`;
+      if (job && job.total > 0) return `Indexing ${Math.min(job.cursor, job.total)} of ${plural(job.total, "passage")}`;
       return "Indexing";
     }
     case "ready":
@@ -27,16 +30,46 @@ export function statusText(source: SourceSummary): string {
   }
 }
 
+/** Where focus goes when a row leaves: the next row, else the one before, else the Add source button. */
+function focusAfter(row: HTMLElement | null) {
+  const target = (row?.nextElementSibling ?? row?.previousElementSibling)?.querySelector<HTMLElement>(".source-title, .menu-button");
+  (target ?? document.querySelector<HTMLElement>(".sources-add"))?.focus();
+}
+
+/** Plays a row out (unless motion is reduced), then runs `done`. */
+function leave(row: HTMLElement | null, done: () => void) {
+  const animation = animate(row, [{ opacity: 1, transform: "none" }, { opacity: 0, transform: "translateX(-12px)" }], { duration: 180, easing: EASE_IN, fill: "forwards" });
+  if (animation) animation.finished.then(done, done);
+  else done();
+}
+
 function SourceItem({ source }: { source: SourceSummary }) {
-  const { notebookId, updateSource, removeSource, openViewer, index, jobErrors, activeJob } = useNotebook();
+  const { notebookId, updateSource, openViewer, index, jobErrors, activeJob, removeWithUndo, notices, dismissNotice } = useNotebook();
   const [renaming, setRenaming] = useState(false);
-  const [title, setTitle] = useState(source.title);
-  const [deleting, setDeleting] = useState(false);
+  const [draft, setDraft] = useState(source.title);
   const [error, setError] = useState<string | null>(null);
   const checkId = useId();
   const renameId = useId();
+  const row = useRef<HTMLLIElement>(null);
+  const titleButton = useRef<HTMLButtonElement>(null);
+  const pill = useRef<HTMLSpanElement>(null);
+  const wasRenaming = useRef(false);
+  const previous = useRef(source.status);
   const jobError = jobErrors.get(source.id);
+  const notice = notices.get(source.id);
   const indexing = source.status === "indexing";
+
+  // The status pulses once when the source becomes ready.
+  useEffect(() => {
+    if (previous.current !== "ready" && source.status === "ready") pulse(pill.current);
+    previous.current = source.status;
+  }, [source.status]);
+
+  // Focus goes back to the title after renaming.
+  useEffect(() => {
+    if (wasRenaming.current && !renaming) titleButton.current?.focus();
+    wasRenaming.current = renaming;
+  }, [renaming]);
 
   const toggle = async (included: boolean) => {
     updateSource({ ...source, included });
@@ -47,68 +80,99 @@ function SourceItem({ source }: { source: SourceSummary }) {
       setError(messageOf(e));
     }
   };
-  const rename = async (event: FormEvent) => {
-    event.preventDefault();
+
+  // Rename in place and at once; put the old title back if the server refuses.
+  const rename = async () => {
+    const title = draft.trim();
+    setRenaming(false);
+    if (!title || title === source.title) {
+      setDraft(source.title);
+      return;
+    }
+    updateSource({ ...source, title });
+    setError(null);
     try {
-      updateSource((await endpoints.updateSource(notebookId, source.id, { title: title.trim() })).source);
-      setRenaming(false);
-      setError(null);
+      updateSource((await endpoints.updateSource(notebookId, source.id, { title })).source);
     } catch (e) {
-      setError(messageOf(e));
+      updateSource(source);
+      setDraft(source.title);
+      setError(`The title was not changed: ${messageOf(e)}`);
     }
   };
-  const remove = async () => {
-    try {
-      await endpoints.deleteSource(notebookId, source.id);
-      removeSource(source.id);
-    } catch (e) {
-      setError(messageOf(e));
-      setDeleting(false);
+  const onRenameKey = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      void rename();
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      setDraft(source.title);
+      setRenaming(false);
     }
   };
 
+  const remove = () => {
+    const el = row.current;
+    focusAfter(el);
+    leave(el, () => removeWithUndo(source));
+  };
+
+  const web = source.origin && /^https?:\/\//u.test(source.origin) ? source.origin : null;
+  const items: MenuItem[] = [
+    { label: "Rename", onSelect: () => { setDraft(source.title); setRenaming(true); } },
+    ...(web ? [{ label: "Open the web page", onSelect: () => window.open(web, "_blank", "noopener,noreferrer") }] : []),
+    { label: "Remove", onSelect: remove, danger: true },
+  ];
+
   return (
-    <li className={`source-item status-${source.status}`}>
+    <li ref={row} className={`source-item status-${source.status}${source.included ? "" : " excluded"}`}>
       <div className="source-row">
-        <input
-          id={checkId}
-          type="checkbox"
-          checked={source.included}
-          onChange={(e) => void toggle(e.target.checked)}
-          aria-label={`Use S${source.n} ${source.title} in answers`}
-        />
+        <input id={checkId} type="checkbox" checked={source.included} onChange={(e) => void toggle(e.target.checked)} aria-label={`Use S${source.n} ${source.title} in answers`} />
         <span className="source-tag" aria-hidden="true">
           S{source.n}
         </span>
         {renaming ? (
-          <form className="inline-form" onSubmit={rename}>
+          <span className="rename-field">
             <label htmlFor={renameId} className="sr-only">
               New title for S{source.n}
             </label>
-            <input id={renameId} value={title} onChange={(e) => setTitle(e.target.value)} maxLength={300} autoFocus required />
-            <button type="submit" className="button primary small">
-              Save
-            </button>
-            <button type="button" className="button secondary small" onClick={() => { setRenaming(false); setTitle(source.title); }}>
-              Cancel
-            </button>
-          </form>
+            <input
+              id={renameId}
+              value={draft}
+              maxLength={300}
+              autoFocus
+              onFocus={(e) => e.currentTarget.select()}
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={onRenameKey}
+              onBlur={() => void rename()}
+            />
+          </span>
         ) : (
-          <button type="button" className="source-title" onClick={() => openViewer({ sourceId: source.id })} disabled={source.status !== "ready" && source.status !== "indexing"}>
-            <span className="sr-only">Open S{source.n}:</span>{" "}
-            {source.title}
+          <button ref={titleButton} type="button" className="source-title" onClick={() => openViewer({ sourceId: source.id })} disabled={source.status !== "ready" && source.status !== "indexing"}>
+            <span className="sr-only">Open S{source.n}:</span> {source.title}
           </button>
         )}
+        <Menu label={`Actions for S${source.n}`} items={items} />
       </div>
       <p className="source-meta">
         <span>{KIND_LABEL[source.kind]}</span>
         {source.page_count > 0 ? <span>{plural(source.page_count, source.kind === "transcript" ? "section" : "page")}</span> : null}
-        <span className={`status-pill status-pill-${source.status}`}>{statusText(source)}</span>
+        <span ref={pill} className={`status-pill status-pill-${source.status}`}>
+          {statusText(source)}
+        </span>
       </p>
       {indexing && source.job && source.job.state === "embedding" && source.job.total > 0 ? (
         <progress className="source-progress" max={source.job.total} value={source.job.cursor} aria-label={`Indexing S${source.n}`} />
       ) : null}
       {source.status_detail ? <p className="source-detail">{source.status_detail}</p> : null}
+      {notice ? (
+        <p className="notice source-notice">
+          {notice}{" "}
+          <button type="button" className="text-button" onClick={() => dismissNotice(source.id)}>
+            OK<span className="sr-only">, hide this note about S{source.n}</span>
+          </button>
+        </p>
+      ) : null}
       {jobError ? (
         <p className="error-text" role="alert">
           Indexing stopped: {jobError}{" "}
@@ -135,55 +199,83 @@ function SourceItem({ source }: { source: SourceSummary }) {
           ) : null}
         </details>
       ) : null}
-      <div className="source-actions">
-        {source.origin && /^https?:\/\//u.test(source.origin) ? (
-          <a className="text-button" href={source.origin} target="_blank" rel="noopener noreferrer">
-            Web page{" "}<span className="sr-only">for S{source.n}</span>
-          </a>
-        ) : null}
-        <button type="button" className="text-button" onClick={() => setRenaming(true)}>
-          Rename{" "}<span className="sr-only">S{source.n}</span>
-        </button>
-        <button type="button" className="text-button danger" onClick={() => setDeleting(true)}>
-          Delete{" "}<span className="sr-only">S{source.n}</span>
-        </button>
+    </li>
+  );
+}
+
+const UPLOAD_LABEL: Record<Upload["state"], string> = { waiting: "Waiting", reading: "Reading", scanned: "Needs a choice", ocr: "Reading scanned pages", saving: "Saving", failed: "Not added" };
+
+function UploadItem({ upload }: { upload: Upload }) {
+  const { uploadAction } = useNotebook();
+  const row = useRef<HTMLLIElement>(null);
+  const act = (action: Parameters<typeof uploadAction>[1]) => () => uploadAction(upload.id, action);
+  const failed = upload.state === "failed";
+  return (
+    <li ref={row} className={`source-item upload-item upload-${upload.state}`}>
+      <div className="source-row">
+        <span className="upload-mark" aria-hidden="true" />
+        <span className="upload-name">{upload.name}</span>
       </div>
-      {deleting ? (
-        <ConfirmDialog
-          title="Delete this source?"
-          message={<p>“{source.title}” (S{source.n}), its text and its stored file will be deleted for good.</p>}
-          confirmLabel="Delete source"
-          onConfirm={remove}
-          onClose={() => setDeleting(false)}
-        />
-      ) : null}
+      <p className={failed ? "error-text upload-detail" : "source-meta upload-detail"}>
+        <span className={`status-pill status-pill-${failed ? "failed" : "indexing"}`}>{UPLOAD_LABEL[upload.state]}</span>
+        {upload.detail !== UPLOAD_LABEL[upload.state] ? <span>{upload.detail}</span> : null}
+      </p>
+      {upload.progress !== null ? <progress className="source-progress" max={1} value={upload.progress} aria-label={`Reading ${upload.name}`} /> : null}
+      <div className="upload-actions">
+        {upload.state === "scanned" ? (
+          <>
+            <button type="button" className="button primary small" onClick={act("read-scanned")}>
+              Read scanned pages
+            </button>
+            <button type="button" className="button secondary small" onClick={act("skip-scanned")}>
+              Add without them
+            </button>
+          </>
+        ) : null}
+        {failed && upload.retry ? (
+          <button type="button" className="button secondary small" onClick={act("retry")}>
+            Retry{" "}<span className="sr-only">{upload.name}</span>
+          </button>
+        ) : null}
+        {upload.state !== "saving" ? (
+          <button type="button" className="text-button" onClick={() => { focusAfter(row.current); act("remove")(); }}>
+            {failed || upload.state === "scanned" ? "Remove" : "Cancel"}{" "}
+            <span className="sr-only">{upload.name}</span>
+          </button>
+        ) : null}
+      </div>
     </li>
   );
 }
 
 export function SourcesPane({ collapse }: { collapse?: ReactNode }) {
-  const { sources, addSource } = useNotebook();
+  const { sources, addSource, uploads } = useNotebook();
+  const list = useRef<HTMLUListElement>(null);
   const included = sources.filter((s) => s.included && s.status === "ready").length;
+  useFlipList(list, `${sources.map((s) => s.id).join()}|${uploads.map((u) => u.id).join()}`);
   return (
     <div className="pane-inner">
       <div className="pane-head">
         <h2 id="sources-heading">Sources</h2>
         <div className="pane-tools">
-          <button type="button" className="button primary small" onClick={() => addSource()} disabled={sources.length >= 50}>
+          <button type="button" className="button primary small sources-add" onClick={() => addSource()} disabled={sources.length >= 50}>
             Add source
           </button>
           {collapse}
         </div>
       </div>
       <p className="pane-note">
-        {sources.length
+        {sources.length || uploads.length
           ? `Answers and studio outputs use the ticked sources (${included} ready).`
-          : "Add a PDF, a Word file, text, a web page or a transcript to begin."}
+          : "Add PDFs, Word files, text, web pages or transcripts to begin. You can drop files anywhere here."}
       </p>
-      {sources.length ? (
-        <ul className="source-list" aria-labelledby="sources-heading">
+      {sources.length || uploads.length ? (
+        <ul ref={list} className="source-list" aria-labelledby="sources-heading">
           {sources.map((source) => (
             <SourceItem key={source.id} source={source} />
+          ))}
+          {uploads.map((upload) => (
+            <UploadItem key={upload.id} upload={upload} />
           ))}
         </ul>
       ) : null}

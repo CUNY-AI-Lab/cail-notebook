@@ -1,5 +1,6 @@
 import { createContext, useContext } from "react";
 import type { Note, SourceSummary } from "../../../shared/types";
+import type { Upload } from "../sources/uploads";
 
 export interface ViewerTarget {
   sourceId: string;
@@ -25,7 +26,18 @@ export interface NotebookState {
   touched: () => void;
   /** Opens the Add a source dialog, on the given way of adding. */
   addSource: (mode?: AddMode) => void;
+  /** Files being read and saved, each shown as a row until it becomes a source. */
+  uploads: Upload[];
+  uploadFiles: (files: File[], language?: string) => void;
+  uploadAction: (id: string, action: UploadAction) => void;
+  /** Removes a source at once, with Undo; the delete is sent when the Undo bar goes. */
+  removeWithUndo: (source: SourceSummary) => void;
+  /** Things to know about a source just added (pages not read, original not kept), until dismissed. */
+  notices: Map<string, string>;
+  dismissNotice: (sourceId: string) => void;
 }
+
+export type UploadAction = "retry" | "read-scanned" | "skip-scanned" | "remove";
 
 export type AddMode = "file" | "paste" | "url";
 

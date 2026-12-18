@@ -144,7 +144,7 @@ function EmptyState({ onStarter }: { onStarter: (text: string) => void }) {
         <div className="ways">
           <button type="button" className="way" onClick={() => addSource("file")}>
             <Icon name="upload" />
-            Upload a file
+            Upload files
           </button>
           <button type="button" className="way" onClick={() => addSource("paste")}>
             <Icon name="paste" />
