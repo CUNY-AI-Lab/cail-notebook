@@ -61,3 +61,8 @@ export async function contrast(locator: Locator, which: "border" | "outline" | "
 export async function overflowsSideways(page: Page): Promise<boolean> {
   return page.locator("html").evaluate((html: any) => html.scrollWidth > html.clientWidth + 1);
 }
+
+/** True when the page itself scrolls up and down (the notebook workspace should not). */
+export async function scrollsVertically(page: Page): Promise<boolean> {
+  return page.locator("html").evaluate((html: any) => html.scrollHeight > html.clientHeight + 1);
+}

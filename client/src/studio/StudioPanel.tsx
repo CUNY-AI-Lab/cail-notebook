@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { Artifact, ArtifactKind, Citation } from "../../../shared/types";
 import { isAbort, messageOf } from "../api/client";
 import { endpoints } from "../api/endpoints";
@@ -60,7 +60,7 @@ function ArtifactCard({ artifact, open, onToggle, onDelete, onCite }: { artifact
   );
 }
 
-export function StudioPanel() {
+export function StudioPanel({ collapse }: { collapse?: ReactNode }) {
   const { notebookId, sources, openViewer, touched } = useNotebook();
   const { model, refreshQuota } = useApp();
   const [artifacts, setArtifacts] = useState<Artifact[] | null>(null);
@@ -132,6 +132,7 @@ export function StudioPanel() {
     <div className="pane-inner studio">
       <div className="pane-head">
         <h2 id="studio-heading">Studio</h2>
+        {collapse}
       </div>
       <p className="pane-note">One click makes a cited study aid from the ticked sources.</p>
       <div className="studio-buttons" role="group" aria-label="Make a study aid">

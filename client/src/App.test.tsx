@@ -153,6 +153,72 @@ describe("notebook view", () => {
   });
 });
 
+describe("workspace", () => {
+  const openNotebook = () => {
+    history.replaceState(null, "", "/notebook/n/nb-1");
+    mockApi({
+      ...base,
+      "GET /notebook/api/notebooks/nb-1": () => json({ notebook: notebook(), sources: [source()], threads: [] }),
+      "GET /notebook/api/notebooks/nb-1/notes": () => json({ notes: [] }),
+      "GET /notebook/api/notebooks/nb-1/artifacts": () => json({ artifacts: [] }),
+    });
+    render(<App />);
+  };
+  const phone = () =>
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("max-width: 899px"), media: query, addEventListener: () => undefined, removeEventListener: () => undefined }));
+
+  it("on a wide screen shows the three panes at once, with a splitter between each pair", async () => {
+    openNotebook();
+    expect(await screen.findByRole("region", { name: "Sources" })).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Conversation" })).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Studio and notes" })).toBeTruthy();
+    expect(screen.getByRole("separator", { name: "Resize sources" })).toBeTruthy();
+    expect(screen.getByRole("separator", { name: "Resize studio" })).toBeTruthy();
+    expect(screen.queryByRole("tablist")).toBeNull();
+  });
+
+  it("hides a side pane to a rail and back, moving focus to the button that remains, and remembers it", async () => {
+    openNotebook();
+    await userEvent.click(await screen.findByRole("button", { name: "Hide sources" }));
+    const show = screen.getByRole("button", { name: "Show sources" });
+    expect(document.activeElement).toBe(show);
+    expect(show.getAttribute("aria-expanded")).toBe("false");
+    expect(JSON.parse(localStorage.getItem("cail-notebook:panes") ?? "{}").leftCollapsed).toBe(true);
+    await userEvent.click(show);
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Hide sources" }));
+  });
+
+  it("resizes a pane from the keyboard and keeps the size", async () => {
+    openNotebook();
+    const handle = await screen.findByRole("separator", { name: "Resize studio" });
+    handle.focus();
+    await userEvent.keyboard("{ArrowLeft}{ArrowLeft}");
+    expect(handle.getAttribute("aria-valuenow")).toBe("404");
+    expect(JSON.parse(localStorage.getItem("cail-notebook:panes") ?? "{}").right).toBe(404);
+  });
+
+  it("on a phone the panes are tabs named Sources, Chat and Studio, and only the chosen one is reachable", async () => {
+    phone();
+    openNotebook();
+    const tabs = await screen.findByRole("tablist", { name: "Notebook sections" });
+    const names = within(tabs).getAllByRole("tab").map((t) => t.textContent);
+    expect(names).toEqual(["Sources", "Chat", "Studio"]);
+    const chat = within(tabs).getByRole("tab", { name: "Chat" });
+    expect(chat.getAttribute("aria-selected")).toBe("true");
+    const sourcesPanel = document.getElementById("pane-sources")!;
+    expect(sourcesPanel.getAttribute("role")).toBe("tabpanel");
+    expect(sourcesPanel.hasAttribute("inert")).toBe(true);
+    expect(document.getElementById("pane-conversation")!.hasAttribute("inert")).toBe(false);
+    chat.focus();
+    await userEvent.keyboard("{ArrowLeft}");
+    const sourcesTab = within(tabs).getByRole("tab", { name: "Sources" });
+    expect(document.activeElement).toBe(sourcesTab);
+    expect(sourcesTab.getAttribute("aria-selected")).toBe("true");
+    expect(sourcesPanel.hasAttribute("inert")).toBe(false);
+    expect(screen.queryByRole("separator")).toBeNull();
+  });
+});
+
 describe("pieces", () => {
   it("QuotaChip renders microdollars as dollars", () => {
     render(<QuotaChip quota={{ limit: 25_000_000, estimated_used: 0, estimated_remaining: 12_345_678, used_percent: 0, remaining_percent: 0, window_seconds: 31 * 86_400, calculated_at: 0 }} failed={false} />);

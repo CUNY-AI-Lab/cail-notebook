@@ -1,4 +1,4 @@
-import { useId, useState, type FormEvent } from "react";
+import { useId, useState, type FormEvent, type ReactNode } from "react";
 import type { SourceKind, SourceSummary } from "../../../shared/types";
 import { messageOf } from "../api/client";
 import { endpoints } from "../api/endpoints";
@@ -162,7 +162,7 @@ function SourceItem({ source }: { source: SourceSummary }) {
   );
 }
 
-export function SourcesPane() {
+export function SourcesPane({ collapse }: { collapse?: ReactNode }) {
   const { sources } = useNotebook();
   const [adding, setAdding] = useState(false);
   const included = sources.filter((s) => s.included && s.status === "ready").length;
@@ -170,9 +170,12 @@ export function SourcesPane() {
     <div className="pane-inner">
       <div className="pane-head">
         <h2 id="sources-heading">Sources</h2>
-        <button type="button" className="button primary small" onClick={() => setAdding(true)} disabled={sources.length >= 50}>
-          Add source
-        </button>
+        <div className="pane-tools">
+          <button type="button" className="button primary small" onClick={() => setAdding(true)} disabled={sources.length >= 50}>
+            Add source
+          </button>
+          {collapse}
+        </div>
       </div>
       <p className="pane-note">
         {sources.length

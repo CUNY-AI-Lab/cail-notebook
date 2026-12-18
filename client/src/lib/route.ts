@@ -22,7 +22,8 @@ export function navigate(path: string): void {
   if (path === location.pathname) return;
   history.pushState(null, "", path);
   window.dispatchEvent(new Event(ROUTE_EVENT));
-  window.scrollTo?.(0, 0);
+  // A notebook fills the window and its panes scroll on their own; only the other pages start at the top.
+  if (parseRoute(path.replace(/[?#].*$/u, "")).name !== "notebook") window.scrollTo?.(0, 0);
 }
 
 export function useRoute(): Route {

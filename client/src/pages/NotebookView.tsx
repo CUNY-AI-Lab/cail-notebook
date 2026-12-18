@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import type { Note, NotebookSummary, SourceSummary, Thread } from "../../../shared/types";
 import { messageOf } from "../api/client";
 import { endpoints } from "../api/endpoints";
@@ -6,7 +6,12 @@ import { ConversationPane } from "../chat/ConversationPane";
 import { JobQueue, needsIndexing } from "../ingest/jobs";
 import { formatDate, nearDeletion } from "../lib/format";
 import { linkClick, listPath, navigate } from "../lib/route";
+import { Icon } from "../components/Icon";
 import { ConfirmDialog } from "../components/Modal";
+import { Footer } from "../components/Shell";
+import { Splitter } from "../components/Splitter";
+import { reducedMotion } from "../lib/motion";
+import { fitPanes, PANES, usePaneSizes, type Side } from "../lib/usePaneSizes";
 import { ShareDialog } from "../sharing/ShareDialog";
 import { useNarrow } from "../lib/useNarrow";
 import { NotesPanel } from "../notes/NotesPanel";
@@ -15,10 +20,12 @@ import { StudioPanel } from "../studio/StudioPanel";
 import { SourceViewer } from "../viewer/SourceViewer";
 import { NotebookContext, type NotebookState, type ViewerTarget } from "./notebookContext";
 
+// On a wide screen the three panes are labelled regions side by side; on a phone they are tab
+// panels the page swipes between, with short tab names.
 const TABS = [
-  { id: "sources", label: "Sources" },
-  { id: "conversation", label: "Conversation" },
-  { id: "studio", label: "Notes & Studio" },
+  { id: "sources", label: "Sources", region: "Sources", icon: "sources" },
+  { id: "conversation", label: "Chat", region: "Conversation", icon: "chat" },
+  { id: "studio", label: "Studio", region: "Studio and notes", icon: "studio" },
 ] as const;
 type Tab = (typeof TABS)[number]["id"];
 
@@ -42,6 +49,13 @@ export function NotebookView({ id }: { id: string }) {
   const queue = useRef<JobQueue | null>(null);
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const narrow = useNarrow();
+  const workspace = useRef<HTMLDivElement | null>(null);
+  const [width, setWidth] = useState(0);
+  const [dragging, setDragging] = useState(false);
+  const { sizes, resize, toggle, reset } = usePaneSizes();
+  // After a pane is hidden or shown, focus moves to the button that took the place of the one pressed.
+  const focusNext = useRef<string | null>(null);
+  const paneButtons = useRef<Record<string, HTMLButtonElement | null>>({});
 
   const updateSource = useCallback((source: SourceSummary) => {
     setSources((list) => (list.some((s) => s.id === source.id) ? list.map((s) => (s.id === source.id ? source : s)) : [...list, source].sort((a, b) => a.n - b.n)));
@@ -117,12 +131,88 @@ export function NotebookView({ id }: { id: string }) {
     }
   };
 
+  // The workspace's width, for fitting the side panes; 0 until measured (and in jsdom).
+  const hasNotebook = Boolean(notebook);
+  useLayoutEffect(() => {
+    const el = workspace.current;
+    if (!el || narrow) return;
+    setWidth(el.clientWidth);
+    if (typeof ResizeObserver !== "function") return;
+    const observer = new ResizeObserver(() => setWidth(el.clientWidth));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [narrow, hasNotebook]);
+
+  const fitted = width > 0 ? fitPanes(sizes, width) : { left: sizes.leftCollapsed ? PANES.rail : sizes.left, right: sizes.rightCollapsed ? PANES.rail : sizes.right, leftRail: sizes.leftCollapsed, rightRail: sizes.rightCollapsed };
+  const railed = (side: Side) => (side === "left" ? fitted.leftRail : fitted.rightRail);
+  // The widest a side pane may be dragged to while the conversation keeps its 420 px.
+  const maxWidth = (side: Side) => {
+    if (width <= 0) return PANES[side].max;
+    const other = side === "left" ? fitted.right : fitted.left;
+    return Math.max(PANES[side].min, Math.min(PANES[side].max, width - 2 * PANES.gutter - other - PANES.centreMin));
+  };
+  const setPane = (side: Side, open: boolean, from: "head" | "rail" | "splitter") => {
+    if (open === !railed(side)) return;
+    const stored = side === "left" ? sizes.leftCollapsed : sizes.rightCollapsed;
+    // Shown as a rail only for lack of room: make room by hiding the other side pane.
+    if (open && !stored) toggle(side === "left" ? "right" : "left");
+    else toggle(side);
+    if (from !== "splitter") focusNext.current = `${open ? "hide" : "show"}-${side}`;
+  };
+  useEffect(() => {
+    const key = focusNext.current;
+    if (!key) return;
+    focusNext.current = null;
+    paneButtons.current[key]?.focus();
+  });
+  const preview = (side: Side) => (px: number | null) => {
+    setDragging(px !== null);
+    if (px !== null) workspace.current?.style.setProperty(side === "left" ? "--wl" : "--wr", `${px}px`);
+  };
+
+  // Phone: the panes sit side by side in a scroll-snap strip; the tab follows the swipe.
+  const tabIndex = TABS.findIndex((t) => t.id === tab);
+  const scrollToTab = (index: number, smooth: boolean) => {
+    const el = workspace.current;
+    if (!el) return;
+    const left = index * el.clientWidth;
+    if (typeof el.scrollTo === "function") el.scrollTo({ left, behavior: smooth && !reducedMotion() ? "smooth" : "auto" });
+    else el.scrollLeft = left;
+  };
+  const selectTab = (id: Tab, smooth = true) => {
+    setTab(id);
+    scrollToTab(TABS.findIndex((t) => t.id === id), smooth);
+  };
+  useLayoutEffect(() => {
+    if (narrow) scrollToTab(tabIndex, false);
+    // Only on entering the phone layout or opening the notebook: later moves come from the tabs or a swipe.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [narrow, hasNotebook]);
+  useEffect(() => {
+    const el = workspace.current;
+    if (!el || !narrow) return;
+    let frame = 0;
+    const onScroll = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        if (!el.clientWidth) return;
+        const index = Math.min(TABS.length - 1, Math.max(0, Math.round(el.scrollLeft / el.clientWidth)));
+        setTab(TABS[index]!.id);
+      });
+    };
+    el.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      cancelAnimationFrame(frame);
+      el.removeEventListener("scroll", onScroll);
+    };
+  }, [narrow, hasNotebook]);
+
   const onTabKey = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
     const delta = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
     const target = event.key === "Home" ? 0 : event.key === "End" ? TABS.length - 1 : delta ? (index + delta + TABS.length) % TABS.length : -1;
     if (target < 0) return;
     event.preventDefault();
-    setTab(TABS[target]!.id);
+    selectTab(TABS[target]!.id);
     tabRefs.current[target]?.focus();
   };
 
@@ -150,24 +240,80 @@ export function NotebookView({ id }: { id: string }) {
     );
   }
 
-  // Below 900 px the panes are tab panels; on wider screens they are three labelled regions.
-  const pane = (name: Tab) => ({
-    id: `pane-${name}`,
-    className: `pane pane-${name}${tab === name ? " pane-active" : ""}`,
-    ...(narrow ? { role: "tabpanel" as const, "aria-labelledby": `tab-${name}` } : { "aria-label": TABS.find((t) => t.id === name)?.label ?? name }),
-  });
+  // Below 900 px the panes are tab panels, and those off screen are inert; on wider screens they are
+  // three labelled regions, and a side pane can be a rail.
+  const pane = (name: Tab) => {
+    const t = TABS.find((x) => x.id === name)!;
+    const rail = !narrow && ((name === "sources" && fitted.leftRail) || (name === "studio" && fitted.rightRail));
+    return {
+      id: `pane-${name}`,
+      className: `pane pane-${name}${rail ? " pane-rail" : ""}`,
+      ...(narrow ? { role: "tabpanel" as const, "aria-labelledby": `tab-${name}`, inert: tab !== name } : { "aria-label": t.region }),
+    };
+  };
+  const hideButton = (side: Side) =>
+    narrow ? null : (
+      <button
+        type="button"
+        className="icon-button small"
+        aria-label={side === "left" ? "Hide sources" : "Hide studio"}
+        aria-expanded="true"
+        aria-controls={side === "left" ? "pane-sources" : "pane-studio"}
+        ref={(el) => {
+          paneButtons.current[`hide-${side}`] = el;
+        }}
+        onClick={() => setPane(side, false, "head")}
+      >
+        <Icon name={side === "left" ? "panel-left-close" : "panel-right-close"} />
+      </button>
+    );
+  const rail = (side: Side) =>
+    narrow || !railed(side) ? null : (
+      <div className="rail">
+        <button
+          type="button"
+          className="icon-button"
+          aria-label={side === "left" ? "Show sources" : "Show studio"}
+          aria-expanded="false"
+          aria-controls={side === "left" ? "pane-sources" : "pane-studio"}
+          ref={(el) => {
+            paneButtons.current[`show-${side}`] = el;
+          }}
+          onClick={() => setPane(side, true, "rail")}
+        >
+          <Icon name={side === "left" ? "panel-left-open" : "panel-right-open"} />
+        </button>
+        <Icon name={side === "left" ? "sources" : "studio"} />
+      </div>
+    );
+  const splitter = (side: Side) =>
+    narrow ? null : (
+      <Splitter
+        side={side}
+        label={side === "left" ? "Resize sources" : "Resize studio"}
+        controls={side === "left" ? "pane-sources" : "pane-studio"}
+        value={side === "left" ? fitted.left : fitted.right}
+        min={PANES[side].min}
+        max={maxWidth(side)}
+        collapsed={railed(side)}
+        onChange={(px) => resize(side, px)}
+        onToggle={() => setPane(side, railed(side), "splitter")}
+        onReset={() => reset(side)}
+        onPreview={preview(side)}
+      />
+    );
+  const workspaceStyle = (narrow ? { "--tab": String(tabIndex) } : { "--wl": `${fitted.left}px`, "--wr": `${fitted.right}px` }) as Record<string, string> as CSSProperties;
 
   return (
     <NotebookContext.Provider value={state}>
-      <div className="page notebook-page">
+      <div className="workspace-page">
         <div className="notebook-head">
-          <p className="breadcrumb">
-            <a href={listPath()} onClick={linkClick(listPath())}>
-              ← All notebooks
-            </a>
-          </p>
+          <a className="back-link" href={listPath()} onClick={linkClick(listPath())}>
+            <Icon name="back" />
+            <span>All notebooks</span>
+          </a>
+          <h1 className="notebook-heading">{notebook.title}</h1>
           <div className="head-actions">
-            <h1 className="notebook-heading">{notebook.title}</h1>
             {notebook.role === "owner" ? (
               <button type="button" className="button secondary small" onClick={() => setSharing(true)}>
                 Share{notebook.member_count ? ` · ${notebook.member_count}` : ""}
@@ -224,40 +370,51 @@ export function NotebookView({ id }: { id: string }) {
           </p>
         ) : null}
 
-        <div className="pane-tabs" role="tablist" aria-label="Notebook sections" hidden={!narrow}>
-          {TABS.map((t, index) => (
-            <button
-              key={t.id}
-              ref={(el) => {
-                tabRefs.current[index] = el;
-              }}
-              type="button"
-              role="tab"
-              id={`tab-${t.id}`}
-              aria-controls={`pane-${t.id}`}
-              aria-selected={tab === t.id}
-              tabIndex={tab === t.id ? 0 : -1}
-              className="pane-tab"
-              onClick={() => setTab(t.id)}
-              onKeyDown={(e) => onTabKey(e, index)}
-            >
-              {t.label}
-            </button>
-          ))}
-        </div>
-
-        <div className="panes">
+        <div ref={workspace} className={`workspace${dragging ? " dragging" : ""}`} style={workspaceStyle}>
           <section {...pane("sources")}>
-            <SourcesPane />
+            {rail("left")}
+            <div className="pane-body" hidden={!narrow && fitted.leftRail}>
+              <SourcesPane collapse={hideButton("left")} />
+            </div>
           </section>
+          {splitter("left")}
           <section {...pane("conversation")}>
             <ConversationPane initialThreads={threads ?? []} />
           </section>
+          {splitter("right")}
           <section {...pane("studio")}>
-            <StudioPanel />
-            <NotesPanel />
+            {rail("right")}
+            <div className="pane-body" hidden={!narrow && fitted.rightRail}>
+              <StudioPanel collapse={hideButton("right")} />
+              <NotesPanel />
+              {narrow ? <Footer /> : null}
+            </div>
           </section>
         </div>
+
+        {narrow ? (
+          <div className="tabbar" role="tablist" aria-label="Notebook sections" style={workspaceStyle}>
+            {TABS.map((t, index) => (
+              <button
+                key={t.id}
+                ref={(el) => {
+                  tabRefs.current[index] = el;
+                }}
+                type="button"
+                role="tab"
+                id={`tab-${t.id}`}
+                aria-controls={`pane-${t.id}`}
+                aria-selected={tab === t.id}
+                tabIndex={tab === t.id ? 0 : -1}
+                onClick={() => selectTab(t.id)}
+                onKeyDown={(e) => onTabKey(e, index)}
+              >
+                <Icon name={t.icon} />
+                {t.label}
+              </button>
+            ))}
+          </div>
+        ) : null}
       </div>
       {viewer ? <SourceViewer target={viewer} onClose={() => setViewer(null)} /> : null}
     </NotebookContext.Provider>
