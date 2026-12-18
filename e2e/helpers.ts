@@ -10,6 +10,8 @@ export const TEXT = [
 ].join("\n\n");
 
 export async function seriousViolations(page: Page) {
+  // Entry animations fade from transparent; measure contrast once they have finished.
+  await page.waitForFunction(() => (globalThis as any).document.getAnimations().every((a: any) => a.playState !== "running" || a.effect?.getTiming().iterations === Infinity));
   const { violations } = await new AxeBuilder({ page }).analyze();
   return violations.filter((v) => v.impact === "serious" || v.impact === "critical").map((v) => `${v.id}: ${v.nodes.length} ${v.nodes[0]?.target.join(" ")}`);
 }
@@ -65,4 +67,15 @@ export async function overflowsSideways(page: Page): Promise<boolean> {
 /** True when the page itself scrolls up and down (the notebook workspace should not). */
 export async function scrollsVertically(page: Page): Promise<boolean> {
   return page.locator("html").evaluate((html: any) => html.scrollHeight > html.clientHeight + 1);
+}
+
+/** Adds the Federalist text as a pasted source and waits for it to be ready. */
+export async function pasteSource(page: Page) {
+  await page.getByRole("button", { name: "Add source" }).click();
+  const dialog = page.getByRole("dialog", { name: "Add a source" });
+  await dialog.getByRole("radio", { name: "Paste text" }).check();
+  await dialog.getByRole("textbox", { name: "Text" }).fill(TEXT);
+  await dialog.getByRole("textbox", { name: "Title" }).fill("Madison notes");
+  await dialog.getByRole("button", { name: "Add source" }).click();
+  await expect(page.getByText("Ready").first()).toBeVisible({ timeout: 20_000 });
 }

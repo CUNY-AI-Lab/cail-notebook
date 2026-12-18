@@ -115,12 +115,148 @@ export function paragraphLines(content: string): Array<[number, number]> {
 
 /** Renders an assistant answer to HTML (safe to insert: no raw HTML passes through). */
 export function renderAnswer(content: string, citations: Citation[], options: { markUncited?: boolean } = {}): string {
-  const env: RenderEnv = { citations: new Map(citations.map((c) => [c.marker, c])) };
-  if (options.markUncited) {
+  const uncited = options.markUncited ? uncitedParagraphs(content) : [];
+  return renderWith(content, citations, uncited);
+}
+
+/** Renders `content` with the paragraphs at `uncited` (blank-line paragraph indexes) marked. */
+function renderWith(content: string, citations: Citation[] | Map<number, Citation>, uncited: number[]): string {
+  const env: RenderEnv = { citations: citations instanceof Map ? citations : new Map(citations.map((c) => [c.marker, c])) };
+  if (uncited.length) {
     const lines = paragraphLines(content);
-    env.uncited = uncitedParagraphs(content).map((i) => lines[i]).filter((r): r is [number, number] => Boolean(r));
+    env.uncited = uncited.map((i) => lines[i]).filter((r): r is [number, number] => Boolean(r));
   }
   return answers.render(content, env as unknown as Record<string, unknown>);
+}
+
+interface Block {
+  text: string;
+  /** The index, among the blank-line paragraphs of the whole answer, of this block's first one. */
+  first: number;
+  /** How many of those paragraphs it holds. */
+  count: number;
+}
+
+const FENCE = /^ {0,3}(```|~~~)/u;
+const LIST_ITEM = /^ {0,3}([-*+]|\d{1,9}[.)])\s/u;
+
+/**
+ * Cuts an answer into blocks at blank lines, so that a streamed answer can render its finished
+ * blocks once and only ever change the last. A blank line does not end a block inside a code
+ * fence (even one still open), before an indented line (a continuation), or between the items of
+ * a loose list.
+ */
+function blocksOf(content: string): Block[] {
+  const blocks: Block[] = [];
+  let current: Block | null = null;
+  let fenceOpen = false;
+  let index = 0;
+  const separator = /\n{2,}/gu;
+  let start = 0;
+  const chunks: Array<{ text: string; sep: string }> = [];
+  for (const match of content.matchAll(separator)) {
+    chunks.push({ text: content.slice(start, match.index), sep: match[0] });
+    start = match.index + match[0].length;
+  }
+  chunks.push({ text: content.slice(start), sep: "" });
+  let previousSep = "";
+  for (const { text, sep } of chunks) {
+    const blank = !text.trim();
+    const continues =
+      current !== null &&
+      !blank &&
+      (fenceOpen || /^[ \t]/u.test(text) || (LIST_ITEM.test(current.text.split("\n")[0] ?? "") && LIST_ITEM.test(text)));
+    if (continues && current) {
+      current.text += previousSep + text;
+      current.count = index - current.first + 1;
+    } else if (!blank) {
+      current = { text, first: index, count: 1 };
+      blocks.push(current);
+      fenceOpen = false;
+    } else if (current && fenceOpen) {
+      current.text += previousSep + text;
+      current.count = index - current.first + 1;
+    }
+    if (!blank) for (const line of text.split("\n")) if (FENCE.test(line)) fenceOpen = !fenceOpen;
+    previousSep = sep;
+    index++;
+  }
+  return blocks;
+}
+
+/** The blocks of an answer as text (see blocksOf). */
+export function splitBlocks(content: string): string[] {
+  return blocksOf(content).map((b) => b.text);
+}
+
+export interface RenderedBlock {
+  text: string;
+  html: string;
+}
+
+const blockCache = new Map<string, string>();
+
+/**
+ * Renders an answer block by block. Each block's HTML is cached on its text, the labels of the
+ * chips in it and its uncited marks, so a streamed answer renders each finished block once.
+ */
+export function renderBlocks(content: string, citations: Citation[], options: { markUncited?: boolean } = {}): RenderedBlock[] {
+  const byMarker = new Map(citations.map((c) => [c.marker, c]));
+  const uncited = new Set(options.markUncited ? uncitedParagraphs(content) : []);
+  return blocksOf(content).map((block) => {
+    const local: number[] = [];
+    for (let i = 0; i < block.count; i++) if (uncited.has(block.first + i)) local.push(i);
+    const chips = [...block.text.matchAll(/\[\[cite:(\d{1,4})\]\]/gu)].map((m) => chipLabel(Number(m[1]), byMarker.get(Number(m[1]))));
+    const key = `${block.text}\u0000${chips.join("\u0001")}\u0000${local.join(",")}`;
+    let html = blockCache.get(key);
+    if (html === undefined) {
+      html = renderWith(block.text, byMarker, local);
+      if (blockCache.size > 500) blockCache.clear();
+      blockCache.set(key, html);
+    }
+    return { text: block.text, html };
+  });
+}
+
+/**
+ * Brings `target`'s content up to `html` by appending: text that grew is extended in its own text
+ * node, new elements are inserted after the old ones, and changed attributes are set in place.
+ * Nothing already on screen is re-created, so a selection survives and a new chip is inserted
+ * (and animates) once. When the new HTML is not an extension of the old, the content is replaced.
+ */
+export function patchAppend(target: Element, html: string): "appended" | "replaced" {
+  const template = target.ownerDocument.createElement("template");
+  template.innerHTML = html;
+  if (extend(target, template.content)) return "appended";
+  target.replaceChildren(template.content);
+  return "replaced";
+}
+
+function extend(old: Node, next: Node): boolean {
+  const before = old.childNodes;
+  const after = Array.from(next.childNodes);
+  if (before.length > after.length) return false;
+  for (let i = 0; i < before.length; i++) {
+    const a = before[i]!;
+    const b = after[i]!;
+    if (a.nodeType !== b.nodeType) return false;
+    if (a.nodeType === Node.TEXT_NODE) {
+      const was = (a as Text).data;
+      const now = (b as Text).data;
+      if (now === was) continue;
+      if (!now.startsWith(was)) return false;
+      (a as Text).appendData(now.slice(was.length));
+      continue;
+    }
+    if (a.nodeType !== Node.ELEMENT_NODE || a.nodeName !== b.nodeName) return false;
+    const ea = a as Element;
+    const eb = b as Element;
+    for (const { name } of Array.from(ea.attributes)) if (!eb.hasAttribute(name)) ea.removeAttribute(name);
+    for (const { name, value } of Array.from(eb.attributes)) if (ea.getAttribute(name) !== value) ea.setAttribute(name, value);
+    if (!extend(a, b)) return false;
+  }
+  for (const node of after.slice(before.length)) old.appendChild(node);
+  return true;
 }
 
 /** Renders a note or any other Markdown written by a person. */

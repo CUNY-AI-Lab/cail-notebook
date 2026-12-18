@@ -1,15 +1,5 @@
-import { expect, test, type Page } from "@playwright/test";
-import { newNotebook, seriousViolations, TEXT } from "./helpers";
-
-async function pasteSource(page: Page) {
-  await page.getByRole("button", { name: "Add source" }).click();
-  const dialog = page.getByRole("dialog", { name: "Add a source" });
-  await dialog.getByRole("radio", { name: "Paste text" }).check();
-  await dialog.getByRole("textbox", { name: "Text" }).fill(TEXT);
-  await dialog.getByRole("textbox", { name: "Title" }).fill("Madison notes");
-  await dialog.getByRole("button", { name: "Add source" }).click();
-  await expect(page.getByText("Ready").first()).toBeVisible({ timeout: 20_000 });
-}
+import { expect, test } from "@playwright/test";
+import { newNotebook, pasteSource, seriousViolations, TEXT } from "./helpers";
 
 test("add a text source, ask, follow a citation to the highlighted passage", async ({ page }) => {
   const errors: string[] = [];

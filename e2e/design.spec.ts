@@ -29,7 +29,7 @@ test("fields, placeholders and focus rings have enough contrast @theme", async (
   await create.click();
   const question = page.getByRole("textbox", { name: "Your question" });
   await expect(question).toBeVisible();
-  expect(await contrast(page.locator(".composer, .ask-form textarea").first(), "border")).toBeGreaterThanOrEqual(3);
+  expect(await contrast(page.locator(".composer-field"), "border")).toBeGreaterThanOrEqual(3);
 });
 
 test("pages reflow at 320 px without sideways scrolling @theme", async ({ page }) => {

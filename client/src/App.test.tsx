@@ -153,6 +153,54 @@ describe("notebook view", () => {
   });
 });
 
+describe("streaming", () => {
+  it("keeps the streamed answer's elements when the stored message replaces it, and starters fill the box", async () => {
+    history.replaceState(null, "", "/notebook/n/nb-1");
+    const stored: Message[] = [];
+    const encoder = new TextEncoder();
+    let push: (text: string) => void = () => undefined;
+    let close: () => void = () => undefined;
+    mockApi({
+      ...base,
+      "GET /notebook/api/notebooks/nb-1": () => json({ notebook: notebook({ delete_after: now + 170 * DAY }), sources: [source()], threads: [{ id: "t1", title: "Floods", created_at: now }] }),
+      "GET /notebook/api/notebooks/nb-1/notes": () => json({ notes: [] }),
+      "GET /notebook/api/notebooks/nb-1/artifacts": () => json({ artifacts: [] }),
+      "GET /notebook/api/notebooks/nb-1/threads/t1/messages": () => json({ messages: stored }),
+      "POST /notebook/api/notebooks/nb-1/threads/t1/messages": () =>
+        new Response(
+          new ReadableStream({
+            start(c) {
+              push = (text) => c.enqueue(encoder.encode(text));
+              close = () => c.close();
+            },
+          }),
+          { headers: { "content-type": "text/event-stream" } },
+        ),
+    });
+    render(<App />);
+    await userEvent.click(await screen.findByRole("button", { name: "Where do these sources disagree?" }));
+    const box = screen.getByLabelText("Your question") as HTMLTextAreaElement;
+    expect(box.value).toBe("Where do these sources disagree?");
+    expect(document.activeElement).toBe(box);
+    await userEvent.clear(box);
+    await userEvent.type(box, "When?{Enter}");
+    await waitFor(() => expect(push).not.toBe(undefined));
+    push('event: citations\ndata: {"citations":[' + JSON.stringify(citation) + ']}\n\nevent: delta\ndata: {"text":"It flooded "}\n\n');
+    const paragraph = (await screen.findByText(/It flooded/u)).closest("p")!;
+    expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
+    stored.push(
+      { id: "u2", thread_id: "t1", role: "user", content: "When?", citations: [], model: null, sources_used: null, created_at: now },
+      { id: "a2", thread_id: "t1", role: "assistant", content: "It flooded in 1903 [[cite:1]].", citations: [citation], model: "m-1", sources_used: "Searched 1 source", created_at: now },
+    );
+    push('event: delta\ndata: {"text":"in 1903 [[cite:1]]."}\n\nevent: done\ndata: {"message_id":"a2","user_message_id":"u2","uncited_count":0,"dropped_citations":0,"mode":"search","sources_read":"Searched 1 source"}\n\n');
+    close();
+    expect(await screen.findByText("Searched 1 source")).toBeTruthy();
+    expect(paragraph.isConnected).toBe(true);
+    expect(paragraph.textContent).toContain("It flooded in 1903");
+    expect(screen.getByText("The answer is complete.")).toBeTruthy();
+  });
+});
+
 describe("workspace", () => {
   const openNotebook = () => {
     history.replaceState(null, "", "/notebook/n/nb-1");

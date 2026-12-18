@@ -73,6 +73,13 @@ const CATALOG = {
   ],
 };
 
+/** A question containing "at length" gets a long answer, streamed over several seconds. */
+const LONG = /\bat length\b/iu;
+const lastUserText = (messages: Array<{ role?: unknown; content: unknown }>) => {
+  const last = [...messages].reverse().find((m) => m.role === "user");
+  return typeof last?.content === "string" ? last.content : "";
+};
+
 /** The scripted Gateway: answers cite the first passages it was shown. */
 async function scripted(request: Request): Promise<Response> {
   const path = new URL(request.url).pathname;
@@ -83,7 +90,7 @@ async function scripted(request: Request): Promise<Response> {
     return Response.json({ object: "list", model: "bge-m3", data: input.map((text, index) => ({ object: "embedding", index, embedding: vector(text) })) });
   }
   if (path === "/v1/chat/completions") {
-    const body = (await request.json()) as { stream?: boolean; response_format?: unknown; messages: Array<{ content: unknown }> };
+    const body = (await request.json()) as { stream?: boolean; response_format?: unknown; messages: Array<{ role?: unknown; content: unknown }> };
     const prompt = body.messages.map((m) => (typeof m.content === "string" ? m.content : "")).join("\n");
     const ids = [...new Set([...prompt.matchAll(/<passage id="(S\d+\.\d+)"/gu)].map((m) => m[1] as string))].slice(0, 3);
     let content: string;
@@ -91,9 +98,13 @@ async function scripted(request: Request): Promise<Response> {
       content = prompt.startsWith("You describe one source")
         ? JSON.stringify({ summary: "A local summary written by the scripted Gateway.", topics: ["one", "two", "three", "four", "five"] })
         : JSON.stringify({ items: [{ question: "What is this notebook about?", answer: "Its sources.", citations: ids.slice(0, 1) }] });
+    } else if (ids.length && LONG.test(lastUserText(body.messages))) {
+      // A long, slow answer for checking streaming by eye and in the end-to-end tests.
+      content = Array.from({ length: 24 }, (_, i) => `Paragraph ${i + 1} of a long scripted answer, written slowly so that scrolling can be tried while it arrives [${ids[i % ids.length]}].`).join("\n\n");
     } else {
       content = ids.length ? `This is a scripted local answer. It cites the first passage [${ids[0]}].\n\nAnd another [${ids[1] ?? ids[0]}].` : "The sources do not say [no-source].";
     }
+    const pause = ids.length && LONG.test(lastUserText(body.messages)) ? 25 : 30;
     if (!body.stream) return Response.json({ id: "dev", object: "chat.completion", choices: [{ index: 0, message: { role: "assistant", content }, finish_reason: "stop" }] });
     const words = content.split(/(?<= )/u);
     const stream = new ReadableStream<Uint8Array>({
@@ -101,7 +112,7 @@ async function scripted(request: Request): Promise<Response> {
         const enc = new TextEncoder();
         for (const word of words) {
           controller.enqueue(enc.encode(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: word }, finish_reason: null }] })}\n\n`));
-          await new Promise((r) => setTimeout(r, 30));
+          await new Promise((r) => setTimeout(r, pause));
         }
         controller.enqueue(enc.encode(`data: ${JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`));
         controller.close();

@@ -18,7 +18,8 @@ import { NotesPanel } from "../notes/NotesPanel";
 import { SourcesPane } from "../sources/SourcesPane";
 import { StudioPanel } from "../studio/StudioPanel";
 import { SourceViewer } from "../viewer/SourceViewer";
-import { NotebookContext, type NotebookState, type ViewerTarget } from "./notebookContext";
+import { AddSourceDialog } from "../sources/AddSourceDialog";
+import { NotebookContext, type AddMode, type NotebookState, type ViewerTarget } from "./notebookContext";
 
 // On a wide screen the three panes are labelled regions side by side; on a phone they are tab
 // panels the page swipes between, with short tab names.
@@ -41,6 +42,7 @@ export function NotebookView({ id }: { id: string }) {
   const [retentionDays, setRetentionDays] = useState(180);
   const [tab, setTab] = useState<Tab>("conversation");
   const [viewer, setViewer] = useState<ViewerTarget | null>(null);
+  const [adding, setAdding] = useState<AddMode | null>(null);
   const [jobErrors, setJobErrors] = useState<Map<string, string>>(new Map());
   const [activeJob, setActiveJob] = useState<string | null>(null);
   const [keeping, setKeeping] = useState(false);
@@ -116,6 +118,7 @@ export function NotebookView({ id }: { id: string }) {
       notes,
       setNotes: (update) => setNotesState((current) => update(current ?? [])),
       touched,
+      addSource: (mode = "file") => setAdding(mode),
     }),
     [id, sources, updateSource, jobErrors, activeJob, notes, touched],
   );
@@ -416,6 +419,7 @@ export function NotebookView({ id }: { id: string }) {
           </div>
         ) : null}
       </div>
+      {adding ? <AddSourceDialog initialMode={adding} onClose={() => setAdding(null)} /> : null}
       {viewer ? <SourceViewer target={viewer} onClose={() => setViewer(null)} /> : null}
     </NotebookContext.Provider>
   );

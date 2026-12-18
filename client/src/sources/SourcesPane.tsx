@@ -5,7 +5,6 @@ import { endpoints } from "../api/endpoints";
 import { ConfirmDialog } from "../components/Modal";
 import { plural } from "../lib/format";
 import { useNotebook } from "../pages/notebookContext";
-import { AddSourceDialog } from "./AddSourceDialog";
 
 const KIND_LABEL: Record<SourceKind, string> = { pdf: "PDF", docx: "Word", text: "Text", url: "Web page", transcript: "Transcript" };
 
@@ -163,15 +162,14 @@ function SourceItem({ source }: { source: SourceSummary }) {
 }
 
 export function SourcesPane({ collapse }: { collapse?: ReactNode }) {
-  const { sources } = useNotebook();
-  const [adding, setAdding] = useState(false);
+  const { sources, addSource } = useNotebook();
   const included = sources.filter((s) => s.included && s.status === "ready").length;
   return (
     <div className="pane-inner">
       <div className="pane-head">
         <h2 id="sources-heading">Sources</h2>
         <div className="pane-tools">
-          <button type="button" className="button primary small" onClick={() => setAdding(true)} disabled={sources.length >= 50}>
+          <button type="button" className="button primary small" onClick={() => addSource()} disabled={sources.length >= 50}>
             Add source
           </button>
           {collapse}
@@ -189,7 +187,6 @@ export function SourcesPane({ collapse }: { collapse?: ReactNode }) {
           ))}
         </ul>
       ) : null}
-      {adding ? <AddSourceDialog onClose={() => setAdding(false)} /> : null}
     </div>
   );
 }

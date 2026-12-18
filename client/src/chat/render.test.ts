@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Citation } from "../../../shared/types";
-import { chipsToIds, paragraphLines, renderAnswer, renderMarkdown } from "./render";
+import { chipsToIds, paragraphLines, patchAppend, renderAnswer, renderBlocks, renderMarkdown, splitBlocks } from "./render";
 
 const citation = (marker: number, id: string, page: string | null = "7"): Citation => ({ marker, id, source_id: "s", source_n: Number(id.slice(1).split(".")[0]), source_title: "Smith 2019", page, seq: Number(id.split(".")[1]) });
 
@@ -87,5 +87,70 @@ describe("notes", () => {
     const root = dom(renderMarkdown("**bold** <b>raw</b>"));
     expect(root.querySelector("strong")?.textContent).toBe("bold");
     expect(root.querySelector("b")).toBeNull();
+  });
+});
+
+describe("splitBlocks", () => {
+  it("cuts at blank lines", () => {
+    expect(splitBlocks("One.\n\nTwo [[cite:1]].\n\n\nThree.")).toEqual(["One.", "Two [[cite:1]].", "Three."]);
+  });
+
+  it("keeps a fenced code block whole, blank lines and all", () => {
+    const fence = "```\nline one\n\nline three\n```";
+    expect(splitBlocks(`Before.\n\n${fence}\n\nAfter.`)).toEqual(["Before.", fence, "After."]);
+  });
+
+  it("keeps an unfinished fence whole while it streams", () => {
+    expect(splitBlocks("Before.\n\n```\ncode\n\nmore")).toEqual(["Before.", "```\ncode\n\nmore"]);
+  });
+
+  it("keeps indented continuations and loose lists with what they continue", () => {
+    expect(splitBlocks("- one\n\n- two\n\n   more of two\n\nAfter.")).toEqual(["- one\n\n- two\n\n   more of two", "After."]);
+    expect(splitBlocks("1. one\n\n2. two\n\nAfter.")).toEqual(["1. one\n\n2. two", "After."]);
+  });
+
+  it("gives no blocks for empty text", () => {
+    expect(splitBlocks("")).toEqual([]);
+    expect(splitBlocks("\n\n")).toEqual([]);
+  });
+});
+
+describe("renderBlocks", () => {
+  it("marks the same paragraphs as uncited as rendering the whole answer does", () => {
+    const content = "Cited [[cite:1]].\n\nNot cited at all, a claim.\n\n- a [[cite:1]]\n- b";
+    const whole = dom(renderAnswer(content, [citation(1, "S1.4")], { markUncited: true }));
+    const parts = dom(renderBlocks(content, [citation(1, "S1.4")], { markUncited: true }).map((b) => b.html).join(""));
+    expect(parts.querySelectorAll(".uncited-mark").length).toBe(whole.querySelectorAll(".uncited-mark").length);
+    expect(parts.textContent).toBe(whole.textContent);
+  });
+});
+
+describe("patchAppend", () => {
+  it("appends new words to the text node already on screen", () => {
+    const el = document.createElement("div");
+    patchAppend(el, "<p>The river</p>");
+    const text = el.querySelector("p")!.firstChild;
+    expect(patchAppend(el, "<p>The river flooded in 1903.</p>")).toBe("appended");
+    expect(el.querySelector("p")!.firstChild).toBe(text);
+    expect(el.textContent).toBe("The river flooded in 1903.");
+  });
+
+  it("inserts a new chip once and leaves the chips before it alone", () => {
+    const el = document.createElement("div");
+    patchAppend(el, '<p>One <button class="chip" data-cite="1">1</button> and</p>');
+    const first = el.querySelector("button");
+    expect(patchAppend(el, '<p>One <button class="chip" data-cite="1">1</button> and two <button class="chip" data-cite="2">2</button></p>')).toBe("appended");
+    expect(el.querySelector("button")).toBe(first);
+    expect(el.querySelectorAll("button")).toHaveLength(2);
+  });
+
+  it("replaces the block when the new HTML is not an extension of the old", () => {
+    const el = document.createElement("div");
+    patchAppend(el, "<p>| a | b |</p>");
+    expect(patchAppend(el, "<table><tr><td>a</td><td>b</td></tr></table>")).toBe("replaced");
+    expect(el.querySelector("table")).toBeTruthy();
+    patchAppend(el, "<p>Word</p>");
+    expect(patchAppend(el, "<p>Other</p>")).toBe("replaced");
+    expect(el.textContent).toBe("Other");
   });
 });

@@ -1,21 +1,33 @@
-import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import type { Citation, Message, Thread } from "../../../shared/types";
 import { isAbort, messageOf } from "../api/client";
 import { endpoints } from "../api/endpoints";
+import { Icon } from "../components/Icon";
 import { ConfirmDialog } from "../components/Modal";
 import { modelParam, useApp } from "../lib/appContext";
+import { useStickToBottom } from "../lib/useStickToBottom";
 import { useNotebook } from "../pages/notebookContext";
 import { AnswerView } from "./AnswerView";
 import { chipsToIds } from "./render";
 import { runTurn } from "./turn";
+import { useStreamBuffer } from "./useStreamBuffer";
 
 const MAX_QUESTION = 8000;
+const STARTERS = ["What are the main arguments?", "Where do these sources disagree?", "What should I read first, and why?"];
 
 interface Pending {
+  /** Client key of the turn: the stored messages that replace it keep it, so their DOM nodes stay. */
+  key: string;
   question: string;
-  content: string;
   citations: Citation[];
   status: string;
+}
+
+let turnCount = 0;
+
+/** Answer text for notes and the clipboard: chips become passage IDs, with a list of the passages. */
+function answerText(message: Message): string {
+  return `${chipsToIds(message.content, message.citations)}${message.citations.length ? `\n\n${message.citations.map((c) => `- [${c.id}] S${c.source_n} ${c.source_title}${c.page ? `, page ${c.page}` : ""}`).join("\n")}` : ""}`;
 }
 
 function SaveToNotes({ message, question }: { message: Message; question: string | undefined }) {
@@ -25,8 +37,7 @@ function SaveToNotes({ message, question }: { message: Message; question: string
     setState("saving");
     try {
       const title = (question ?? "Answer").replace(/\s+/gu, " ").trim().slice(0, 120) || "Answer";
-      const body = `${chipsToIds(message.content, message.citations)}${message.citations.length ? `\n\n${message.citations.map((c) => `- [${c.id}] S${c.source_n} ${c.source_title}${c.page ? `, page ${c.page}` : ""}`).join("\n")}` : ""}`;
-      const { note } = await endpoints.createNote(notebookId, { title, body });
+      const { note } = await endpoints.createNote(notebookId, { title, body: answerText(message) });
       setNotes((notes) => [note, ...notes]);
       setState("saved");
     } catch {
@@ -40,24 +51,128 @@ function SaveToNotes({ message, question }: { message: Message; question: string
   );
 }
 
-function Turn({ message, question, onCite }: { message: Message; question: string | undefined; onCite: (c: Citation) => void }) {
-  if (message.role === "user") {
+function CopyAnswer({ message }: { message: Message }) {
+  const [state, setState] = useState<"idle" | "copied" | "error">("idle");
+  if (typeof navigator === "undefined" || !navigator.clipboard) return null;
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(answerText(message));
+      setState("copied");
+    } catch {
+      setState("error");
+    }
+  };
+  return (
+    <button type="button" className="text-button" onClick={() => void copy()}>
+      {state === "copied" ? "Copied" : state === "error" ? "Could not copy" : "Copy"}
+    </button>
+  );
+}
+
+function Question({ text }: { text: string }) {
+  return (
+    <li className="message message-user">
+      <h3 className="sr-only">You asked</h3>
+      <p className="question">{text}</p>
+    </li>
+  );
+}
+
+/**
+ * One answer, streaming or stored. The same component (under the same key) shows both, so when the
+ * stored message replaces the streamed one nothing on screen is re-created.
+ */
+function Answer({
+  content,
+  citations,
+  onCite,
+  streaming,
+  status,
+  message,
+  question,
+}: {
+  content: string;
+  citations: Citation[];
+  onCite: (c: Citation) => void;
+  streaming: boolean;
+  status?: string;
+  message?: Message;
+  question?: string;
+}) {
+  return (
+    <li className="message message-assistant" aria-busy={streaming || undefined}>
+      <h3 className="sr-only">{streaming ? "Answer, in progress" : "Answer"}</h3>
+      {content ? <AnswerView content={content} citations={citations} onCite={onCite} markUncited={!streaming} streaming={streaming} /> : null}
+      {streaming && !content ? (
+        <p className="status-line">
+          <span className="dots" aria-hidden="true">
+            <i />
+            <i />
+            <i />
+          </span>
+          <span key={status} className="status-text">
+            {status}
+          </span>
+        </p>
+      ) : null}
+      {!streaming && message ? (
+        <div className="answer-foot">
+          {message.sources_used ? <p className="sources-read">{message.sources_used}</p> : null}
+          <div className="answer-actions">
+            <CopyAnswer message={message} />
+            <SaveToNotes message={message} question={question} />
+          </div>
+        </div>
+      ) : null}
+    </li>
+  );
+}
+
+function EmptyState({ onStarter }: { onStarter: (text: string) => void }) {
+  const { sources, addSource } = useNotebook();
+  const ready = sources.some((s) => s.included && s.status === "ready");
+  if (!sources.length) {
     return (
-      <li className="message message-user">
-        <h3 className="sr-only">You asked</h3>
-        <p className="question">{message.content}</p>
-      </li>
+      <div className="empty-state">
+        <h3>Start with something to read</h3>
+        <p>Add readings, transcripts or notes, then ask questions of them. Answers cite the passages they come from.</p>
+        <div className="ways">
+          <button type="button" className="way" onClick={() => addSource("file")}>
+            <Icon name="upload" />
+            Upload a file
+          </button>
+          <button type="button" className="way" onClick={() => addSource("paste")}>
+            <Icon name="paste" />
+            Paste text
+          </button>
+          <button type="button" className="way" onClick={() => addSource("url")}>
+            <Icon name="link" />
+            Web address
+          </button>
+        </div>
+      </div>
+    );
+  }
+  if (!ready) {
+    return (
+      <div className="empty-state">
+        <h3>Getting your sources ready</h3>
+        <p>You can ask as soon as one of the ticked sources is ready.</p>
+      </div>
     );
   }
   return (
-    <li className="message message-assistant">
-      <h3 className="sr-only">Answer</h3>
-      <AnswerView content={message.content} citations={message.citations} onCite={onCite} />
-      <div className="answer-foot">
-        {message.sources_used ? <p className="sources-read">{message.sources_used}</p> : null}
-        <SaveToNotes message={message} question={question} />
+    <div className="empty-state">
+      <h3>Ask about your sources</h3>
+      <p>Answers cite numbered passages. Select a number to read the passage in its source.</p>
+      <div className="starters" role="group" aria-label="Questions to start with">
+        {STARTERS.map((text) => (
+          <button key={text} type="button" className="starter" onClick={() => onStarter(text)}>
+            {text}
+          </button>
+        ))}
       </div>
-    </li>
+    </div>
   );
 }
 
@@ -74,7 +189,10 @@ export function ConversationPane({ initialThreads }: { initialThreads: Thread[] 
   const [announce, setAnnounce] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
   const controller = useRef<AbortController | null>(null);
-  const endRef = useRef<HTMLDivElement>(null);
+  const keys = useRef(new Map<string, string>());
+  const box = useRef<HTMLTextAreaElement>(null);
+  const buffer = useStreamBuffer();
+  const stick = useStickToBottom();
   const ids = { thread: useId(), question: useId(), count: useId() };
   const ready = sources.filter((s) => s.included && s.status === "ready").length;
 
@@ -96,9 +214,17 @@ export function ConversationPane({ initialThreads }: { initialThreads: Thread[] 
     };
   }, [notebookId, threadId]);
 
-  useEffect(() => {
-    endRef.current?.scrollIntoView?.({ block: "end" });
-  }, [messages.length, pending?.content]);
+  // Keep the end in view while the reader is there; never pull them back once they scroll up.
+  const follow = stick.follow;
+  useLayoutEffect(() => follow(), [follow, messages, buffer.text, pending?.status]);
+
+  // The question box grows with its text, up to a limit (set through the CSSOM, which the CSP allows).
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
+  }, [question]);
 
   const onCite = (citation: Citation) => openViewer({ sourceId: citation.source_id, seq: citation.seq });
 
@@ -141,12 +267,15 @@ export function ConversationPane({ initialThreads }: { initialThreads: Thread[] 
     const tid = threadId ?? (await newThread());
     if (!tid) return;
     const abort = (controller.current = new AbortController());
-    setPending({ question: content, content: "", citations: [], status: "Reading your sources" });
+    const key = `turn-${++turnCount}`;
+    buffer.reset();
+    stick.jump();
+    setPending({ key, question: content, citations: [], status: "Reading your sources" });
     setAnnounce("Reading your sources");
     setQuestion("");
     let finished = false;
     try {
-      await runTurn(
+      const done = await runTurn(
         notebookId,
         tid,
         { content, ...modelParam(model) },
@@ -155,14 +284,18 @@ export function ConversationPane({ initialThreads }: { initialThreads: Thread[] 
             setPending((p) => (p ? { ...p, status: text } : p));
             setAnnounce(text);
           },
-          onDelta: (text) => setPending((p) => (p ? { ...p, content: p.content + text } : p)),
+          onDelta: buffer.push,
           onCitations: (list) => setPending((p) => (p ? { ...p, citations: [...p.citations, ...list] } : p)),
         },
         abort.signal,
       );
       finished = true;
+      buffer.flush();
+      keys.current.set(done.user_message_id, `${key}-q`);
+      keys.current.set(done.message_id, `${key}-a`);
       setAnnounce("The answer is complete.");
     } catch (e) {
+      buffer.flush();
       if (isAbort(e) || abort.signal.aborted) setAnnounce("Stopped.");
       else {
         setError(messageOf(e));
@@ -173,7 +306,8 @@ export function ConversationPane({ initialThreads }: { initialThreads: Thread[] 
       controller.current = null;
       touched();
       refreshQuota();
-      // The stored messages are the record: they carry IDs and the "sources read" line.
+      // The stored messages are the record: they carry IDs and the "sources read" line. They take
+      // the streamed turn's keys, so the answer on screen stays the same elements.
       try {
         const { messages: stored } = await endpoints.messages(notebookId, tid);
         setMessages(stored);
@@ -182,6 +316,7 @@ export function ConversationPane({ initialThreads }: { initialThreads: Thread[] 
         // Keep what is on screen.
       }
       setPending(null);
+      buffer.reset();
       if (threads.find((t) => t.id === tid)?.title === "New conversation") {
         endpoints.listThreads(notebookId).then((r) => setThreads(r.threads), () => undefined);
       }
@@ -195,13 +330,19 @@ export function ConversationPane({ initialThreads }: { initialThreads: Thread[] 
     }
   };
 
+  const startWith = (text: string) => {
+    setQuestion(text);
+    box.current?.focus();
+  };
+
   const questionOf = (index: number) => {
     for (let i = index - 1; i >= 0; i--) if (messages[i]?.role === "user") return messages[i]?.content;
     return undefined;
   };
+  const keyOf = (m: Message) => keys.current.get(m.id) ?? m.id;
 
   return (
-    <div className="pane-inner conversation">
+    <div className="conversation">
       <div className="pane-head">
         <h2 id="conversation-heading">Conversation</h2>
         <div className="thread-controls">
@@ -230,75 +371,74 @@ export function ConversationPane({ initialThreads }: { initialThreads: Thread[] 
         </div>
       </div>
 
-      <div className="messages-wrap">
+      <div className="thread" ref={stick.ref}>
         {loading ? <p className="loading">Loading the conversation…</p> : null}
-        {!loading && !messages.length && !pending ? (
-          <div className="empty-state">
-            <h3>Ask about your sources</h3>
-            <p>Answers cite numbered passages. Select a number to see the passage in its source.</p>
-          </div>
-        ) : null}
+        {!loading && !messages.length && !pending ? <EmptyState onStarter={startWith} /> : null}
         <ol className="messages" aria-labelledby="conversation-heading">
-          {messages.map((m, i) => (
-            <Turn key={m.id} message={m} question={questionOf(i)} onCite={onCite} />
-          ))}
-          {pending ? (
-            <>
-              <li className="message message-user">
-                <h3 className="sr-only">You asked</h3>
-                <p className="question">{pending.question}</p>
-              </li>
-              <li className="message message-assistant message-pending" aria-busy="true">
-                <h3 className="sr-only">Answer, in progress</h3>
-                {pending.content ? <AnswerView content={pending.content} citations={pending.citations} onCite={onCite} markUncited={false} /> : null}
-                <p className="status-line">
-                  <span className="spinner" aria-hidden="true" /> {pending.status}
-                </p>
-              </li>
-            </>
-          ) : null}
+          {/* One flat list, so a streamed turn's keys carry over to the stored messages. */}
+          {[
+            ...messages.map((m, i) =>
+              m.role === "user" ? (
+                <Question key={keyOf(m)} text={m.content} />
+              ) : (
+                <Answer key={keyOf(m)} content={m.content} citations={m.citations} onCite={onCite} streaming={false} message={m} question={questionOf(i)} />
+              ),
+            ),
+            ...(pending
+              ? [
+                  <Question key={`${pending.key}-q`} text={pending.question} />,
+                  <Answer key={`${pending.key}-a`} content={buffer.text} citations={pending.citations} onCite={onCite} streaming status={pending.status} />,
+                ]
+              : []),
+          ]}
         </ol>
-        <div ref={endRef} />
       </div>
+      {!stick.pinned && (pending || messages.length) ? (
+        <button type="button" className="latest" onClick={stick.jump}>
+          <Icon name="down" />
+          Latest
+        </button>
+      ) : null}
 
       <p className="sr-only" role="status" aria-live="polite">
         {announce}
       </p>
       {error ? (
-        <p className="error-text" role="alert">
+        <p className="error-text conversation-error" role="alert">
           {error}
         </p>
       ) : null}
 
-      <form className="ask-form" onSubmit={(e) => void ask(e)}>
+      <form className="composer" onSubmit={(e) => void ask(e)}>
         <label htmlFor={ids.question} className="sr-only">
           Your question
         </label>
-        <textarea
-          id={ids.question}
-          rows={3}
-          value={question}
-          maxLength={MAX_QUESTION}
-          placeholder={ready ? "Ask a question about your sources…" : "Add a source and wait for it to be ready to ask questions."}
-          onChange={(e) => setQuestion(e.target.value)}
-          onKeyDown={onKeyDown}
-          aria-describedby={ids.count}
-        />
-        <div className="ask-row">
-          <p id={ids.count} className="help">
-            {question.length > MAX_QUESTION - 1000 ? `${question.length.toLocaleString("en-US")} of 8,000 characters. ` : ""}
-            Enter to send, Shift+Enter for a new line. {ready ? `Uses ${ready} ticked ${ready === 1 ? "source" : "sources"}.` : ""}
-          </p>
+        <div className="composer-field">
+          <textarea
+            ref={box}
+            id={ids.question}
+            rows={1}
+            value={question}
+            maxLength={MAX_QUESTION}
+            placeholder={ready ? "Ask a question about your sources…" : "Add a source and wait for it to be ready to ask questions."}
+            onChange={(e) => setQuestion(e.target.value)}
+            onKeyDown={onKeyDown}
+            aria-describedby={ids.count}
+          />
           {pending ? (
-            <button type="button" className="button secondary" onClick={() => controller.current?.abort()}>
-              Stop
+            <button type="button" className="send stop" aria-label="Stop" onClick={() => controller.current?.abort()}>
+              <Icon name="stop" />
             </button>
           ) : (
-            <button type="submit" className="button primary" disabled={!question.trim() || !ready}>
-              Ask
+            <button type="submit" className="send" aria-label="Ask" disabled={!question.trim() || !ready}>
+              <Icon name="send" />
             </button>
           )}
         </div>
+        <p id={ids.count} className="composer-hint">
+          {question.length > MAX_QUESTION - 1000 ? `${question.length.toLocaleString("en-US")} of 8,000 characters. ` : ""}
+          Enter to send, Shift+Enter for a new line. {ready ? `Uses ${ready} ticked ${ready === 1 ? "source" : "sources"}.` : ""}
+        </p>
       </form>
 
       {confirmDelete ? (

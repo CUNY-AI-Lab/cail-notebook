@@ -6,9 +6,9 @@ import { Modal } from "../components/Modal";
 import { ACCEPT, fileBytes, fileType, IngestError, LIMITS, MIME, ocrPages, pdfSource, readPdf, readTextFile, submitSource, titleFromName, validLanguage, type PdfRead } from "../ingest/ingest";
 import { useApp } from "../lib/appContext";
 import { plural } from "../lib/format";
-import { useNotebook } from "../pages/notebookContext";
+import { useNotebook, type AddMode } from "../pages/notebookContext";
 
-type Mode = "file" | "paste" | "url";
+type Mode = AddMode;
 type Phase = "form" | "reading" | "ocr-confirm" | "ocr" | "saving" | "done";
 
 interface PendingPdf {
@@ -24,10 +24,10 @@ const MODES: Array<{ id: Mode; label: string }> = [
   { id: "url", label: "Web address" },
 ];
 
-export function AddSourceDialog({ onClose }: { onClose: () => void }) {
+export function AddSourceDialog({ onClose, initialMode = "file" }: { onClose: () => void; initialMode?: AddMode }) {
   const { notebookId, updateSource, index, touched } = useNotebook();
   const { refreshQuota } = useApp();
-  const [mode, setMode] = useState<Mode>("file");
+  const [mode, setMode] = useState<Mode>(initialMode);
   const [phase, setPhase] = useState<Phase>("form");
   const [file, setFile] = useState<File | null>(null);
   const [title, setTitle] = useState("");

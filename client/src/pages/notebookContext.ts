@@ -21,7 +21,11 @@ export interface NotebookState {
   setNotes: (update: (notes: Note[]) => Note[]) => void;
   /** Marks the notebook as used (the server reset its retention clock). */
   touched: () => void;
+  /** Opens the Add a source dialog, on the given way of adding. */
+  addSource: (mode?: AddMode) => void;
 }
+
+export type AddMode = "file" | "paste" | "url";
 
 export const NotebookContext = createContext<NotebookState | null>(null);
 
