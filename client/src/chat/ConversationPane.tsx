@@ -8,6 +8,7 @@ import { modelParam, useApp } from "../lib/appContext";
 import { useStickToBottom } from "../lib/useStickToBottom";
 import { useNotebook } from "../pages/notebookContext";
 import { AnswerView } from "./AnswerView";
+import { CitationPreview, useCitationPreview } from "./CitationPreview";
 import { chipsToIds } from "./render";
 import { runTurn } from "./turn";
 import { useStreamBuffer } from "./useStreamBuffer";
@@ -24,6 +25,8 @@ interface Pending {
 }
 
 let turnCount = 0;
+
+type AnswerPreview = (target: { citation: Citation; chip: HTMLElement } | null, via: "pointer" | "focus", pointerType?: string) => void;
 
 /** Answer text for notes and the clipboard: chips become passage IDs, with a list of the passages. */
 function answerText(message: Message): string {
@@ -86,6 +89,7 @@ function Answer({
   content,
   citations,
   onCite,
+  onPreview,
   streaming,
   status,
   message,
@@ -93,7 +97,8 @@ function Answer({
 }: {
   content: string;
   citations: Citation[];
-  onCite: (c: Citation) => void;
+  onCite: (c: Citation, chip: HTMLButtonElement) => void;
+  onPreview: AnswerPreview;
   streaming: boolean;
   status?: string;
   message?: Message;
@@ -102,7 +107,7 @@ function Answer({
   return (
     <li className="message message-assistant" aria-busy={streaming || undefined}>
       <h3 className="sr-only">{streaming ? "Answer, in progress" : "Answer"}</h3>
-      {content ? <AnswerView content={content} citations={citations} onCite={onCite} markUncited={!streaming} streaming={streaming} /> : null}
+      {content ? <AnswerView content={content} citations={citations} onCite={onCite} onPreview={onPreview} markUncited={!streaming} streaming={streaming} /> : null}
       {streaming && !content ? (
         <p className="status-line">
           <span className="dots" aria-hidden="true">
@@ -226,7 +231,11 @@ export function ConversationPane({ initialThreads }: { initialThreads: Thread[] 
     el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
   }, [question]);
 
-  const onCite = (citation: Citation) => openViewer({ sourceId: citation.source_id, seq: citation.seq });
+  const preview = useCitationPreview();
+  const onCite = (citation: Citation, chip: HTMLButtonElement) => {
+    preview.hideNow();
+    openViewer({ sourceId: citation.source_id, seq: citation.seq, opener: chip });
+  };
 
   const newThread = async () => {
     setError(null);
@@ -381,13 +390,13 @@ export function ConversationPane({ initialThreads }: { initialThreads: Thread[] 
               m.role === "user" ? (
                 <Question key={keyOf(m)} text={m.content} />
               ) : (
-                <Answer key={keyOf(m)} content={m.content} citations={m.citations} onCite={onCite} streaming={false} message={m} question={questionOf(i)} />
+                <Answer key={keyOf(m)} content={m.content} citations={m.citations} onCite={onCite} onPreview={preview.onChip} streaming={false} message={m} question={questionOf(i)} />
               ),
             ),
             ...(pending
               ? [
                   <Question key={`${pending.key}-q`} text={pending.question} />,
-                  <Answer key={`${pending.key}-a`} content={buffer.text} citations={pending.citations} onCite={onCite} streaming status={pending.status} />,
+                  <Answer key={`${pending.key}-a`} content={buffer.text} citations={pending.citations} onCite={onCite} onPreview={preview.onChip} streaming status={pending.status} />,
                 ]
               : []),
           ]}
@@ -400,6 +409,7 @@ export function ConversationPane({ initialThreads }: { initialThreads: Thread[] 
         </button>
       ) : null}
 
+      {preview.target ? <CitationPreview target={preview.target} onEnter={preview.keep} onLeave={preview.hideSoon} onDismiss={preview.hideNow} /> : null}
       <p className="sr-only" role="status" aria-live="polite">
         {announce}
       </p>

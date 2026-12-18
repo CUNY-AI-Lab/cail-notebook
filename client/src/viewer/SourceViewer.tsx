@@ -1,8 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { TextWindow } from "../../../shared/types";
 import { messageOf } from "../api/client";
 import { endpoints } from "../api/endpoints";
 import { Modal } from "../components/Modal";
+import { reducedMotion } from "../lib/motion";
+import { windowAround } from "../lib/sourceWindows";
 import { useNotebook, type ViewerTarget } from "../pages/notebookContext";
 import { OriginalPage } from "./OriginalPage";
 
@@ -33,7 +35,8 @@ export function slicePages(window: TextWindow, seq: number | undefined, unit = "
   });
 }
 
-export function SourceViewer({ target, onClose }: { target: ViewerTarget; onClose: () => void }) {
+/** The reader's content: page tools, then the text with the cited passage marked and centred. */
+function SourceReader({ target }: { target: ViewerTarget }) {
   const { notebookId, sources } = useNotebook();
   const source = sources.find((s) => s.id === target.sourceId);
   const [view, setView] = useState<TextWindow | null>(null);
@@ -42,11 +45,14 @@ export function SourceViewer({ target, onClose }: { target: ViewerTarget; onClos
   const [original, setOriginal] = useState<number | null>(null);
   const markRef = useRef<HTMLElement | null>(null);
   const scrolled = useRef(false);
+  // The source shown before this target: moving within one source scrolls smoothly.
+  const shown = useRef<string | null>(null);
+  const smooth = useRef(false);
 
-  const load = (query: { around?: number; from?: number; to?: number }) => {
+  const settle = (request: Promise<TextWindow>) => {
     setLoading(true);
     setError(null);
-    endpoints.sourceText(notebookId, target.sourceId, query).then(
+    request.then(
       (w) => {
         markRef.current = null;
         setView(w);
@@ -58,15 +64,20 @@ export function SourceViewer({ target, onClose }: { target: ViewerTarget; onClos
       },
     );
   };
+  const load = (query: { from: number; to: number }) => settle(endpoints.sourceText(notebookId, target.sourceId, query));
 
   useEffect(() => {
     scrolled.current = false;
-    load(target.seq !== undefined ? { around: target.seq } : { from: 0, to: 2 });
+    smooth.current = shown.current === target.sourceId && !reducedMotion();
+    shown.current = target.sourceId;
+    setOriginal(null);
+    settle(target.seq !== undefined ? windowAround(notebookId, target.sourceId, target.seq) : endpoints.sourceText(notebookId, target.sourceId, { from: 0, to: 2 }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [notebookId, target.sourceId, target.seq]);
 
   useLayoutEffect(() => {
     if (view && markRef.current && !scrolled.current) {
-      markRef.current.scrollIntoView?.({ block: "center" });
+      markRef.current.scrollIntoView?.({ block: "center", behavior: smooth.current ? "smooth" : "auto" });
       scrolled.current = true;
     }
   }, [view]);
@@ -77,7 +88,6 @@ export function SourceViewer({ target, onClose }: { target: ViewerTarget; onClos
   const canShowOriginal = Boolean(source?.has_original && source.original_type === "application/pdf");
   const citedPage = view?.pages.find((p) => p.index === highlightedPage);
 
-  const title = source ? `S${source.n} · ${source.title}` : "Source";
   let content: ReactNode;
   if (error) content = <p className="error-text" role="alert">{error}</p>;
   else if (!view) content = <p className="loading" role="status">Loading the source…</p>;
@@ -91,7 +101,7 @@ export function SourceViewer({ target, onClose }: { target: ViewerTarget; onClos
               {page.pieces.map((piece, i) =>
                 piece.mark ? (
                   <mark
-                    key={i}
+                    key={`${target.seq}-${i}`}
                     ref={(el) => {
                       if (el && !markRef.current) markRef.current = el;
                     }}
@@ -111,7 +121,7 @@ export function SourceViewer({ target, onClose }: { target: ViewerTarget; onClos
     );
 
   return (
-    <Modal title={title} onClose={onClose} className="modal-viewer">
+    <>
       <div className="viewer-tools">
         {view ? (
           <p className="viewer-position">
@@ -121,12 +131,12 @@ export function SourceViewer({ target, onClose }: { target: ViewerTarget; onClos
         <div className="viewer-buttons">
           {original === null ? (
             <>
-          <button type="button" className="button secondary small" disabled={!view || view.from === 0 || loading} onClick={() => view && load({ from: Math.max(0, view.from - 3), to: view.from - 1 })}>
-            Previous
-          </button>
-          <button type="button" className="button secondary small" disabled={!view || view.to >= view.page_count - 1 || loading} onClick={() => view && load({ from: view.to + 1, to: Math.min(view.page_count - 1, view.to + 3) })}>
-            Next
-          </button>
+              <button type="button" className="button secondary small" disabled={!view || view.from === 0 || loading} onClick={() => view && load({ from: Math.max(0, view.from - 3), to: view.from - 1 })}>
+                Previous
+              </button>
+              <button type="button" className="button secondary small" disabled={!view || view.to >= view.page_count - 1 || loading} onClick={() => view && load({ from: view.to + 1, to: Math.min(view.page_count - 1, view.to + 3) })}>
+                Next
+              </button>
             </>
           ) : null}
           {canShowOriginal && view ? (
@@ -141,6 +151,43 @@ export function SourceViewer({ target, onClose }: { target: ViewerTarget; onClos
       ) : (
         content
       )}
+    </>
+  );
+}
+
+const titleOf = (source: { n: number; title: string } | undefined) => (source ? `S${source.n} · ${source.title}` : "Source");
+
+/**
+ * The reader docked beside the conversation on a wide screen: a complementary landmark, not a
+ * dialog, since the page stays usable beside it. Escape or Close puts the sources back.
+ */
+export function DockedReader({ target, onClose, headingRef }: { target: ViewerTarget; onClose: () => void; headingRef?: RefObject<HTMLHeadingElement | null> }) {
+  const { sources } = useNotebook();
+  const source = sources.find((s) => s.id === target.sourceId);
+  return (
+    <aside id="source-reader" className="pane reader" aria-label="Source reader">
+      <div className="reader-head">
+        <h2 ref={headingRef} tabIndex={-1}>
+          {titleOf(source)}
+        </h2>
+        <button type="button" className="icon-button" aria-label="Close reader" onClick={onClose}>
+          <span aria-hidden="true">×</span>
+        </button>
+      </div>
+      <div className="reader-body">
+        <SourceReader target={target} />
+      </div>
+    </aside>
+  );
+}
+
+/** The reader on a phone: a sheet from the bottom over the conversation, a real modal dialog. */
+export function ReaderSheet({ target, onClose }: { target: ViewerTarget; onClose: () => void }) {
+  const { sources } = useNotebook();
+  const source = sources.find((s) => s.id === target.sourceId);
+  return (
+    <Modal title={titleOf(source)} onClose={onClose} className="modal-sheet" grab returnFocus={target.opener ?? null}>
+      <SourceReader target={target} />
     </Modal>
   );
 }

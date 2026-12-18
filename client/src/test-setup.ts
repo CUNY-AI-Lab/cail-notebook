@@ -1,5 +1,6 @@
 import { cleanup } from "@testing-library/react";
 import { afterEach } from "vitest";
+import { clearWindows } from "./lib/sourceWindows";
 
 // jsdom lacks matchMedia; components ask it for the phone breakpoint and for reduced motion.
 // The default answers "no" to every query: a wide screen with motion allowed. `element.animate`,
@@ -14,6 +15,7 @@ if (typeof window.matchMedia !== "function") {
 
 afterEach(() => {
   cleanup();
+  clearWindows();
   sessionStorage.clear();
   localStorage.clear();
 });

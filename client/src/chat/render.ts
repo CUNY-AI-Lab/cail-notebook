@@ -232,6 +232,8 @@ export function patchAppend(target: Element, html: string): "appended" | "replac
   return "replaced";
 }
 
+const KEPT = new Set(["aria-pressed", "aria-describedby"]);
+
 function extend(old: Node, next: Node): boolean {
   const before = old.childNodes;
   const after = Array.from(next.childNodes);
@@ -251,7 +253,8 @@ function extend(old: Node, next: Node): boolean {
     if (a.nodeType !== Node.ELEMENT_NODE || a.nodeName !== b.nodeName) return false;
     const ea = a as Element;
     const eb = b as Element;
-    for (const { name } of Array.from(ea.attributes)) if (!eb.hasAttribute(name)) ea.removeAttribute(name);
+    // aria-pressed and aria-describedby are set on a chip by the reader and the preview, not by the HTML.
+    for (const { name } of Array.from(ea.attributes)) if (!eb.hasAttribute(name) && !KEPT.has(name)) ea.removeAttribute(name);
     for (const { name, value } of Array.from(eb.attributes)) if (ea.getAttribute(name) !== value) ea.setAttribute(name, value);
     if (!extend(a, b)) return false;
   }

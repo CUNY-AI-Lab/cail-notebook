@@ -104,11 +104,72 @@ describe("notebook view", () => {
     const chip = await screen.findByRole("button", { name: "Citation 1: S1 Smith 2019, page 7" });
     expect(screen.getByText("Read the source in full")).toBeTruthy();
     await userEvent.click(chip);
-    const dialog = await screen.findByRole("dialog", { name: "S1 · Smith 2019" });
-    const mark = await within(dialog).findByText("The river flooded in 1903.");
+    // On a wide screen the reader docks beside the answer, which stays on screen.
+    const reader = await screen.findByRole("complementary", { name: "Source reader" });
+    expect(within(reader).getByRole("heading", { name: "S1 · Smith 2019" })).toBeTruthy();
+    const mark = await within(reader).findByText("The river flooded in 1903.");
     expect(mark.closest("mark")).toBeTruthy();
-    expect(within(dialog).getByText("Page 7")).toBeTruthy();
+    expect(within(reader).getByText("Page 7")).toBeTruthy();
     expect(calls.some((c) => c.url.endsWith("/sources/src-1/text?around=4"))).toBe(true);
+    expect(chip.isConnected).toBe(true);
+    expect(chip.getAttribute("aria-pressed")).toBe("true");
+    expect(screen.queryByRole("region", { name: "Sources" })).toBeNull();
+    // Escape puts the sources back and returns focus to the chip.
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("complementary", { name: "Source reader" })).toBeNull();
+    expect(screen.getByRole("region", { name: "Sources" })).toBeTruthy();
+    expect(document.activeElement).toBe(chip);
+    expect(chip.hasAttribute("aria-pressed")).toBe(false);
+  });
+
+  it("previews a citation on focus, and Escape dismisses the preview without moving focus", async () => {
+    history.replaceState(null, "", "/notebook/n/nb-1");
+    const messages: Message[] = [
+      { id: "u1", thread_id: "t1", role: "user", content: "When did it flood?", citations: [], model: null, sources_used: null, created_at: now },
+      { id: "a1", thread_id: "t1", role: "assistant", content: "It flooded in 1903 [[cite:1]].", citations: [citation], model: "m-1", sources_used: "Read the source in full", created_at: now },
+    ];
+    mockApi({
+      ...base,
+      "GET /notebook/api/notebooks/nb-1": () => json({ notebook: notebook(), sources: [source()], threads: [{ id: "t1", title: "Floods", created_at: now }] }),
+      "GET /notebook/api/notebooks/nb-1/notes": () => json({ notes: [] }),
+      "GET /notebook/api/notebooks/nb-1/artifacts": () => json({ artifacts: [] }),
+      "GET /notebook/api/notebooks/nb-1/threads/t1/messages": () => json({ messages }),
+      "GET /notebook/api/notebooks/nb-1/sources/src-1/text": () =>
+        json({ source_id: "src-1", page_count: 12, from: 5, to: 7, pages: [{ index: 6, label: "7", start: 100, end: 160 }], offset: 100, text: "Before the passage. The river flooded in 1903. After it.", passages: [{ seq: 4, start: 120, end: 146 }] }),
+    });
+    render(<App />);
+    const chip = await screen.findByRole("button", { name: "Citation 1: S1 Smith 2019, page 7" });
+    chip.focus();
+    const preview = await screen.findByRole("tooltip");
+    expect(preview.textContent).toContain("S1 · Smith 2019");
+    expect(await within(preview).findByText(/The river flooded in 1903\./u)).toBeTruthy();
+    expect(chip.getAttribute("aria-describedby")).toBe(preview.id);
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    expect(document.activeElement).toBe(chip);
+    expect(chip.hasAttribute("aria-describedby")).toBe(false);
+  });
+
+  it("on a phone a citation opens the reader as a dialog over the conversation", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("max-width: 899px"), media: query, addEventListener: () => undefined, removeEventListener: () => undefined }));
+    history.replaceState(null, "", "/notebook/n/nb-1");
+    const messages: Message[] = [
+      { id: "a1", thread_id: "t1", role: "assistant", content: "It flooded in 1903 [[cite:1]].", citations: [citation], model: "m-1", sources_used: null, created_at: now },
+    ];
+    mockApi({
+      ...base,
+      "GET /notebook/api/notebooks/nb-1": () => json({ notebook: notebook(), sources: [source()], threads: [{ id: "t1", title: "Floods", created_at: now }] }),
+      "GET /notebook/api/notebooks/nb-1/notes": () => json({ notes: [] }),
+      "GET /notebook/api/notebooks/nb-1/artifacts": () => json({ artifacts: [] }),
+      "GET /notebook/api/notebooks/nb-1/threads/t1/messages": () => json({ messages }),
+      "GET /notebook/api/notebooks/nb-1/sources/src-1/text": () =>
+        json({ source_id: "src-1", page_count: 12, from: 5, to: 7, pages: [{ index: 6, label: "7", start: 100, end: 160 }], offset: 100, text: "Before the passage. The river flooded in 1903. After it.", passages: [{ seq: 4, start: 120, end: 146 }] }),
+    });
+    render(<App />);
+    await userEvent.click(await screen.findByRole("button", { name: "Citation 1: S1 Smith 2019, page 7" }));
+    const dialog = await screen.findByRole("dialog", { name: "S1 · Smith 2019" });
+    expect((await within(dialog).findByText("The river flooded in 1903.")).closest("mark")).toBeTruthy();
+    expect(screen.queryByRole("complementary", { name: "Source reader" })).toBeNull();
   });
 
   it("streams an answer: status, deltas, citations, then the stored message", async () => {
@@ -279,7 +340,7 @@ describe("pieces", () => {
     const chip = screen.getByRole("button", { name: /Citation 1/u });
     chip.focus();
     await userEvent.keyboard("{Enter}");
-    expect(onCite).toHaveBeenCalledWith(citation);
+    expect(onCite).toHaveBeenCalledWith(citation, chip);
   });
 });
 

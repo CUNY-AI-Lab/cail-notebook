@@ -274,6 +274,29 @@ p.uncited { box-shadow: inset 2px 0 0 var(--surface-3); padding-left: var(--s2);
 .original-page { display: grid; gap: var(--s3); }
 .original-canvas { display: block; max-width: 100%; height: auto; margin: 0 auto; background: #fff; border-radius: var(--r-xs); box-shadow: var(--lift-1); }
 
+/* Docked reader: in the Sources pane's place, beside the conversation */
+.reader { grid-column: 1; overflow: hidden; display: flex; flex-direction: column; background: var(--surface-2); box-shadow: var(--lift-1); animation: dock var(--d-slow) var(--ease-out) both; }
+@keyframes dock { from { opacity: 0; transform: translateX(-16px); } }
+.reader-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--s3); padding: var(--s3) var(--s3) 0 var(--s4); }
+.reader-head h2 { font: var(--w-bold) var(--t-lg) / var(--lh-head) var(--serif); overflow-wrap: anywhere; padding-top: var(--s2); border-radius: var(--r-xs); }
+.reader-head h2:focus:not(:focus-visible) { outline: none; }
+.reader-body { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: var(--s3) var(--s4) var(--s6); display: flex; flex-direction: column; gap: var(--s3); }
+
+/* Citation preview */
+.preview { position: fixed; top: 0; left: 0; z-index: 40; width: min(340px, calc(100vw - 16px)); display: grid; gap: var(--s1); padding: var(--s3) var(--s4); background: var(--surface-2); color: var(--ink); border-radius: var(--r-md); box-shadow: var(--lift-2); visibility: hidden; }
+.preview-placed { visibility: visible; animation: appear var(--d-fast) both; }
+.preview-source { font-size: var(--t-sm); font-weight: var(--w-bold); }
+.preview-page { font-size: var(--t-sm); color: var(--ink-2); }
+.preview-text { font: var(--w-regular) var(--t-sm) / 1.55 var(--serif); color: var(--ink); }
+
+/* Phone reader: a sheet from the bottom, with a handle to drag it down */
+.modal.modal-sheet { width: 100%; max-width: 100%; height: 90dvh; max-height: 90dvh; margin: auto 0 0; border-radius: var(--r-xl) var(--r-xl) 0 0; }
+.modal-sheet[open] { display: flex; flex-direction: column; animation: sheet-in var(--d-slow) var(--ease-out); }
+@keyframes sheet-in { from { transform: translateY(100%); } }
+.modal-sheet .modal-head { padding-top: 0; }
+.modal-sheet .modal-body { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; }
+.sheet-grab { flex-shrink: 0; box-sizing: content-box; width: 44px; height: 5px; padding: var(--s3) var(--s4); margin: 0 auto; border-radius: 3px; background: var(--field-border); background-clip: content-box; touch-action: none; cursor: grab; }
+
 /* Sharing */
 .share-form { display: grid; gap: var(--s2); }
 .share-heading { font-size: var(--t-md); }

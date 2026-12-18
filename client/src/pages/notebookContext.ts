@@ -5,6 +5,8 @@ export interface ViewerTarget {
   sourceId: string;
   /** The passage to highlight, if any. */
   seq?: number;
+  /** The control that opened the reader (a citation chip): it is shown pressed, and gets focus back. */
+  opener?: HTMLElement | null;
 }
 
 export interface NotebookState {

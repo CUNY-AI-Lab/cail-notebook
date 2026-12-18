@@ -126,7 +126,7 @@ export function StudioPanel({ collapse }: { collapse?: ReactNode }) {
   };
 
   const noun = KINDS.find((k) => k.kind === making)?.noun ?? "it";
-  const onCite = (citation: Citation) => openViewer({ sourceId: citation.source_id, seq: citation.seq });
+  const onCite = (citation: Citation, chip?: HTMLElement) => openViewer({ sourceId: citation.source_id, seq: citation.seq, opener: chip ?? null });
 
   return (
     <div className="pane-inner studio">

@@ -13,10 +13,19 @@ test("add a text source, ask, follow a citation to the highlighted passage", asy
   await expect(page.getByText("The answer is complete.")).toBeVisible({ timeout: 20_000 });
   const chip = page.getByRole("button", { name: /^Citation 1:/u }).first();
   await chip.click();
-  const highlighted = page.locator("mark").first();
+  // The reader docks beside the answer: both can be read at once.
+  const reader = page.getByRole("complementary", { name: "Source reader" });
+  const highlighted = reader.locator("mark").first();
   await expect(highlighted).toBeVisible();
   await expect(highlighted).toContainText(/Factions|Liberty|republic/u);
+  await expect(highlighted).toBeInViewport();
+  await expect(chip).toBeInViewport();
+  await expect(chip).toHaveAttribute("aria-pressed", "true");
   expect(await seriousViolations(page)).toEqual([]);
+  await page.keyboard.press("Escape");
+  await expect(reader).toHaveCount(0);
+  await expect(chip).toBeFocused();
+  await expect(page.getByRole("button", { name: "Add source" })).toBeVisible();
   expect(errors).toEqual([]);
 });
 

@@ -3,7 +3,7 @@ import type { Artifact, Citation } from "../../../shared/types";
 import { chipLabel } from "../chat/render";
 import { orderedEvents, read, type Cites } from "./types";
 
-type OnCite = (citation: Citation) => void;
+type OnCite = (citation: Citation, chip?: HTMLElement) => void;
 
 /** Chip buttons for a studio item's citations (chip numbers into artifact.citations). */
 export function Chips({ cites, artifact, onCite }: { cites: Cites; artifact: Artifact; onCite: OnCite }) {
@@ -14,7 +14,7 @@ export function Chips({ cites, artifact, onCite }: { cites: Cites; artifact: Art
         const citation = artifact.citations.find((c) => c.marker === n);
         const label = chipLabel(n, citation);
         return (
-          <button key={n} type="button" className="chip" aria-label={label} title={label} disabled={!citation} onClick={() => citation && onCite(citation)}>
+          <button key={n} type="button" className="chip" aria-label={label} title={label} disabled={!citation} onClick={(e) => citation && onCite(citation, e.currentTarget)}>
             {n}
           </button>
         );

@@ -17,7 +17,7 @@ import { useNarrow } from "../lib/useNarrow";
 import { NotesPanel } from "../notes/NotesPanel";
 import { SourcesPane } from "../sources/SourcesPane";
 import { StudioPanel } from "../studio/StudioPanel";
-import { SourceViewer } from "../viewer/SourceViewer";
+import { DockedReader, ReaderSheet } from "../viewer/SourceViewer";
 import { AddSourceDialog } from "../sources/AddSourceDialog";
 import { NotebookContext, type AddMode, type NotebookState, type ViewerTarget } from "./notebookContext";
 
@@ -31,6 +31,8 @@ const TABS = [
 type Tab = (typeof TABS)[number]["id"];
 
 const DAY_MS = 86_400_000;
+/** The docked reader takes the Sources pane's place, at least this wide. */
+const READER = { min: 320, initial: 440, max: 720 };
 
 export function NotebookView({ id }: { id: string }) {
   const [notebook, setNotebook] = useState<NotebookSummary | null>(null);
@@ -43,6 +45,8 @@ export function NotebookView({ id }: { id: string }) {
   const [tab, setTab] = useState<Tab>("conversation");
   const [viewer, setViewer] = useState<ViewerTarget | null>(null);
   const [adding, setAdding] = useState<AddMode | null>(null);
+  const [readerWidth, setReaderWidth] = useState(READER.initial);
+  const readerHeading = useRef<HTMLHeadingElement | null>(null);
   const [jobErrors, setJobErrors] = useState<Map<string, string>>(new Map());
   const [activeJob, setActiveJob] = useState<string | null>(null);
   const [keeping, setKeeping] = useState(false);
@@ -173,6 +177,39 @@ export function NotebookView({ id }: { id: string }) {
     if (px !== null) workspace.current?.style.setProperty(side === "left" ? "--wl" : "--wr", `${px}px`);
   };
 
+  // The source reader: docked in the Sources pane's place on a wide screen, a sheet on a phone.
+  const reading = Boolean(viewer) && !narrow;
+  const closeReader = useCallback(() => {
+    setViewer((current) => {
+      const opener = current?.opener;
+      if (opener?.isConnected) queueMicrotask(() => opener.focus());
+      return null;
+    });
+  }, []);
+  const readerMax = width > 0 ? Math.max(READER.min, Math.min(READER.max, width - 2 * PANES.gutter - fitted.right - PANES.centreMin)) : READER.max;
+  const readerShown = Math.min(readerMax, Math.max(READER.min, readerWidth));
+  // The chip that opened the reader is shown pressed while it is open.
+  const opener = viewer?.opener ?? null;
+  useEffect(() => {
+    if (!opener) return;
+    opener.setAttribute("aria-pressed", "true");
+    return () => opener.removeAttribute("aria-pressed");
+  }, [opener]);
+  // Focus moves to the reader's heading when a citation docks it, so the passage is read next.
+  useEffect(() => {
+    if (reading && viewer?.opener) readerHeading.current?.focus({ preventScroll: true });
+  }, [reading, viewer]);
+  // Escape closes the docked reader, unless something on top of it (a dialog, a preview) took it.
+  useEffect(() => {
+    if (!reading) return;
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented || document.querySelector("dialog[open]")) return;
+      closeReader();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [reading, closeReader]);
+
   // Phone: the panes sit side by side in a scroll-snap strip; the tab follows the swipe.
   const tabIndex = TABS.findIndex((t) => t.id === tab);
   const scrollToTab = (index: number, smooth: boolean) => {
@@ -247,11 +284,13 @@ export function NotebookView({ id }: { id: string }) {
   // three labelled regions, and a side pane can be a rail.
   const pane = (name: Tab) => {
     const t = TABS.find((x) => x.id === name)!;
+    const docked = name === "sources" && reading;
     const rail = !narrow && ((name === "sources" && fitted.leftRail) || (name === "studio" && fitted.rightRail));
     return {
       id: `pane-${name}`,
       className: `pane pane-${name}${rail ? " pane-rail" : ""}`,
       ...(narrow ? { role: "tabpanel" as const, "aria-labelledby": `tab-${name}`, inert: tab !== name } : { "aria-label": t.region }),
+      ...(docked ? { hidden: true } : {}),
     };
   };
   const hideButton = (side: Side) =>
@@ -290,7 +329,21 @@ export function NotebookView({ id }: { id: string }) {
       </div>
     );
   const splitter = (side: Side) =>
-    narrow ? null : (
+    narrow ? null : side === "left" && reading ? (
+      <Splitter
+        side="left"
+        label="Resize reader"
+        controls="source-reader"
+        value={readerShown}
+        min={READER.min}
+        max={readerMax}
+        collapsed={false}
+        onChange={setReaderWidth}
+        onToggle={closeReader}
+        onReset={() => setReaderWidth(READER.initial)}
+        onPreview={preview("left")}
+      />
+    ) : (
       <Splitter
         side={side}
         label={side === "left" ? "Resize sources" : "Resize studio"}
@@ -305,7 +358,7 @@ export function NotebookView({ id }: { id: string }) {
         onPreview={preview(side)}
       />
     );
-  const workspaceStyle = (narrow ? { "--tab": String(tabIndex) } : { "--wl": `${fitted.left}px`, "--wr": `${fitted.right}px` }) as Record<string, string> as CSSProperties;
+  const workspaceStyle = (narrow ? { "--tab": String(tabIndex) } : { "--wl": `${reading ? readerShown : fitted.left}px`, "--wr": `${fitted.right}px` }) as Record<string, string> as CSSProperties;
 
   return (
     <NotebookContext.Provider value={state}>
@@ -373,13 +426,14 @@ export function NotebookView({ id }: { id: string }) {
           </p>
         ) : null}
 
-        <div ref={workspace} className={`workspace${dragging ? " dragging" : ""}`} style={workspaceStyle}>
+        <div ref={workspace} className={`workspace${dragging ? " dragging" : ""}${reading ? " reading" : ""}`} style={workspaceStyle}>
           <section {...pane("sources")}>
             {rail("left")}
             <div className="pane-body" hidden={!narrow && fitted.leftRail}>
               <SourcesPane collapse={hideButton("left")} />
             </div>
           </section>
+          {reading && viewer ? <DockedReader target={viewer} onClose={closeReader} headingRef={readerHeading} /> : null}
           {splitter("left")}
           <section {...pane("conversation")}>
             <ConversationPane initialThreads={threads ?? []} />
@@ -420,7 +474,7 @@ export function NotebookView({ id }: { id: string }) {
         ) : null}
       </div>
       {adding ? <AddSourceDialog initialMode={adding} onClose={() => setAdding(null)} /> : null}
-      {viewer ? <SourceViewer target={viewer} onClose={() => setViewer(null)} /> : null}
+      {viewer && narrow ? <ReaderSheet target={viewer} onClose={() => setViewer(null)} /> : null}
     </NotebookContext.Provider>
   );
 }
