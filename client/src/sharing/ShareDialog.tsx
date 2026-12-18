@@ -68,7 +68,7 @@ export function ShareDialog({ notebookId, title, onClose, onCountChange }: { not
 
   const report = (r: { added: number; invalid: string[]; yourself: number; full: number }) => {
     const parts = [r.added ? `Shared with ${plural(r.added, "more person", "more people")}.` : "Nobody new was added."];
-    if (r.invalid.length) parts.push(`Not an email address: ${r.invalid.join(", ")}.`);
+    if (r.invalid.length) parts.push(`Not a CUNY email address: ${r.invalid.join(", ")}.`);
     if (r.yourself) parts.push("You already have access.");
     if (r.full) parts.push(`${plural(r.full, "address")} did not fit: a notebook can be shared with 100 people.`);
     if (r.added) parts.push("Anyone who does not have CAIL access yet will see the notebook once they do.");
@@ -146,7 +146,10 @@ export function ShareDialog({ notebookId, title, onClose, onCountChange }: { not
                 {busy ? "Sharing…" : "Share"}
               </button>
             </div>
-            <p className="help">Paste as many as you like, separated by commas, spaces or new lines.</p>
+            <p className="help">
+              Use the address they sign in to CUNY Login with (for many students, the one ending in login.cuny.edu). Paste as many as you
+              like, separated by commas, spaces or new lines.
+            </p>
             {picked.length ? (
               <ul className="share-picked" aria-label="People to add">
                 {picked.map((p) => (

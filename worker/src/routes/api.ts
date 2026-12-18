@@ -237,9 +237,12 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
     const remembered: Array<{ handle: string; email: string }> = [];
     let invalid: string[] = [];
     let yourself = 0;
-    if (emails.length) {
-      const resolved = await handlesFor(c.env, emails);
-      invalid = resolved.invalid;
+    // Only CUNY addresses: CUNY Login is the only way in, so anything else is a typo or a personal address.
+    const cuny = emails.filter((e) => /@(?:[a-z0-9-]+\.)*cuny\.edu$/iu.test(e.replace(/^mailto:/iu, "").trim()));
+    invalid = emails.filter((e) => !cuny.includes(e));
+    if (cuny.length) {
+      const resolved = await handlesFor(c.env, cuny);
+      invalid = [...invalid, ...resolved.invalid];
       for (const { email, handle } of resolved.valid) {
         if (own.has(handle)) yourself++;
         else {

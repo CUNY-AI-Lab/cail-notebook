@@ -23,7 +23,11 @@
   },
   // Every model, catalog and quota call goes through this binding. A global fetch() to
   // tools.ailab.gc.cuny.edu from a Worker in the same zone reaches the zone origin (404).
-  "services": [{ "binding": "GATEWAY", "service": "cail-model-api", "entrypoint": "GatewayInternal" }],
+  "services": [
+    { "binding": "GATEWAY", "service": "cail-model-api", "entrypoint": "GatewayInternal" },
+    // Sharing by email and class: opaque sharing handles and the signed-in person's classes.
+    { "binding": "ADMISSION_SHARING", "service": "cail-tools-admission", "entrypoint": "AdmissionSharing" }
+  ],
   // Index only (which notebooks a person has, sizes, retention clock). No source text.
   "d1_databases": [
     {

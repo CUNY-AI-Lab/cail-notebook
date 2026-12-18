@@ -65,10 +65,10 @@ describe("sharing by email", () => {
     await addSource(env, id, "Letters from 1910 about the strike. ".repeat(20));
     expect(await canOpen(env, id, BOB)).toBe(false);
 
-    const res = await share(env, id, { emails: "bob@hunter.cuny.edu,  newcomer@york.cuny.edu\nnot-an-email; alice@gc.cuny.edu" });
+    const res = await share(env, id, { emails: "bob@hunter.cuny.edu,  newcomer@york.cuny.edu\nnot-an-email; alice@gc.cuny.edu someone@gmail.com" });
     expect(res.status).toBe(200);
     const body = await json(res);
-    expect(body).toMatchObject({ added: 2, invalid: ["not-an-email"], yourself: 1, full: 0 });
+    expect(body).toMatchObject({ added: 2, invalid: ["not-an-email", "someone@gmail.com"], yourself: 1, full: 0 });
     expect(body.shared_with.map((s: any) => [s.kind, s.label])).toEqual([["person", "bob@hunter.cuny.edu"], ["person", "newcomer@york.cuny.edu"]]);
     const text = JSON.stringify(body);
     for (const secret of [ALICE, BOB, await handle("bob@hunter.cuny.edu")]) expect(text).not.toContain(secret);

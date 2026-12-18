@@ -212,7 +212,7 @@ describe("sharing", () => {
     await userEvent.type(within(dialog).getByLabelText("Add people by CUNY email"), "ana@hunter.cuny.edu, nope, za");
     await userEvent.click(await within(dialog).findByRole("button", { name: "+ zach@gc.cuny.edu" }));
     await userEvent.click(within(dialog).getByRole("button", { name: "Share" }));
-    expect(await within(dialog).findByText(/Shared with 2 more people\. Not an email address: nope\./u)).toBeTruthy();
+    expect(await within(dialog).findByText(/Shared with 2 more people\. Not a CUNY email address: nope\./u)).toBeTruthy();
     expect(calls.find((c) => c.method === "POST")?.body).toEqual({ emails: "ana@hunter.cuny.edu, nope,", refs: ["c:abc"] });
     expect(within(dialog).getByRole("button", { name: "Remove ana@hunter.cuny.edu" })).toBeTruthy();
 
