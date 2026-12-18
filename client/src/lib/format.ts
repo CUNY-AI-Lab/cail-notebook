@@ -18,6 +18,11 @@ export function formatQuota(quota: Pick<QuotaSnapshot, "limit" | "estimated_rema
   return `${dollars(quota.estimated_remaining)} of ${dollars(quota.limit)} left ${period}`;
 }
 
+/** The allowance in two words for the top bar, e.g. "$3.42 left"; the full sentence is its name. */
+export function formatQuotaShort(quota: Pick<QuotaSnapshot, "estimated_remaining">): string {
+  return `${dollars(quota.estimated_remaining)} left`;
+}
+
 const dateFormat = new Intl.DateTimeFormat("en-US", { year: "numeric", month: "long", day: "numeric" });
 
 export function formatDate(ms: number): string {

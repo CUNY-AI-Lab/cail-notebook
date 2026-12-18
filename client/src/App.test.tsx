@@ -81,6 +81,18 @@ describe("shell and notebook list", () => {
     expect(screen.queryByLabelText("Loading the sources")).toBeNull();
   });
 
+  it("a tile's actions are in its menu; Delete still asks first; there are no Delete links on the tiles", async () => {
+    mockApi(base);
+    render(<App />);
+    await screen.findByRole("link", { name: "HIST 210" });
+    expect(screen.queryByRole("button", { name: /^(Delete|Rename) /u })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Actions for HIST 210" }));
+    const menu = screen.getByRole("menu");
+    expect(within(menu).getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["Rename", "Delete"]);
+    await userEvent.click(within(menu).getByRole("menuitem", { name: "Delete" }));
+    expect(await screen.findByRole("dialog", { name: "Delete this notebook?" })).toBeTruthy();
+  });
+
   it("Keep resets the retention clock", async () => {
     const calls = mockApi({ ...base, "POST /notebook/api/notebooks/nb-1/keep": () => json({ notebook: notebook({ delete_after: now + 180 * DAY }) }) });
     render(<App />);
@@ -351,6 +363,23 @@ describe("pieces", () => {
   it("QuotaChip renders microdollars as dollars", () => {
     render(<QuotaChip quota={{ limit: 25_000_000, estimated_used: 0, estimated_remaining: 12_345_678, used_percent: 0, remaining_percent: 0, window_seconds: 31 * 86_400, calculated_at: 0 }} failed={false} />);
     expect(screen.getByText("$12.34 of $25.00 left this month")).toBeTruthy();
+    // The bar shows it short; the full sentence is the accessible text and the tooltip.
+    expect(screen.getByText("$12.34 left").getAttribute("aria-hidden")).toBe("true");
+    expect(screen.getByText("$12.34 left").closest("p")?.getAttribute("title")).toMatch(/^\$12\.34 of \$25\.00 left this month\. /u);
+  });
+
+  it("on a phone the model choice folds under the top bar behind a Model button", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("max-width"), media: query, onchange: null, addEventListener: () => undefined, removeEventListener: () => undefined, addListener: () => undefined, removeListener: () => undefined, dispatchEvent: () => false }));
+    mockApi(base);
+    render(<App />);
+    const toggle = await screen.findByRole("button", { name: "Model" });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    const panel = document.getElementById(toggle.getAttribute("aria-controls")!)!;
+    expect(panel.hidden).toBe(true);
+    await userEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(panel.hidden).toBe(false);
+    expect(within(panel).getByLabelText("Model").tagName).toBe("SELECT");
   });
 
   it("a chip is keyboard-operable and reports its citation", async () => {
@@ -370,7 +399,7 @@ describe("sharing", () => {
     "GET /notebook/api/notebooks/nb-1/artifacts": () => json({ artifacts: [] }),
   };
 
-  it("lists notebooks shared with you, with Leave instead of Rename and Delete", async () => {
+  it("lists notebooks shared with you, with Leave instead of Rename and Delete in the tile's menu", async () => {
     mockApi({
       ...base,
       "GET /notebook/api/notebooks": () => json({ notebooks: [], shared: [notebook({ id: "nb-2", title: "Zach's readings", role: "member", member_count: 1, delete_after: now + 170 * DAY })], limits: { notebooks: 25, sources: 50, retention_days: 180, retention_warn_days: 30, stored_bytes: 0 } }),
@@ -379,8 +408,13 @@ describe("sharing", () => {
     const heading = await screen.findByRole("heading", { name: "Shared with you" });
     const section = heading.closest("section")!;
     expect(within(section).getByRole("link", { name: "Zach's readings" })).toBeTruthy();
-    expect(within(section).getByRole("button", { name: "Leave Zach's readings" })).toBeTruthy();
-    expect(within(section).queryByRole("button", { name: /Rename|Delete/u })).toBeNull();
+    // Its actions are in its "⋯" menu: Leave, and no Rename or Delete.
+    await userEvent.click(within(section).getByRole("button", { name: "Actions for Zach's readings" }));
+    const menu = screen.getByRole("menu");
+    expect(within(menu).getByRole("menuitem", { name: "Leave" })).toBeTruthy();
+    expect(within(menu).queryByRole("menuitem", { name: /Rename|Delete/u })).toBeNull();
+    await userEvent.click(within(menu).getByRole("menuitem", { name: "Leave" }));
+    expect(await screen.findByRole("dialog", { name: "Leave this notebook?" })).toBeTruthy();
   });
 
   it("the owner shares by pasted emails and a suggestion, and with a class", async () => {

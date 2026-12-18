@@ -70,3 +70,27 @@ test("with reduced motion nothing animates: no Web Animations and no CSS animati
   await expect(page.getByRole("heading", { level: 1, name: "Your notebooks" })).toBeVisible();
   expect(await record()).toEqual([]);
 });
+
+test("on a phone the top bar fits at 390 px: nothing cut short, and the model choice folds under it @phone", async ({ page }) => {
+  await page.goto("/notebook/");
+  await expect(page.getByRole("heading", { level: 1, name: "Your notebooks" })).toBeVisible();
+  await expect(page.locator(".quota-chip")).toContainText(/left$/u);
+  // Every control and label in the bar sits inside the screen and shows all of its text.
+  const clipped = await page.locator(".site-header").evaluate((header: any) => {
+    const width = header.ownerDocument.documentElement.clientWidth;
+    return [...header.querySelectorAll(".brand, .quota-chip, .goto-button, .model-toggle")]
+      .filter((el: any) => {
+        const r = el.getBoundingClientRect();
+        return r.left < 0 || r.right > width + 0.5 || el.scrollWidth > el.clientWidth + 1;
+      })
+      .map((el: any) => el.className);
+  });
+  expect(clipped).toEqual([]);
+  const toggle = page.getByRole("button", { name: "Model" });
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  const picker = page.getByRole("combobox", { name: "Model" });
+  await expect(picker).toBeVisible();
+  const fits = await picker.evaluate((el: any) => el.getBoundingClientRect().right <= el.ownerDocument.documentElement.clientWidth);
+  expect(fits).toBe(true);
+});

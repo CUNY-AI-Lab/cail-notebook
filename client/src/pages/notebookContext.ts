@@ -33,6 +33,11 @@ export interface NotebookState {
   uploads: Upload[];
   uploadFiles: (files: File[], language?: string) => void;
   uploadAction: (id: string, action: UploadAction) => void;
+  /**
+   * While a removed source waits on its Undo bar, questions and study aids name the sources to use
+   * (the ticked ones still listed), so the removed one is left out at once. Undefined otherwise.
+   */
+  sourceScope: string[] | undefined;
   /** Removes a source at once, with Undo; the delete is sent when the Undo bar goes. */
   removeWithUndo: (source: SourceSummary) => void;
   /** Things to know about a source just added (pages not read, original not kept), until dismissed. */

@@ -157,9 +157,22 @@ export function NotebookView({ id }: { id: string }) {
   }, []);
   const dropping = useDropFiles(uploadFiles, Boolean(notebook));
 
+  // Sources removed but still within their Undo time.
+  const [pending, setPending] = useState<ReadonlySet<string>>(() => new Set());
+  const settle = useCallback((sid: string) => setPending((p) => {
+    const next = new Set(p);
+    next.delete(sid);
+    return next;
+  }), []);
+  const sourceScope = useMemo(
+    () => (pending.size ? sources.filter((s) => s.included && s.status !== "failed" && !pending.has(s.id)).map((s) => s.id) : undefined),
+    [pending, sources],
+  );
+
   const removeWithUndo = useCallback(
     (source: SourceSummary) => {
       removed.current.add(source.id);
+      setPending((p) => new Set(p).add(source.id));
       setSources((list) => list.filter((s) => s.id !== source.id));
       setViewer((v) => (v?.sourceId === source.id ? null : v));
       offer({
@@ -167,13 +180,17 @@ export function NotebookView({ id }: { id: string }) {
         message: `Removed “${source.title}”.`,
         undo: () => {
           removed.current.delete(source.id);
+          settle(source.id);
+          // As it was, ticked or not.
           updateSource(source);
           setAnnounce(`S${source.n} ${source.title} is back.`);
         },
         commit: async () => {
           try {
             await endpoints.deleteSource(id, source.id);
+            settle(source.id);
           } catch (e) {
+            settle(source.id);
             removed.current.delete(source.id);
             updateSource(source);
             setError(`“${source.title}” could not be removed: ${messageOf(e)}`);
@@ -182,7 +199,7 @@ export function NotebookView({ id }: { id: string }) {
         leave: () => endpoints.deleteSourceOnLeave(id, source.id),
       });
     },
-    [id, offer, updateSource],
+    [id, offer, updateSource, settle],
   );
 
   const touched = useCallback(() => {
@@ -219,6 +236,7 @@ export function NotebookView({ id }: { id: string }) {
         else q.remove(uid);
       },
       removeWithUndo,
+      sourceScope,
       offerUndo: offer,
       setStudioWide,
       notices,
@@ -228,7 +246,7 @@ export function NotebookView({ id }: { id: string }) {
         return next;
       }),
     }),
-    [id, loaded, sources, updateSource, jobErrors, activeJob, notes, touched, uploads, uploadFiles, removeWithUndo, notices, offer],
+    [id, loaded, sources, updateSource, jobErrors, activeJob, notes, touched, uploads, uploadFiles, removeWithUndo, sourceScope, notices, offer],
   );
 
   const keep = async () => {

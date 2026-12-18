@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent,
 import type { NotebookSummary } from "../../../shared/types";
 import { messageOf } from "../api/client";
 import { endpoints, type Limits } from "../api/endpoints";
+import { Menu } from "../components/Menu";
 import { ConfirmDialog } from "../components/Modal";
 import { formatDate, nearDeletion, plural } from "../lib/format";
 import { openNotebook } from "../lib/morph";
@@ -91,20 +92,30 @@ function NotebookTile({ notebook, warnDays, onChange, onDelete }: { notebook: No
 
   return (
     <li ref={tile} className={`notebook-card${warn ? " notebook-card-warn" : ""}`} data-notebook={notebook.id}>
-      {renaming ? (
-        <form className="rename-field" onSubmit={(e) => void rename(e)}>
-          <label htmlFor={inputId} className="sr-only">
-            New name for {notebook.title}
-          </label>
-          <input id={inputId} value={title} maxLength={200} onChange={(e) => setTitle(e.target.value)} onKeyDown={onRenameKey} onBlur={() => void rename()} onFocus={(e) => e.currentTarget.select()} autoFocus required />
-        </form>
-      ) : (
-        <h3 className="notebook-title">
-          <a ref={titleLink} className="notebook-link" href={path} onClick={openClick(path, () => tile.current)}>
-            {notebook.title}
-          </a>
-        </h3>
-      )}
+      <div className="notebook-head-row">
+        {renaming ? (
+          <form className="rename-field" onSubmit={(e) => void rename(e)}>
+            <label htmlFor={inputId} className="sr-only">
+              New name for {notebook.title}
+            </label>
+            <input id={inputId} value={title} maxLength={200} onChange={(e) => setTitle(e.target.value)} onKeyDown={onRenameKey} onBlur={() => void rename()} onFocus={(e) => e.currentTarget.select()} autoFocus required />
+          </form>
+        ) : (
+          <h3 className="notebook-title">
+            <a ref={titleLink} className="notebook-link" href={path} onClick={openClick(path, () => tile.current)}>
+              {notebook.title}
+            </a>
+          </h3>
+        )}
+        <Menu
+          label={`Actions for ${notebook.title}`}
+          className="tile-menu"
+          items={[
+            ...(notebook.role === "owner" ? [{ label: "Rename", onSelect: () => setRenaming(true) }] : []),
+            { label: notebook.role === "owner" ? "Delete" : "Leave", onSelect: onDelete, danger: true },
+          ]}
+        />
+      </div>
       <p className="notebook-meta">
         {plural(notebook.source_count, "source")} · last used {formatDate(notebook.last_active_at)}
         {notebook.role === "member" && notebook.owner_name ? ` · shared by ${notebook.owner_name}` : ""}
@@ -119,16 +130,6 @@ function NotebookTile({ notebook, warnDays, onChange, onDelete }: { notebook: No
         </p>
       ) : null}
       {error ? <p className="error-text" role="alert">{error}</p> : null}
-      <div className="card-actions">
-        {!renaming && notebook.role === "owner" ? (
-          <button type="button" className="text-button" onClick={() => setRenaming(true)}>
-            Rename{" "}<span className="sr-only">{notebook.title}</span>
-          </button>
-        ) : null}
-        <button type="button" className="text-button danger" onClick={onDelete}>
-          {notebook.role === "owner" ? "Delete" : "Leave"}{" "}<span className="sr-only">{notebook.title}</span>
-        </button>
-      </div>
     </li>
   );
 }

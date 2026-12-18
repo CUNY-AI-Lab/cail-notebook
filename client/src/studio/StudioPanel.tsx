@@ -75,9 +75,13 @@ function Card({ artifact, making, elapsed, onOpen, onCancel, fly }: { artifact?:
       </span>
       {artifact ? (
         <button type="button" id={`obj-${artifact.id}`} className="obj-open" onClick={onOpen}>
-          <b>{artifact.title}</b>
+          {/* Its own title (a summary has one); otherwise the kind, said once. */}
+          <b>
+            {artifact.title}
+            {artifact.title !== kindOf(artifact.kind).label ? <span className="sr-only">, {kindOf(artifact.kind).label}</span> : null}
+          </b>
           <small>
-            {kindOf(artifact.kind).label} · {contents(artifact)} · {formatDate(artifact.created_at)}
+            {contents(artifact)} · {formatDate(artifact.created_at)}
           </small>
         </button>
       ) : (
@@ -163,7 +167,7 @@ function ArtifactDoc({ artifact, onClose, onDelete, onCite, sheet }: { artifact:
 }
 
 export function StudioPanel({ collapse }: { collapse?: ReactNode }) {
-  const { notebookId, sources, openViewer, touched, notes, setStudioWide, showPane } = useNotebook();
+  const { notebookId, sources, openViewer, touched, notes, setStudioWide, showPane, sourceScope } = useNotebook();
   const { model, refreshQuota } = useApp();
   const narrow = useNarrow();
   const [artifacts, setArtifacts] = useState<Artifact[] | null>(null);
@@ -240,7 +244,7 @@ export function StudioPanel({ collapse }: { collapse?: ReactNode }) {
     setAnnounce(`Writing ${kindOf(kind).noun}.`);
     const abort = (controller.current = new AbortController());
     try {
-      const { artifact } = await endpoints.createArtifact(notebookId, { kind, ...modelParam(model), ...(language ? { language } : {}) }, abort.signal);
+      const { artifact } = await endpoints.createArtifact(notebookId, { kind, ...modelParam(model), ...(language ? { language } : {}), ...(sourceScope ? { sourceIds: sourceScope } : {}) }, abort.signal);
       keys.current.set(artifact.id, job.key);
       setArtifacts((list) => [artifact, ...(list ?? [])]);
       setAnnounce(`${artifact.title} is ready.`);
@@ -340,12 +344,15 @@ export function StudioPanel({ collapse }: { collapse?: ReactNode }) {
             Study aids are made from ticked sources once they have been indexed.
           </p>
         ) : null}
-        <div className="studio-language">
-          <label htmlFor={languageId}>
-            Language <span className="optional">(optional code, e.g. es)</span>
-          </label>
-          <input id={languageId} value={language} maxLength={20} onChange={(e) => setLanguage(e.target.value.trim())} disabled={Boolean(making)} />
-        </div>
+        <details className="studio-options" open={language ? true : undefined}>
+          <summary>Options</summary>
+          <div className="studio-language">
+            <label htmlFor={languageId}>
+              Language <span className="optional">(optional code, e.g. es)</span>
+            </label>
+            <input id={languageId} value={language} maxLength={20} onChange={(e) => setLanguage(e.target.value.trim())} disabled={Boolean(making)} />
+          </div>
+        </details>
         <p className="sr-only" aria-live="polite">
           {announce}
         </p>

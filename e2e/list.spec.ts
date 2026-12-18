@@ -26,12 +26,14 @@ test("a notebook is renamed in place on its tile; Escape keeps the old name", as
   const title = `Rename ${Date.now()}`;
   await newNotebook(page, title);
   await page.getByRole("link", { name: "All notebooks" }).click();
-  await page.getByRole("button", { name: `Rename ${title}` }).click();
+  await page.getByRole("button", { name: `Actions for ${title}` }).click();
+  await page.getByRole("menuitem", { name: "Rename" }).click();
   const field = page.getByRole("textbox", { name: `New name for ${title}` });
   await field.fill("Not this");
   await field.press("Escape");
   await expect(page.getByRole("link", { name: title, exact: true })).toBeFocused();
-  await page.getByRole("button", { name: `Rename ${title}` }).click();
+  await page.getByRole("button", { name: `Actions for ${title}` }).click();
+  await page.getByRole("menuitem", { name: "Rename" }).click();
   await field.fill(`${title} renamed`);
   await field.press("Enter");
   await expect(page.getByRole("link", { name: `${title} renamed`, exact: true })).toBeFocused();

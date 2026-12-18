@@ -183,7 +183,7 @@ function EmptyState({ onStarter }: { onStarter: (text: string) => void }) {
 }
 
 export function ConversationPane({ initialThreads }: { initialThreads: Thread[] }) {
-  const { notebookId, sources, openViewer, touched, showPane } = useNotebook();
+  const { notebookId, sources, openViewer, touched, showPane, sourceScope } = useNotebook();
   const { model, refreshQuota } = useApp();
   const [threads, setThreads] = useState<Thread[]>(initialThreads);
   const [threadId, setThreadId] = useState<string | null>(initialThreads[0]?.id ?? null);
@@ -288,7 +288,7 @@ export function ConversationPane({ initialThreads }: { initialThreads: Thread[] 
       const done = await runTurn(
         notebookId,
         tid,
-        { content, ...modelParam(model) },
+        { content, ...modelParam(model), ...(sourceScope ? { sourceIds: sourceScope } : {}) },
         {
           onStatus: (text) => {
             setPending((p) => (p ? { ...p, status: text } : p));

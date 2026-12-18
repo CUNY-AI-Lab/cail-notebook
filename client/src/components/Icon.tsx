@@ -20,6 +20,7 @@ const PATHS = {
   "k-faq": "M9 9a3 3 0 1 1 4 2.8c-.6.3-1 .9-1 1.6V15M12 19h.01",
   "k-timeline": "M12 3v18M12 7h5M12 12H7M12 17h5",
   "k-quiz": "M4 4h16v16H4zM8 12l3 3 5-6",
+  chevron: "M6 9l6 6 6-6",
   search: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4",
   plus: "M12 5v14M5 12h14",
   notebook: "M6 3h12v18H6zM9 3v18M12 8h4M12 12h4",

@@ -125,6 +125,38 @@ describe("adding a source", () => {
     expect(calls.some((c) => c.key.startsWith("DELETE"))).toBe(false);
   });
 
+  it("a source waiting on Undo is left out of questions and study aids at once; Undo puts it back as it was, ticked", async () => {
+    const other = source("ready", null, { id: "src-8", n: 4, title: "Letters" });
+    const done = 'event: done\ndata: {"message_id":"a1","user_message_id":"u1","uncited_count":0,"dropped_citations":0,"mode":"search","sources_read":"Searched 1 source"}\n\n';
+    const calls = mock({
+      "GET /notebook/api/notebooks/nb-1": () => json({ notebook: { id: "nb-1", title: "N", role: "owner", source_count: 2, passage_count: 0, stored_bytes: 0, created_at: now, last_active_at: now, delete_after: now + 170 * 86_400_000 }, sources: [source("ready", null), other], threads: [{ id: "t1", title: "T", created_at: now }] }),
+      "GET /notebook/api/notebooks/nb-1/threads/t1/messages": () => json({ messages: [] }),
+      "POST /notebook/api/notebooks/nb-1/threads/t1/messages": () => new Response(new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode(done)); c.close(); } }), { headers: { "content-type": "text/event-stream" } }),
+      "POST /notebook/api/notebooks/nb-1/artifacts": () => json({ error: { code: "upstream", message: "Not now.", request_id: "r" } }, 502),
+    });
+    const asked = () => calls.filter((c) => c.key === "POST /notebook/api/notebooks/nb-1/threads/t1/messages").map((c) => c.body);
+    render(<NotebookView id="nb-1" />);
+    await userEvent.click(await screen.findByRole("button", { name: "Actions for S3" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Remove" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: /Open S3/u })).toBeNull());
+
+    const box = screen.getByLabelText("Your question");
+    await userEvent.type(box, "Why?{Enter}");
+    await waitFor(() => expect(asked()).toHaveLength(1));
+    expect(asked()[0]).toEqual({ content: "Why?", sourceIds: ["src-8"] });
+    await userEvent.click(screen.getByRole("button", { name: /^FAQ/u }));
+    await waitFor(() => expect(calls.some((c) => c.key === "POST /notebook/api/notebooks/nb-1/artifacts")).toBe(true));
+    expect(calls.find((c) => c.key === "POST /notebook/api/notebooks/nb-1/artifacts")?.body).toEqual({ kind: "faq", sourceIds: ["src-8"] });
+
+    await userEvent.click(screen.getByRole("button", { name: "Undo" }));
+    const tick = (await screen.findByRole("checkbox", { name: "Use S3 Interview in answers" })) as HTMLInputElement;
+    expect(tick.checked).toBe(true);
+    await userEvent.type(screen.getByLabelText("Your question"), "And now?{Enter}");
+    await waitFor(() => expect(asked()).toHaveLength(2));
+    expect(asked()[1]).toEqual({ content: "And now?" });
+    expect(calls.some((c) => c.key.startsWith("DELETE"))).toBe(false);
+  });
+
   it("renames a source in place: Enter saves at once, and the old title returns if the server refuses", async () => {
     mock({
       "GET /notebook/api/notebooks/nb-1": () => json({ notebook: { id: "nb-1", title: "N", role: "owner", source_count: 1, passage_count: 0, stored_bytes: 0, created_at: now, last_active_at: now, delete_after: now + 170 * 86_400_000 }, sources: [source("ready", null)], threads: [] }),

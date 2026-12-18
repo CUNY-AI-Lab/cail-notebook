@@ -70,8 +70,10 @@ describe("studio", () => {
     const making = within(saved).getByText("Writing a summary…").closest("li") as HTMLElement;
     request.finish(json({ artifact }, 201));
     const open = await within(saved).findByRole("button", { name: /Floods in the valley/u });
-    // The same card, now the finished object.
+    // The same card, now the finished object: its own title, then count · date (the kind is not said twice).
     expect(open.closest("li")).toBe(making);
+    expect(open.querySelector("small")?.textContent).toMatch(/^1 section · \w+ \d+, \d{4}$/u);
+    expect(open.textContent).toContain(", Summary");
     expect(making.getAttribute("aria-busy")).toBe("false");
     await userEvent.click(open);
     const doc = await screen.findByRole("article", { name: "Floods in the valley" });
@@ -82,6 +84,15 @@ describe("studio", () => {
     await userEvent.click(within(doc).getByRole("button", { name: "Back to the studio" }));
     expect(screen.queryByRole("article", { name: "Floods in the valley" })).toBeNull();
     expect(document.activeElement).toBe(screen.getByRole("button", { name: /Floods in the valley/u }));
+  });
+
+  it("the language is an option, folded under the tiles", async () => {
+    mock({});
+    render(<NotebookView id="nb-1" />);
+    const field = await screen.findByLabelText(/^Language/u);
+    const options = field.closest("details") as HTMLDetailsElement;
+    expect(options.querySelector("summary")?.textContent).toBe("Options");
+    expect(options.open).toBe(false);
   });
 
   it("explains why the tiles are off when no ticked source is ready", async () => {
