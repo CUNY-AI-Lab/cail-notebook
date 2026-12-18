@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>CAIL Notebook: interaction prototype</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="topbar">
+  <img class="logo light" src="logos/cail-horizontal-color.svg" alt="CUNY AI Lab" width="116" height="26">
+  <img class="logo dark" src="logos/cail-horizontal-white.svg" alt="CUNY AI Lab" width="116" height="26">
+  <span class="title" id="appname">CAIL Notebook</span>
+  <button class="crumb" id="crumb" hidden aria-label="All notebooks">‹ <span>Notebooks</span></button>
+  <button class="title" id="title" hidden title="Rename"></button>
+  <span class="spacer"></span>
+  <span class="pill quiet hide-s">$9.37 of $10.00 left this month</span>
+  <button class="pill quiet hide-s" id="cmdk">Go to… <kbd id="kbd">Ctrl K</kbd></button>
+  <button class="icon-btn" id="theme" aria-label="Switch between light and dark"></button>
+  <button class="pill" id="share" hidden>Share</button>
+</header>
+
+<main id="list" class="view">
+  <div class="list">
+    <h1>Your notebooks</h1>
+    <p class="sub">Add readings, transcripts and notes, then ask questions and get answers that cite the passages they come from.</p>
+    <ul class="grid" id="grid"></ul>
+    <p class="foot-note">Notebooks are stored in the CUNY AI Lab's Cloudflare account and deleted after 180 days without use. <b>Do not add student work or identifiable research data.</b> Model answers can be wrong: check the cited passages.</p>
+  </div>
+</main>
+
+<main id="nb" class="view" hidden>
+  <div class="work" id="work">
+    <section class="pane sources" id="pSources" aria-label="Sources">
+      <div class="pane-head"><h2 class="eyebrow" id="srcCount">Sources</h2><button class="icon-btn collapse" data-collapse="l" aria-label="Collapse sources"></button></div>
+      <button class="add" id="add"></button>
+      <div class="scroll-y"><ul class="src-list" id="srcList"></ul></div>
+      <div class="rail"><button class="icon-btn" data-collapse="l" aria-label="Show sources"></button><button class="icon-btn" id="add2" aria-label="Add source"></button></div>
+    </section>
+    <aside class="reader" id="reader" aria-label="Source reader">
+      <button class="grab" aria-label="Close the source" data-close="reader"></button>
+      <div class="pane-head"><button class="back" data-close="reader"><span id="readerTitle"></span></button><button class="icon-btn" data-close="reader" aria-label="Close the source"></button></div>
+      <div class="reader-body" id="readerBody" tabindex="0"></div>
+    </aside>
+    <div class="split l" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Resize sources" aria-valuemin="220" aria-valuemax="520"></div>
+    <section class="pane main" id="pMain" aria-label="Conversation">
+      <div class="thread" id="thread" tabindex="0" aria-label="Conversation"><div class="col" id="col"></div></div>
+      <button class="jump" id="jump" hidden></button>
+      <div class="composer-wrap">
+        <form class="composer" id="form"><label class="sr-only" for="q">Your question</label><textarea id="q" rows="1" placeholder="Ask about your sources…"></textarea><button class="send" id="send" aria-label="Ask" disabled></button></form>
+        <p class="hint" id="hint"></p>
+      </div>
+    </section>
+    <div class="split r" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Resize studio" aria-valuemin="280" aria-valuemax="640"></div>
+    <section class="pane studio" id="pStudio" aria-label="Studio and notes">
+      <div class="seg" id="seg" role="tablist" aria-label="Studio or notes"><button role="tab" aria-selected="true" data-seg="studio">Studio</button><button role="tab" aria-selected="false" data-seg="notes">Notes · <span class="badge" id="noteCount">0</span></button></div>
+      <div id="vStudio" class="contents">
+        <div class="tiles" id="tiles" role="group" aria-label="Make a study aid"></div>
+        <div class="scroll-y"><h3 class="eyebrow pad">Saved</h3><ul class="saved" id="saved"></ul><p class="empty-note" id="savedEmpty">Outputs you make appear here.</p></div>
+      </div>
+      <div id="vNotes" class="scroll-y" hidden><p class="empty-note" id="notesEmpty">Save an answer to keep it here.</p></div>
+      <div class="rail"><button class="icon-btn" data-collapse="r" aria-label="Show studio and notes"></button></div>
+    </section>
+    <aside class="doc" id="doc" aria-label="Study aid">
+      <button class="grab" aria-label="Close" data-close="doc"></button>
+      <div class="pane-head"><button class="back" data-close="doc"><span>‹ Studio</span></button><button class="icon-btn" data-close="doc" aria-label="Close"></button></div>
+      <div class="doc-body" id="docBody" tabindex="0"></div>
+    </aside>
+  </div>
+  <div class="scrim" id="scrim"></div>
+  <nav class="tabbar" id="tabbar" role="tablist" aria-label="Notebook sections"></nav>
+</main>
+
+<div class="preview" id="preview" role="tooltip"></div>
+<div class="drop" id="drop" aria-hidden="true"><div><h2>Drop to add to this notebook</h2><p>PDF, Word, text, captions. Several at once is fine.</p></div></div>
+<div class="menu" id="menu" popover role="menu"></div>
+<dialog class="palette" id="palette" aria-label="Go to or do"><input id="palInput" role="combobox" aria-expanded="true" aria-controls="palList" aria-autocomplete="list" placeholder="Go to a notebook or source, or do something…"><ul id="palList" role="listbox"></ul></dialog>
+<dialog class="share" id="shareDlg" aria-labelledby="shareH"><button class="icon-btn x" id="shareX" aria-label="Close"></button><h2 id="shareH">Share</h2><form id="shareForm"><label for="shareIn">Add people by CUNY email</label><div class="row"><input id="shareIn" placeholder="name@campus.cuny.edu"><button class="btn">Share</button></div></form><div id="shareStatus" role="status"></div><ul class="people" id="people"></ul></dialog>
+<div class="toast" id="toast" role="status"></div>
+<p class="sr-only" role="status" aria-live="polite" id="live"></p>
+<input type="file" id="file" multiple hidden>
+<script src="app.js"></script>
+</body>
+</html>
