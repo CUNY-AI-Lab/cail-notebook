@@ -30,6 +30,8 @@ export interface AdmissionSharing {
 export const EMPTY_PROFILE: SharingProfile = { handles: [], classIds: [], displayName: null };
 /** How long a person's handles and classes are trusted before Admission is asked again. */
 export const PROFILE_TTL_MS = 5 * 60 * 1000;
+/** How old a cached profile may be and still be used while Admission is briefly unreachable. */
+export const PROFILE_GRACE_MS = 60 * 60 * 1000;
 /** Most people and classes one notebook can be shared with, and emails per request. */
 export const SHARE_LIMITS = { people: 100, classes: 10, emailsPerRequest: 50 } as const;
 
@@ -47,9 +49,10 @@ function strings(value: unknown, test: RegExp, max: number): string[] {
 }
 
 /**
- * The person's handles and classes, from the D1 cache when fresh, else from Admission. When
- * Admission cannot be reached a stale cache is used; with none, the person gets no shared access
- * (fail closed), which never hides their own notebooks.
+ * The person's handles and classes, from the D1 cache when fresh, else from Admission. If Admission
+ * is briefly unreachable (a throw or a retryable failure), a cached profile up to an hour old is
+ * used; a definite failure clears the cache. Otherwise the person gets no shared access (fail
+ * closed), which never hides their own notebooks.
  */
 export async function sharingProfile(env: Env, subject: string, now = Date.now()): Promise<SharingProfile> {
   if (!env.ADMISSION_SHARING) return EMPTY_PROFILE;
@@ -58,12 +61,16 @@ export async function sharingProfile(env: Env, subject: string, now = Date.now()
     .bind(key)
     .first<{ handles: string; class_ids: string; display_name: string | null; fetched_at: number }>();
   const fromCache = (): SharingProfile | null =>
-    cached ? { handles: strings(JSON.parse(cached.handles), HANDLE, 50), classIds: strings(JSON.parse(cached.class_ids), CLASS_ID, 200), displayName: cached.display_name } : null;
+    cached && now - cached.fetched_at < PROFILE_GRACE_MS ? { handles: strings(JSON.parse(cached.handles), HANDLE, 50), classIds: strings(JSON.parse(cached.class_ids), CLASS_ID, 200), displayName: cached.display_name } : null;
   if (cached && now - cached.fetched_at < PROFILE_TTL_MS) return fromCache() ?? EMPTY_PROFILE;
   let fresh: SharingProfile;
   try {
     const result = await env.ADMISSION_SHARING.sharingProfile({ subject });
-    if (!result.ok) return fromCache() ?? EMPTY_PROFILE;
+    if (!result.ok) {
+      if (result.retryable) return fromCache() ?? EMPTY_PROFILE;
+      await env.DB.prepare("DELETE FROM sharing_profiles WHERE subject_hash = ?").bind(key).run();
+      return EMPTY_PROFILE;
+    }
     fresh = {
       handles: strings(result.handles, HANDLE, 50),
       classIds: strings(result.classIds, CLASS_ID, 200),

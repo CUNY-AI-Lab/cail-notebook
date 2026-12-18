@@ -22,13 +22,14 @@ interface Person {
 }
 
 /** A stand-in for AdmissionSharing: handles are a pure function of the email, as in Admission. */
-function admission(people: Record<string, Person>, taught: Record<string, TaughtClass[]> = {}, options: { profileFails?: boolean } = {}): AdmissionSharing {
+function admission(people: Record<string, Person>, taught: Record<string, TaughtClass[]> = {}, options: { profileFails?: boolean; profileRefuses?: boolean } = {}): AdmissionSharing {
   return {
     async sharingHandles({ emails }) {
       return { ok: true, results: await Promise.all(emails.map(async (e) => (/^[^@\s]+@[^@\s]+\.[^@\s]+$/u.test(e) ? { email: e.toLowerCase(), handle: await handle(e) } : { email: e, invalid: true as const }))) };
     },
     async sharingProfile({ subject }) {
       if (options.profileFails) throw new Error("Admission is down");
+      if (options.profileRefuses) return { ok: false, code: "invalid", retryable: false };
       const p = people[subject];
       return { ok: true, handles: p ? await Promise.all(p.emails.map(handle)) : [], displayName: p?.name ?? null, classIds: p?.classes ?? [] };
     },
@@ -240,5 +241,23 @@ describe("when Admission is unavailable", () => {
     const down = await makeEnv({ ADMISSION_SHARING: admission(PEOPLE, TAUGHT, { profileFails: true }) } as Partial<Env>);
     expect(await canOpen(down, id, BOB)).toBe(false);
     expect(await canOpen(down, id, ALICE)).toBe(true);
+  });
+
+  it("a cached profile covers a short outage only, and a definite refusal clears it", async () => {
+    const { env, id } = await setup(PEOPLE, TAUGHT);
+    await share(env, id, { classIds: ["class-hist210"] });
+    expect(await canOpen(env, id, CAROL)).toBe(true);
+    const age = async (ms: number) => testEnv.DB.prepare("UPDATE sharing_profiles SET fetched_at = ?").bind(Date.now() - ms).run();
+
+    const down = await makeEnv({ ADMISSION_SHARING: admission(PEOPLE, TAUGHT, { profileFails: true }) } as Partial<Env>);
+    await age(10 * 60 * 1000);
+    expect(await canOpen(down, id, CAROL)).toBe(true);
+    await age(2 * 60 * 60 * 1000);
+    expect(await canOpen(down, id, CAROL)).toBe(false);
+
+    await age(10 * 60 * 1000);
+    const refuses = await makeEnv({ ADMISSION_SHARING: admission(PEOPLE, TAUGHT, { profileRefuses: true }) } as Partial<Env>);
+    expect(await canOpen(refuses, id, CAROL)).toBe(false);
+    expect(await canOpen(down, id, CAROL)).toBe(false);
   });
 });
