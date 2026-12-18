@@ -6,6 +6,8 @@ import { ConversationPane } from "../chat/ConversationPane";
 import { JobQueue, needsIndexing } from "../ingest/jobs";
 import { formatDate, nearDeletion } from "../lib/format";
 import { linkClick, listPath, navigate } from "../lib/route";
+import { backToList } from "../lib/morph";
+import { cachedNotebook, rememberNotebooks } from "../lib/notebookCache";
 import { Icon } from "../components/Icon";
 import { ConfirmDialog } from "../components/Modal";
 import { Footer } from "../components/Shell";
@@ -41,7 +43,9 @@ const READER = { min: 320, initial: 440, max: 720 };
 const STUDIO_WIDE = 540;
 
 export function NotebookView({ id }: { id: string }) {
-  const [notebook, setNotebook] = useState<NotebookSummary | null>(null);
+  // The list's summary, if it has one, shows the notebook's title and shell at once.
+  const [notebook, setNotebook] = useState<NotebookSummary | null>(() => cachedNotebook(id));
+  const [loaded, setLoaded] = useState(false);
   const [sources, setSources] = useState<SourceSummary[]>([]);
   const [threads, setThreads] = useState<Thread[] | null>(null);
   const [notes, setNotesState] = useState<Note[] | null>(null);
@@ -103,8 +107,10 @@ export function NotebookView({ id }: { id: string }) {
       (r) => {
         if (!live) return;
         setNotebook(r.notebook);
+        rememberNotebooks([r.notebook]);
         setSources(r.sources);
         setThreads(r.threads);
+        setLoaded(true);
         document.title = `${r.notebook.title} · CAIL Notebook`;
         // Indexing left running when the page last closed resumes from its cursor.
         r.sources.filter(needsIndexing).forEach((s) => jobs.enqueue(s));
@@ -184,6 +190,7 @@ export function NotebookView({ id }: { id: string }) {
   const state = useMemo<NotebookState>(
     () => ({
       notebookId: id,
+      loaded,
       sources,
       updateSource,
       removeSource: (sid) => setSources((list) => list.filter((s) => s.id !== sid)),
@@ -215,7 +222,7 @@ export function NotebookView({ id }: { id: string }) {
         return next;
       }),
     }),
-    [id, sources, updateSource, jobErrors, activeJob, notes, touched, uploads, uploadFiles, removeWithUndo, notices, offer],
+    [id, loaded, sources, updateSource, jobErrors, activeJob, notes, touched, uploads, uploadFiles, removeWithUndo, notices, offer],
   );
 
   const keep = async () => {
@@ -458,11 +465,21 @@ export function NotebookView({ id }: { id: string }) {
     <NotebookContext.Provider value={state}>
       <div className="workspace-page">
         <div className="notebook-head">
-          <a className="back-link" href={listPath()} onClick={linkClick(listPath())}>
+          <a
+            className="back-link"
+            href={listPath()}
+            onClick={(event) => {
+              if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+              event.preventDefault();
+              backToList(listPath(), id);
+            }}
+          >
             <Icon name="back" />
             <span>All notebooks</span>
           </a>
-          <h1 className="notebook-heading">{notebook.title}</h1>
+          <h1 className="notebook-heading" tabIndex={-1}>
+            {notebook.title}
+          </h1>
           <div className="head-actions">
             {notebook.role === "owner" ? (
               <button type="button" className="button secondary small" onClick={() => setSharing(true)}>
@@ -520,7 +537,15 @@ export function NotebookView({ id }: { id: string }) {
           </p>
         ) : null}
 
-        <div ref={workspace} className={`workspace${dragging ? " dragging" : ""}${reading ? " reading" : ""}`} style={workspaceStyle}>
+        <div
+          ref={workspace}
+          className={`workspace${dragging ? " dragging" : ""}${reading ? " reading" : ""}`}
+          style={workspaceStyle}
+          aria-busy={!loaded || undefined}
+          // On a phone the panes are a scroller; while they load nothing in the visible one can take
+          // focus, so the scroller itself can, for keyboard scrolling.
+          tabIndex={narrow && !loaded ? 0 : undefined}
+        >
           <section {...pane("sources")}>
             {rail("left")}
             <div className="pane-body" hidden={!narrow && fitted.leftRail}>
@@ -530,7 +555,15 @@ export function NotebookView({ id }: { id: string }) {
           {reading && viewer ? <DockedReader target={viewer} onClose={closeReader} headingRef={readerHeading} /> : null}
           {splitter("left")}
           <section {...pane("conversation")}>
-            <ConversationPane initialThreads={threads ?? []} />
+            {threads ? (
+              <ConversationPane initialThreads={threads} />
+            ) : (
+              <div className="pane-skeleton" role="group" aria-busy="true" aria-label="Loading the conversation">
+                <span className="skeleton skeleton-line short" />
+                <span className="skeleton skeleton-block" />
+                <span className="skeleton skeleton-field" />
+              </div>
+            )}
           </section>
           {splitter("right")}
           <section {...pane("studio")}>

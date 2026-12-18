@@ -1,11 +1,12 @@
 // The owner's sharing dialog: add people by CUNY email (typed, pasted or suggested), share with a
 // class they teach, and see or remove who has access.
-import { useCallback, useEffect, useId, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import type { ShareableClass, SharedWith, ShareSuggestion } from "../../../shared/types";
 import { messageOf } from "../api/client";
 import { endpoints } from "../api/endpoints";
 import { Modal } from "../components/Modal";
 import { plural } from "../lib/format";
+import { useFlipList } from "../lib/useFlipList";
 
 const KIND_LABEL: Record<SharedWith["kind"], string> = { person: "", class: "Class", link: "Joined by link" };
 
@@ -30,6 +31,8 @@ export function ShareDialog({ notebookId, title, onClose, onCountChange }: { not
   const [picked, setPicked] = useState<ShareSuggestion[]>([]);
   const [classId, setClassId] = useState("");
   const [status, setStatus] = useState<string | null>(null);
+  const list = useRef<HTMLUListElement>(null);
+  useFlipList(list, sharedWith?.map((s) => s.id).join() ?? "");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const emailsId = useId();
@@ -233,8 +236,9 @@ export function ShareDialog({ notebookId, title, onClose, onCountChange }: { not
       {sharedWith === null && !error ? <p className="loading" role="status">Loading…</p> : null}
       {sharedWith?.length === 0 ? <p className="help">Only you, so far.</p> : null}
       {sharedWith?.length ? (
-        <ul className="share-list">
-          {sharedWith.map((s) => (
+        <ul ref={list} className="share-list">
+          {/* The newest first, so whoever was just added shows at the top. */}
+          {[...sharedWith].sort((a, b) => b.since - a.since).map((s) => (
             <li key={s.id}>
               <span>
                 <strong>{s.label}</strong>

@@ -13,6 +13,8 @@ export interface ViewerTarget {
 
 export interface NotebookState {
   notebookId: string;
+  /** False while the notebook is shown from the list's summary and its sources are still loading. */
+  loaded: boolean;
   sources: SourceSummary[];
   updateSource: (source: SourceSummary) => void;
   removeSource: (id: string) => void;

@@ -3,6 +3,7 @@
 // index.html for all of them.
 import { useEffect, useState } from "react";
 import { BASE } from "../api/client";
+import { viewTransition } from "./motion";
 
 export type Route = { name: "list" } | { name: "notebook"; id: string } | { name: "join" };
 
@@ -18,12 +19,30 @@ export const listPath = () => `${BASE}/`;
 
 const ROUTE_EVENT = "cail-notebook:navigate";
 
-export function navigate(path: string): void {
+export interface NavigateOptions {
+  /**
+   * Makes the change a view transition (where the browser has them and motion is allowed). Runs
+   * just after the new page has rendered, inside the transition: name the arriving elements here.
+   */
+  transition?: () => void;
+  /** Runs when the transition has finished (or at once without one). */
+  after?: () => void;
+}
+
+export function navigate(path: string, options: NavigateOptions = {}): void {
   if (path === location.pathname) return;
-  history.pushState(null, "", path);
-  window.dispatchEvent(new Event(ROUTE_EVENT));
-  // A notebook fills the window and its panes scroll on their own; only the other pages start at the top.
-  if (parseRoute(path.replace(/[?#].*$/u, "")).name !== "notebook") window.scrollTo?.(0, 0);
+  const go = () => {
+    history.pushState(null, "", path);
+    window.dispatchEvent(new Event(ROUTE_EVENT));
+    // A notebook fills the window and its panes scroll on their own; only the other pages start at the top.
+    if (parseRoute(path.replace(/[?#].*$/u, "")).name !== "notebook") window.scrollTo?.(0, 0);
+  };
+  if (!options.transition) {
+    go();
+    options.after?.();
+    return;
+  }
+  void viewTransition(go, options.transition).then(() => options.after?.());
 }
 
 export function useRoute(): Route {

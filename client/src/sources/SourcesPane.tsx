@@ -249,7 +249,7 @@ function UploadItem({ upload }: { upload: Upload }) {
 }
 
 export function SourcesPane({ collapse }: { collapse?: ReactNode }) {
-  const { sources, addSource, uploads } = useNotebook();
+  const { sources, addSource, uploads, loaded } = useNotebook();
   const list = useRef<HTMLUListElement>(null);
   const included = sources.filter((s) => s.included && s.status === "ready").length;
   useFlipList(list, `${sources.map((s) => s.id).join()}|${uploads.map((u) => u.id).join()}`);
@@ -264,7 +264,14 @@ export function SourcesPane({ collapse }: { collapse?: ReactNode }) {
           {collapse}
         </div>
       </div>
-      <p className="pane-note">
+      {!loaded ? (
+        <div className="pane-skeleton" role="group" aria-busy="true" aria-label="Loading the sources">
+          <span className="skeleton skeleton-row" />
+          <span className="skeleton skeleton-row" />
+          <span className="skeleton skeleton-row" />
+        </div>
+      ) : null}
+      <p className="pane-note" hidden={!loaded}>
         {sources.length || uploads.length
           ? `Answers and studio outputs use the ticked sources (${included} ready).`
           : "Add PDFs, Word files, text, web pages or transcripts to begin. You can drop files anywhere here."}

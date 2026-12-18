@@ -19,14 +19,19 @@ type StartViewTransition = (update: () => void) => { finished: Promise<void> };
  * set in `change` is flushed synchronously so the new picture is ready when the browser takes it.
  * Without the API, or with reduced motion, `change` runs at once.
  */
-export function viewTransition(change: () => void): Promise<void> {
+export function viewTransition(change: () => void, rendered?: () => void): Promise<void> {
   const start = (document as Document & { startViewTransition?: StartViewTransition }).startViewTransition;
+  const run = () => {
+    flushSync(change);
+    // The new page is in the DOM now: name its elements for the transition.
+    rendered?.();
+  };
   if (typeof start !== "function" || reducedMotion()) {
     change();
     return Promise.resolve();
   }
   try {
-    return start.call(document, () => flushSync(change)).finished.catch(() => undefined);
+    return start.call(document, run).finished.catch(() => undefined);
   } catch {
     change();
     return Promise.resolve();

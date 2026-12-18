@@ -62,6 +62,25 @@ describe("shell and notebook list", () => {
     expect(screen.getByRole("link", { name: "GNU AGPL v3" }).getAttribute("href")).toBe("https://github.com/CUNY-AI-Lab/cail-notebook");
   });
 
+  it("opening a notebook from the list shows its title and shell at once, before the notebook has loaded", async () => {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    mockApi({
+      ...base,
+      "GET /notebook/api/notebooks/nb-1": () => gate.then(() => json({ notebook: notebook(), sources: [source()], threads: [] })) as unknown as Response,
+      "GET /notebook/api/notebooks/nb-1/notes": () => json({ notes: [] }),
+      "GET /notebook/api/notebooks/nb-1/artifacts": () => json({ artifacts: [] }),
+    });
+    render(<App />);
+    await userEvent.click(await screen.findByRole("link", { name: "HIST 210" }));
+    expect(screen.getByRole("heading", { level: 1, name: "HIST 210" })).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Conversation" })).toBeTruthy();
+    expect(screen.getByLabelText("Loading the sources").getAttribute("aria-busy")).toBe("true");
+    release();
+    expect(await screen.findByRole("button", { name: /Open S1/u })).toBeTruthy();
+    expect(screen.queryByLabelText("Loading the sources")).toBeNull();
+  });
+
   it("Keep resets the retention clock", async () => {
     const calls = mockApi({ ...base, "POST /notebook/api/notebooks/nb-1/keep": () => json({ notebook: notebook({ delete_after: now + 180 * DAY }) }) });
     render(<App />);

@@ -28,18 +28,26 @@
 
 /* List */
 .list-page { max-width: 1180px; padding-top: var(--s8); }
-.list-hero { display: flex; justify-content: space-between; align-items: flex-end; gap: var(--s6); flex-wrap: wrap; }
-.list-hero > div { display: grid; gap: var(--s2); }
+.list-hero { display: grid; gap: var(--s2); max-width: var(--measure); }
 .create-form { background: var(--surface-2); border-radius: var(--r-lg); padding: var(--s6); box-shadow: var(--lift-1); min-width: min(100%, 400px); display: grid; gap: var(--s2); }
 .create-row { display: flex; flex-wrap: wrap; gap: var(--s3); }
 .create-row input { flex: 1 1 12rem; min-width: 0; }
 .list-layout { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: var(--s6); align-items: start; }
 .list-main { display: grid; gap: var(--s6); }
 .notebook-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: var(--s4); }
-.notebook-card { background: var(--surface-2); border-radius: var(--r-lg); padding: var(--s6); box-shadow: var(--lift-1); display: flex; flex-direction: column; gap: var(--s2); }
+.notebook-card { position: relative; background: var(--surface-2); border-radius: var(--r-lg); padding: var(--s6); box-shadow: var(--lift-1); display: flex; flex-direction: column; gap: var(--s2); min-height: 168px; transition: transform var(--d-base) var(--ease-out), box-shadow var(--d-base); }
+.notebook-card:not(.new-tile):hover { transform: translateY(-2px); box-shadow: var(--lift-2); }
 .notebook-title { font: var(--w-bold) var(--t-lg) / var(--lh-head) var(--serif); overflow-wrap: anywhere; }
 .notebook-title a { text-decoration: none; color: var(--ink); }
-.notebook-title a:hover { text-decoration: underline; }
+/* The whole tile opens the notebook; its buttons sit above the link. */
+.notebook-link::after { content: ""; position: absolute; inset: 0; border-radius: var(--r-lg); }
+.notebook-link:focus-visible { outline: none; }
+.notebook-link:focus-visible::after { outline: 3px solid var(--focus); outline-offset: 2px; }
+.notebook-card .card-actions, .notebook-card .retention-warning, .notebook-card .error-text, .notebook-card .rename-field { position: relative; z-index: 1; }
+.notebook-card .rename-field input { width: 100%; font: var(--w-bold) var(--t-lg) / var(--lh-head) var(--serif); }
+.new-tile .create-form { background: none; box-shadow: none; padding: 0; min-width: 0; }
+.new-tile label { font: var(--w-bold) var(--t-lg) / var(--lh-head) var(--serif); }
+.empty-note { color: var(--ink-2); font-size: var(--t-sm); }
 .notebook-meta { font-size: var(--t-sm); color: var(--ink-2); }
 .retention-warning { font-size: var(--t-sm); background: var(--warn-soft); color: var(--warn-ink); border-radius: var(--r-control); padding: var(--s2) var(--s3); display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); }
 .card-actions { display: flex; align-items: center; gap: var(--s3); margin-top: auto; padding-top: var(--s2); }
@@ -444,3 +452,34 @@ p.uncited { box-shadow: inset 2px 0 0 var(--surface-3); padding-left: var(--s2);
 /* Join page, signed-out and full-page errors: the vertical logo, centred. */
 .page-centred { max-width: 40rem; align-items: center; text-align: center; padding-top: var(--s12); }
 .logo-vertical img { height: 96px; width: auto; display: block; }
+
+/* Route transition: the tile becomes the conversation pane, its title the page title */
+::view-transition-group(*) { animation-duration: 420ms; animation-timing-function: var(--ease-out); }
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: 260ms; }
+::view-transition-old(nb-title), ::view-transition-new(nb-title) { height: 100%; width: auto; object-fit: none; object-position: left center; }
+::view-transition-old(nb-page), ::view-transition-new(nb-page) { height: 100%; width: 100%; object-fit: cover; object-position: top left; }
+::view-transition-group(nb-page) { overflow: hidden; border-radius: var(--r-xl); }
+::view-transition-old(nb-page) { animation-duration: 140ms; }
+
+/* Skeletons: the shape of what is coming */
+.pane-skeleton { display: grid; gap: var(--s3); padding: var(--s4); }
+.skeleton { display: block; border-radius: var(--r-md); background: linear-gradient(100deg, var(--surface-3) 30%, var(--hairline) 50%, var(--surface-3) 70%); background-size: 200% 100%; animation: shimmer 1.4s linear infinite; }
+.skeleton-row { height: 56px; }
+.skeleton-line { height: 16px; }
+.skeleton-line.short { width: 40%; }
+.skeleton-block { height: 160px; }
+.skeleton-field { height: var(--control-h); border-radius: var(--r-pill); margin-top: auto; }
+.pane-conversation .pane-skeleton { height: 100%; grid-template-rows: auto auto 1fr; align-content: start; }
+.pane-conversation .pane-skeleton .skeleton-field { align-self: end; }
+@media (prefers-reduced-motion: reduce) { .skeleton { animation: none; } }
+@media (forced-colors: active) { .skeleton { background: none; border: 1px dashed CanvasText; } }
+
+/* Dialogs rise and fade in over a dimming backdrop (no script; the CSP allows it) */
+.modal[open] { transition: opacity var(--d-base) var(--ease-out), transform var(--d-base) var(--ease-out); }
+.modal[open]::backdrop { transition: opacity var(--d-base); }
+@starting-style {
+  .modal[open]:not(.modal-sheet) { opacity: 0; transform: translateY(12px) scale(0.98); }
+  .modal[open]::backdrop { opacity: 0; }
+}
+.share-status { display: flex; gap: var(--s2); align-items: flex-start; animation: rise var(--d-base) var(--ease-out) both; }
+.share-status::before { content: "✓" / ""; font-weight: var(--w-bold); }
