@@ -283,7 +283,7 @@ describe("workspace", () => {
     expect(screen.getByRole("region", { name: "Studio and notes" })).toBeTruthy();
     expect(screen.getByRole("separator", { name: "Resize sources" })).toBeTruthy();
     expect(screen.getByRole("separator", { name: "Resize studio" })).toBeTruthy();
-    expect(screen.queryByRole("tablist")).toBeNull();
+    expect(screen.queryByRole("tablist", { name: "Notebook sections" })).toBeNull();
   });
 
   it("hides a side pane to a rail and back, moving focus to the button that remains, and remembers it", async () => {

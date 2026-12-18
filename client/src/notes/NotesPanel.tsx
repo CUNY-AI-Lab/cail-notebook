@@ -1,9 +1,11 @@
-import { useId, useMemo, useState, type FormEvent } from "react";
+import { useId, useMemo, useRef, useState, type FormEvent } from "react";
 import type { Note } from "../../../shared/types";
 import { messageOf } from "../api/client";
 import { endpoints } from "../api/endpoints";
 import { renderMarkdown } from "../chat/render";
-import { ConfirmDialog } from "../components/Modal";
+import { Menu } from "../components/Menu";
+import { animate, EASE_IN } from "../lib/motion";
+import { useFlipList } from "../lib/useFlipList";
 import { formatDate } from "../lib/format";
 import { useNotebook } from "../pages/notebookContext";
 
@@ -52,11 +54,43 @@ function NoteEditor({ initial, onSave, onCancel, saveLabel }: { initial: { title
 }
 
 function NoteItem({ note }: { note: Note }) {
-  const { notebookId, setNotes } = useNotebook();
+  const { notebookId, setNotes, offerUndo } = useNotebook();
   const [editing, setEditing] = useState(false);
-  const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const row = useRef<HTMLLIElement>(null);
   const html = useMemo(() => renderMarkdown(note.body), [note.body]);
+
+  // Removed at once, with Undo; the delete is sent when the bar goes.
+  const remove = () => {
+    const el = row.current;
+    const target = (el?.nextElementSibling ?? el?.previousElementSibling)?.querySelector<HTMLElement>("summary") ?? document.querySelector<HTMLElement>(".notes-new");
+    target?.focus();
+    const done = () => {
+      let at = 0;
+      setNotes((notes) => {
+        at = notes.findIndex((n) => n.id === note.id);
+        return notes.filter((n) => n.id !== note.id);
+      });
+      offerUndo({
+        key: note.id,
+        message: `Removed the note “${note.title}”.`,
+        undo: () => setNotes((notes) => (notes.some((n) => n.id === note.id) ? notes : [...notes.slice(0, at), note, ...notes.slice(at)])),
+        commit: async () => {
+          try {
+            await endpoints.deleteNote(notebookId, note.id);
+          } catch (e) {
+            setNotes((notes) => (notes.some((n) => n.id === note.id) ? notes : [note, ...notes]));
+            setError(messageOf(e));
+          }
+        },
+        leave: () => endpoints.deleteNoteOnLeave(notebookId, note.id),
+      });
+    };
+    const animation = animate(el, [{ opacity: 1 }, { opacity: 0, transform: "translateX(-12px)" }], { duration: 180, easing: EASE_IN, fill: "forwards" });
+    if (animation) animation.finished.then(done, done);
+    else done();
+  };
+
   if (editing) {
     return (
       <li className="note">
@@ -74,43 +108,27 @@ function NoteItem({ note }: { note: Note }) {
     );
   }
   return (
-    <li className="note">
-      <details>
-        <summary>
-          <span className="note-title">{note.title}</span>
-          <span className="note-date">{formatDate(note.updated_at)}</span>
-        </summary>
-        <div className="prose note-body" dangerouslySetInnerHTML={{ __html: html }} />
-      </details>
+    <li ref={row} className="note">
+      <div className="note-row">
+        <details>
+          <summary>
+            <span className="note-title">{note.title}</span>
+            <span className="note-date">{formatDate(note.updated_at)}</span>
+          </summary>
+          <div className="prose note-body" dangerouslySetInnerHTML={{ __html: html }} />
+        </details>
+        <Menu
+          label={`Actions for note ${note.title}`}
+          items={[
+            { label: "Edit", onSelect: () => setEditing(true) },
+            { label: "Remove", onSelect: remove, danger: true },
+          ]}
+        />
+      </div>
       {error ? (
         <p className="error-text" role="alert">
           {error}
         </p>
-      ) : null}
-      <div className="note-actions">
-        <button type="button" className="text-button" onClick={() => setEditing(true)}>
-          Edit{" "}<span className="sr-only">note {note.title}</span>
-        </button>
-        <button type="button" className="text-button danger" onClick={() => setDeleting(true)}>
-          Delete{" "}<span className="sr-only">note {note.title}</span>
-        </button>
-      </div>
-      {deleting ? (
-        <ConfirmDialog
-          title="Delete this note?"
-          message={<p>“{note.title}” will be deleted for good.</p>}
-          confirmLabel="Delete note"
-          onClose={() => setDeleting(false)}
-          onConfirm={async () => {
-            try {
-              await endpoints.deleteNote(notebookId, note.id);
-              setNotes((notes) => notes.filter((n) => n.id !== note.id));
-            } catch (e) {
-              setError(messageOf(e));
-              setDeleting(false);
-            }
-          }}
-        />
       ) : null}
     </li>
   );
@@ -119,16 +137,17 @@ function NoteItem({ note }: { note: Note }) {
 export function NotesPanel() {
   const { notebookId, notes, setNotes } = useNotebook();
   const [adding, setAdding] = useState(false);
+  const list = useRef<HTMLUListElement>(null);
+  useFlipList(list, notes?.map((n) => n.id).join() ?? "");
   return (
-    <div className="pane-inner notes-panel">
-      <div className="pane-head">
-        <h2 id="notes-heading">Notes</h2>
-        {!adding ? (
-          <button type="button" className="button secondary small" onClick={() => setAdding(true)}>
+    <div className="notes-panel">
+      {!adding ? (
+        <div className="notes-tools">
+          <button type="button" className="button secondary small notes-new" onClick={() => setAdding(true)}>
             New note
           </button>
-        ) : null}
-      </div>
+        </div>
+      ) : null}
       {adding ? (
         <NoteEditor
           initial={{ title: "", body: "" }}
@@ -144,7 +163,7 @@ export function NotesPanel() {
       {notes === null ? <p className="loading">Loading notes…</p> : null}
       {notes?.length === 0 && !adding ? <p className="pane-note">Your notes for this notebook. Save an answer here, or write your own.</p> : null}
       {notes?.length ? (
-        <ul className="note-list" aria-labelledby="notes-heading">
+        <ul ref={list} className="note-list" aria-label="Notes">
           {notes.map((note) => (
             <NoteItem key={note.id} note={note} />
           ))}

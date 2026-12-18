@@ -138,7 +138,7 @@ label { display: block; font-size: var(--t-sm); font-weight: var(--w-bold); }
 
 /* Windows high contrast: tone-only surfaces vanish there, so outline them. */
 @media (forced-colors: active) {
-  .pane, .notebook-card, .create-form, .artifact-card, .note, .modal, .menu, .preview, .toast, .undo-bar, .drop-card, .reader, .tile, .studio-tile, .chip, .button, .source-row-card { border: 1px solid CanvasText; }
+  .pane, .notebook-card, .create-form, .artifact-card, .note, .modal, .menu, .preview, .toast, .undo-bar, .drop-card, .reader, .tile, .obj, .studio-tile, .chip, .button, .source-row-card { border: 1px solid CanvasText; }
   .button.primary, .chip[aria-pressed="true"] { forced-color-adjust: none; background: Highlight; color: HighlightText; }
   .cited-passage { forced-color-adjust: none; background: Mark; color: MarkText; }
 }

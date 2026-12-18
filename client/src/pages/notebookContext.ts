@@ -1,6 +1,7 @@
 import { createContext, useContext } from "react";
 import type { Note, SourceSummary } from "../../../shared/types";
 import type { Upload } from "../sources/uploads";
+import type { Undoable } from "../components/UndoBar";
 
 export interface ViewerTarget {
   sourceId: string;
@@ -35,6 +36,10 @@ export interface NotebookState {
   /** Things to know about a source just added (pages not read, original not kept), until dismissed. */
   notices: Map<string, string>;
   dismissNotice: (sourceId: string) => void;
+  /** Shows the Undo bar for something just removed (see components/UndoBar). */
+  offerUndo: (item: Undoable) => void;
+  /** An opened study aid widens the Studio pane on a wide screen. */
+  setStudioWide: (wide: boolean) => void;
 }
 
 export type UploadAction = "retry" | "read-scanned" | "skip-scanned" | "remove";

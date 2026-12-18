@@ -14,7 +14,6 @@ import { reducedMotion } from "../lib/motion";
 import { fitPanes, PANES, usePaneSizes, type Side } from "../lib/usePaneSizes";
 import { ShareDialog } from "../sharing/ShareDialog";
 import { useNarrow } from "../lib/useNarrow";
-import { NotesPanel } from "../notes/NotesPanel";
 import { SourcesPane } from "../sources/SourcesPane";
 import { StudioPanel } from "../studio/StudioPanel";
 import { DockedReader, ReaderSheet } from "../viewer/SourceViewer";
@@ -38,6 +37,8 @@ type Tab = (typeof TABS)[number]["id"];
 const DAY_MS = 86_400_000;
 /** The docked reader takes the Sources pane's place, at least this wide. */
 const READER = { min: 320, initial: 440, max: 720 };
+/** An opened study aid widens the Studio pane to about this. */
+const STUDIO_WIDE = 540;
 
 export function NotebookView({ id }: { id: string }) {
   const [notebook, setNotebook] = useState<NotebookSummary | null>(null);
@@ -51,6 +52,7 @@ export function NotebookView({ id }: { id: string }) {
   const [viewer, setViewer] = useState<ViewerTarget | null>(null);
   const [adding, setAdding] = useState<AddMode | null>(null);
   const [readerWidth, setReaderWidth] = useState(READER.initial);
+  const [studioWide, setStudioWide] = useState(false);
   const readerHeading = useRef<HTMLHeadingElement | null>(null);
   const [jobErrors, setJobErrors] = useState<Map<string, string>>(new Map());
   const [activeJob, setActiveJob] = useState<string | null>(null);
@@ -204,6 +206,8 @@ export function NotebookView({ id }: { id: string }) {
         else q.remove(uid);
       },
       removeWithUndo,
+      offerUndo: offer,
+      setStudioWide,
       notices,
       dismissNotice: (sid) => setNotices((m) => {
         const next = new Map(m);
@@ -211,7 +215,7 @@ export function NotebookView({ id }: { id: string }) {
         return next;
       }),
     }),
-    [id, sources, updateSource, jobErrors, activeJob, notes, touched, uploads, uploadFiles, removeWithUndo, notices],
+    [id, sources, updateSource, jobErrors, activeJob, notes, touched, uploads, uploadFiles, removeWithUndo, notices, offer],
   );
 
   const keep = async () => {
@@ -273,7 +277,10 @@ export function NotebookView({ id }: { id: string }) {
       return null;
     });
   }, []);
-  const readerMax = width > 0 ? Math.max(READER.min, Math.min(READER.max, width - 2 * PANES.gutter - fitted.right - PANES.centreMin)) : READER.max;
+  // An opened study aid widens the Studio pane as far as the conversation's minimum allows.
+  const studioRoom = width > 0 ? width - 2 * PANES.gutter - (reading ? READER.min : fitted.left) - PANES.centreMin : STUDIO_WIDE;
+  const rightShown = studioWide && !narrow && !fitted.rightRail ? Math.max(fitted.right, Math.min(STUDIO_WIDE, studioRoom)) : fitted.right;
+  const readerMax = width > 0 ? Math.max(READER.min, Math.min(READER.max, width - 2 * PANES.gutter - rightShown - PANES.centreMin)) : READER.max;
   const readerShown = Math.min(readerMax, Math.max(READER.min, readerWidth));
   // The chip that opened the reader is shown pressed while it is open.
   const opener = viewer?.opener ?? null;
@@ -445,7 +452,7 @@ export function NotebookView({ id }: { id: string }) {
         onPreview={preview(side)}
       />
     );
-  const workspaceStyle = (narrow ? { "--tab": String(tabIndex) } : { "--wl": `${reading ? readerShown : fitted.left}px`, "--wr": `${fitted.right}px` }) as Record<string, string> as CSSProperties;
+  const workspaceStyle = (narrow ? { "--tab": String(tabIndex) } : { "--wl": `${reading ? readerShown : fitted.left}px`, "--wr": `${rightShown}px` }) as Record<string, string> as CSSProperties;
 
   return (
     <NotebookContext.Provider value={state}>
@@ -530,7 +537,6 @@ export function NotebookView({ id }: { id: string }) {
             {rail("right")}
             <div className="pane-body" hidden={!narrow && fitted.rightRail}>
               <StudioPanel collapse={hideButton("right")} />
-              <NotesPanel />
               {narrow ? <Footer /> : null}
             </div>
           </section>

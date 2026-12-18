@@ -98,6 +98,8 @@ async function scripted(request: Request): Promise<Response> {
       content = prompt.startsWith("You describe one source")
         ? JSON.stringify({ summary: "A local summary written by the scripted Gateway.", topics: ["one", "two", "three", "four", "five"] })
         : JSON.stringify({ items: [{ question: "What is this notebook about?", answer: "Its sources.", citations: ids.slice(0, 1) }] });
+      // A study aid takes a moment, as a real one does, so the card being written can be seen.
+      if (!prompt.startsWith("You describe one source")) await new Promise((r) => setTimeout(r, 1500));
     } else if (ids.length && LONG.test(lastUserText(body.messages))) {
       // A long, slow answer for checking streaming by eye and in the end-to-end tests.
       content = Array.from({ length: 24 }, (_, i) => `Paragraph ${i + 1} of a long scripted answer, written slowly so that scrolling can be tried while it arrives [${ids[i % ids.length]}].`).join("\n\n");

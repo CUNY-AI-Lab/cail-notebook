@@ -1,26 +1,117 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { Artifact, ArtifactKind, Citation } from "../../../shared/types";
 import { isAbort, messageOf } from "../api/client";
 import { endpoints } from "../api/endpoints";
-import { ConfirmDialog } from "../components/Modal";
+import { Icon, type IconName } from "../components/Icon";
+import { ConfirmDialog, Modal } from "../components/Modal";
 import { validLanguage } from "../ingest/ingest";
 import { modelParam, useApp } from "../lib/appContext";
-import { formatDate } from "../lib/format";
+import { formatDate, plural } from "../lib/format";
+import { animate, EASE_OUT, flyFrom, pulse } from "../lib/motion";
+import { useFlipList } from "../lib/useFlipList";
+import { useNarrow } from "../lib/useNarrow";
+import { NotesPanel } from "../notes/NotesPanel";
 import { useNotebook } from "../pages/notebookContext";
 import { ArtifactBody } from "./ArtifactView";
 import { artifactToMarkdown } from "./markdown";
+import { read } from "./types";
 
-const KINDS: Array<{ kind: ArtifactKind; label: string; noun: string }> = [
-  { kind: "summary", label: "Summary", noun: "a summary" },
-  { kind: "study_guide", label: "Study guide", noun: "a study guide" },
-  { kind: "faq", label: "FAQ", noun: "an FAQ" },
-  { kind: "timeline", label: "Timeline", noun: "a timeline" },
-  { kind: "quiz", label: "Quiz", noun: "a quiz" },
+const KINDS: Array<{ kind: ArtifactKind; label: string; noun: string; hint: string }> = [
+  { kind: "summary", label: "Summary", noun: "a summary", hint: "The main points, cited" },
+  { kind: "study_guide", label: "Study guide", noun: "a study guide", hint: "Terms, ideas, questions" },
+  { kind: "faq", label: "FAQ", noun: "an FAQ", hint: "Questions and answers" },
+  { kind: "timeline", label: "Timeline", noun: "a timeline", hint: "Events in order" },
+  { kind: "quiz", label: "Quiz", noun: "a quiz", hint: "Check what you know" },
 ];
+const kindOf = (kind: ArtifactKind) => KINDS.find((k) => k.kind === kind) ?? (KINDS[0] as (typeof KINDS)[number]);
+const iconOf = (kind: ArtifactKind) => `k-${kind}` as IconName;
 
-function ArtifactCard({ artifact, open, onToggle, onDelete, onCite }: { artifact: Artifact; open: boolean; onToggle: () => void; onDelete: () => void; onCite: (c: Citation) => void }) {
+/** "6 questions", "4 sections"…: what the study aid holds. */
+function contents(artifact: Artifact): string {
+  switch (artifact.kind) {
+    case "summary":
+      return plural(read.summary(artifact.body).sections.length, "section");
+    case "study_guide":
+      return plural(read.study_guide(artifact.body).key_terms.length, "key term");
+    case "faq":
+      return plural(read.faq(artifact.body).items.length, "question");
+    case "timeline":
+      return plural(read.timeline(artifact.body).events.length, "event");
+    case "quiz":
+      return plural(read.quiz(artifact.body).questions.length, "question");
+  }
+}
+
+interface Making {
+  key: string;
+  kind: ArtifactKind;
+}
+
+let made = 0;
+
+/** A saved study aid, or one being written. The same card goes from one to the other. */
+function Card({ artifact, making, elapsed, onOpen, onCancel, fly }: { artifact?: Artifact; making?: Making; elapsed: number; onOpen?: () => void; onCancel?: () => void; fly?: DOMRect | null }) {
+  const row = useRef<HTMLLIElement>(null);
+  const icon = useRef<HTMLSpanElement>(null);
+  const wasMaking = useRef(Boolean(making));
+  const kind = artifact?.kind ?? making?.kind ?? "summary";
+
+  // The card leaves the tile that was pressed and settles here.
+  useLayoutEffect(() => {
+    if (making && fly) flyFrom(row.current, fly);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  // When it is done, its icon pulses once.
+  useEffect(() => {
+    if (wasMaking.current && artifact) pulse(icon.current);
+    wasMaking.current = Boolean(making);
+  }, [artifact, making]);
+
+  return (
+    <li ref={row} className={`obj${making ? " making" : ""}`} aria-busy={Boolean(making)}>
+      <span ref={icon} className={`kind-icon k-${kind}`} aria-hidden="true">
+        <Icon name={iconOf(kind)} />
+      </span>
+      {artifact ? (
+        <button type="button" id={`obj-${artifact.id}`} className="obj-open" onClick={onOpen}>
+          <b>{artifact.title}</b>
+          <small>
+            {kindOf(artifact.kind).label} · {contents(artifact)} · {formatDate(artifact.created_at)}
+          </small>
+        </button>
+      ) : (
+        <>
+          <span className="obj-text">
+            <b>Writing {kindOf(kind).noun}…</b>
+            <small>{elapsed > 0 ? `${elapsed} s · ` : ""}This can take up to a minute.</small>
+          </span>
+          <button type="button" className="button secondary small" onClick={onCancel}>
+            Cancel
+          </button>
+        </>
+      )}
+    </li>
+  );
+}
+
+/** An opened study aid: in the Studio pane (widened) on a wide screen, a sheet on a phone. */
+function ArtifactDoc({ artifact, onClose, onDelete, onCite, sheet }: { artifact: Artifact; onClose: () => void; onDelete: () => void; onCite: (c: Citation, chip?: HTMLElement) => void; sheet: boolean }) {
   const [copied, setCopied] = useState<string | null>(null);
-  const bodyId = useId();
+  const heading = useRef<HTMLHeadingElement>(null);
+  const headingId = useId();
+  useEffect(() => {
+    if (!sheet) heading.current?.focus({ preventScroll: true });
+  }, [sheet]);
+  // Escape goes back to the list (not while a dialog or the reader holds it).
+  useEffect(() => {
+    if (sheet) return;
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented || document.querySelector("dialog[open]") || document.querySelector(".reader")) return;
+      onClose();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [sheet, onClose]);
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(artifactToMarkdown(artifact));
@@ -29,50 +120,71 @@ function ArtifactCard({ artifact, open, onToggle, onDelete, onCite }: { artifact
       setCopied("Copying was blocked by the browser.");
     }
   };
+  const body = (
+    <>
+      <p className="artifact-mode">
+        {kindOf(artifact.kind).label} · {formatDate(artifact.created_at)} · {artifact.mode === "whole" ? "Made from every passage of the ticked sources." : "Made from source summaries and the passages found for it."}
+      </p>
+      <ArtifactBody artifact={artifact} onCite={onCite} />
+      <div className="artifact-actions">
+        <button type="button" className="button secondary small" onClick={() => void copy()}>
+          Copy as Markdown
+        </button>
+        <button type="button" className="text-button danger" onClick={onDelete}>
+          Delete{" "}<span className="sr-only">{artifact.title}</span>
+        </button>
+        <span className="copy-status" role="status">
+          {copied}
+        </span>
+      </div>
+    </>
+  );
+  if (sheet)
+    return (
+      <Modal title={artifact.title} onClose={onClose} className="modal-sheet" grab returnFocus={document.getElementById(`obj-${artifact.id}`)}>
+        <div className="artifact-doc-body">{body}</div>
+      </Modal>
+    );
   return (
-    <li className={`artifact-card${open ? " artifact-open" : ""}`}>
-      <div className="artifact-head">
-        <button type="button" className="artifact-toggle" aria-expanded={open} aria-controls={bodyId} onClick={onToggle}>
-          <span className="artifact-title">{artifact.title}</span>
-          <span className="artifact-date">{formatDate(artifact.created_at)}</span>
+    <article className="artifact-doc" aria-labelledby={headingId}>
+      <div className="artifact-doc-head">
+        <button type="button" className="back-link" onClick={onClose} aria-label="Back to the studio">
+          <Icon name="back" />
+          <span aria-hidden="true">Studio</span>
         </button>
       </div>
-      {open ? (
-        <div id={bodyId}>
-          <p className="artifact-mode">
-            {artifact.mode === "whole" ? "Made from every passage of the ticked sources." : "Made from source summaries and the passages found for it."}
-          </p>
-          <ArtifactBody artifact={artifact} onCite={onCite} />
-          <div className="artifact-actions">
-            <button type="button" className="button secondary small" onClick={() => void copy()}>
-              Copy as Markdown
-            </button>
-            <button type="button" className="text-button danger" onClick={onDelete}>
-              Delete{" "}<span className="sr-only">{artifact.title}</span>
-            </button>
-            <span className="copy-status" role="status">
-              {copied}
-            </span>
-          </div>
-        </div>
-      ) : null}
-    </li>
+      <h2 id={headingId} ref={heading} tabIndex={-1} className="artifact-doc-title">
+        {artifact.title}
+      </h2>
+      <div className="artifact-doc-body">{body}</div>
+    </article>
   );
 }
 
 export function StudioPanel({ collapse }: { collapse?: ReactNode }) {
-  const { notebookId, sources, openViewer, touched } = useNotebook();
+  const { notebookId, sources, openViewer, touched, notes, setStudioWide } = useNotebook();
   const { model, refreshQuota } = useApp();
+  const narrow = useNarrow();
   const [artifacts, setArtifacts] = useState<Artifact[] | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
-  const [making, setMaking] = useState<ArtifactKind | null>(null);
+  const [making, setMaking] = useState<Making | null>(null);
   const [elapsed, setElapsed] = useState(0);
   const [language, setLanguage] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<Artifact | null>(null);
+  const [announce, setAnnounce] = useState("");
+  const [tab, setTab] = useState<"aids" | "notes">("aids");
   const controller = useRef<AbortController | null>(null);
+  const keys = useRef<Map<string, string>>(new Map());
+  const flyRect = useRef<DOMRect | null>(null);
+  const list = useRef<HTMLUListElement>(null);
+  const badge = useRef<HTMLSpanElement>(null);
+  const noteCount = useRef<number | null>(null);
+  const returnTo = useRef<string | null>(null);
   const languageId = useId();
+  const tabIds = { aids: useId(), notes: useId() };
   const ready = sources.some((s) => s.included && s.status === "ready");
+  const open = artifacts?.find((a) => a.id === openId) ?? null;
 
   useEffect(() => {
     endpoints.listArtifacts(notebookId).then(
@@ -92,24 +204,53 @@ export function StudioPanel({ collapse }: { collapse?: ReactNode }) {
     return () => clearInterval(timer);
   }, [making]);
 
-  const make = async (kind: ArtifactKind) => {
+  // An opened study aid widens the pane on a wide screen.
+  useEffect(() => {
+    setStudioWide(Boolean(open) && !narrow);
+    return () => setStudioWide(false);
+  }, [open, narrow, setStudioWide]);
+
+  // Focus goes back to the card that was opened.
+  useEffect(() => {
+    if (open || !returnTo.current) return;
+    document.getElementById(`obj-${returnTo.current}`)?.focus();
+    returnTo.current = null;
+  }, [open]);
+
+  // The Notes count bumps when a note is added (an answer saved, or one written).
+  const count = notes?.length ?? 0;
+  useEffect(() => {
+    if (notes === null) return;
+    if (noteCount.current !== null && count > noteCount.current) animate(badge.current, [{ transform: "scale(1)" }, { transform: "scale(1.5)" }, { transform: "scale(1)" }], { duration: 500, easing: EASE_OUT });
+    noteCount.current = count;
+  }, [count, notes]);
+
+  useFlipList(list, artifacts?.map((a) => a.id).join() ?? "");
+
+  const make = async (kind: ArtifactKind, tile: HTMLElement) => {
     if (!validLanguage(language)) {
       setError("Write the language as a code like en or es, or leave it empty.");
       return;
     }
     setError(null);
-    setMaking(kind);
+    flyRect.current = tile.getBoundingClientRect();
+    const job = { key: `making-${++made}`, kind };
+    setMaking(job);
+    setAnnounce(`Writing ${kindOf(kind).noun}.`);
     const abort = (controller.current = new AbortController());
     try {
       const { artifact } = await endpoints.createArtifact(notebookId, { kind, ...modelParam(model), ...(language ? { language } : {}) }, abort.signal);
+      keys.current.set(artifact.id, job.key);
       setArtifacts((list) => [artifact, ...(list ?? [])]);
-      setOpenId(artifact.id);
+      setAnnounce(`${artifact.title} is ready.`);
       touched();
     } catch (e) {
       if (!isAbort(e)) setError(messageOf(e));
+      setAnnounce(isAbort(e) ? "Cancelled." : "");
     } finally {
       setMaking(null);
       controller.current = null;
+      flyRect.current = null;
       refreshQuota();
     }
   };
@@ -118,6 +259,7 @@ export function StudioPanel({ collapse }: { collapse?: ReactNode }) {
     try {
       await endpoints.deleteArtifact(notebookId, artifact.id);
       setArtifacts((list) => (list ?? []).filter((a) => a.id !== artifact.id));
+      setOpenId(null);
     } catch (e) {
       setError(messageOf(e));
     } finally {
@@ -125,8 +267,28 @@ export function StudioPanel({ collapse }: { collapse?: ReactNode }) {
     }
   };
 
-  const noun = KINDS.find((k) => k.kind === making)?.noun ?? "it";
+  const close = () => {
+    returnTo.current = openId;
+    setOpenId(null);
+  };
   const onCite = (citation: Citation, chip?: HTMLElement) => openViewer({ sourceId: citation.source_id, seq: citation.seq, opener: chip ?? null });
+
+  const onTabKey = (event: KeyboardEvent<HTMLButtonElement>) => {
+    const next = event.key === "ArrowRight" || event.key === "ArrowLeft" ? (tab === "aids" ? "notes" : "aids") : event.key === "Home" ? "aids" : event.key === "End" ? "notes" : null;
+    if (!next) return;
+    event.preventDefault();
+    setTab(next);
+    document.getElementById(tabIds[next])?.focus();
+  };
+
+  // On a wide screen an opened study aid takes the pane; on a phone it is a sheet over it.
+  if (open && !narrow)
+    return (
+      <div className="pane-inner studio studio-open">
+        <ArtifactDoc artifact={open} onClose={close} onDelete={() => setDeleting(open)} onCite={onCite} sheet={false} />
+        {deleting ? <ConfirmDialog title="Delete this output?" message={<p>“{deleting.title}” will be deleted for good.</p>} confirmLabel="Delete" onConfirm={() => remove(deleting)} onClose={() => setDeleting(null)} /> : null}
+      </div>
+    );
 
   return (
     <div className="pane-inner studio">
@@ -134,56 +296,68 @@ export function StudioPanel({ collapse }: { collapse?: ReactNode }) {
         <h2 id="studio-heading">Studio</h2>
         {collapse}
       </div>
-      <p className="pane-note">One click makes a cited study aid from the ticked sources.</p>
-      <div className="studio-buttons" role="group" aria-label="Make a study aid">
-        {KINDS.map((k) => (
-          <button key={k.kind} type="button" className="button secondary small" onClick={() => void make(k.kind)} disabled={Boolean(making) || !ready}>
-            {k.label}
-          </button>
-        ))}
+      <div className="seg" role="tablist" aria-label="Study aids or notes">
+        <button type="button" role="tab" id={tabIds.aids} aria-selected={tab === "aids"} aria-controls={`${tabIds.aids}-panel`} tabIndex={tab === "aids" ? 0 : -1} onClick={() => setTab("aids")} onKeyDown={onTabKey}>
+          Study aids
+        </button>
+        <button type="button" role="tab" id={tabIds.notes} aria-selected={tab === "notes"} aria-controls={`${tabIds.notes}-panel`} tabIndex={tab === "notes" ? 0 : -1} onClick={() => setTab("notes")} onKeyDown={onTabKey}>
+          Notes{" "}
+          <span ref={badge} className="badge">
+            {count}
+          </span>
+        </button>
       </div>
-      <div className="studio-language">
-        <label htmlFor={languageId}>
-          Language <span className="optional">(optional code, e.g. es)</span>
-        </label>
-        <input id={languageId} value={language} maxLength={20} onChange={(e) => setLanguage(e.target.value.trim())} disabled={Boolean(making)} />
-      </div>
-      <div role="status" aria-live="polite" className="studio-status">
-        {making ? (
-          <div className="making">
-            <p>
-              <span className="spinner" aria-hidden="true" /> Writing {noun}… {elapsed > 3 ? `${elapsed} s` : ""}
-            </p>
-            <p className="help">This can take up to a minute.</p>
-            <button type="button" className="button secondary small" onClick={() => controller.current?.abort()}>
-              Cancel
+
+      <div role="tabpanel" id={`${tabIds.aids}-panel`} aria-labelledby={tabIds.aids} hidden={tab !== "aids"} className="studio-panel">
+        <div className="tiles" role="group" aria-label="Make a study aid" aria-describedby={ready ? undefined : `${languageId}-why`}>
+          {KINDS.map((k) => (
+            <button key={k.kind} type="button" className={`tile k-${k.kind}`} onClick={(e) => void make(k.kind, e.currentTarget)} disabled={Boolean(making) || !ready}>
+              <Icon name={iconOf(k.kind)} />
+              <span className="tile-label">{k.label}</span>
+              <span className="tile-hint">{k.hint}</span>
             </button>
-          </div>
+          ))}
+        </div>
+        {!ready ? (
+          <p className="pane-note" id={`${languageId}-why`}>
+            Study aids are made from ticked sources once they have been indexed.
+          </p>
+        ) : null}
+        <div className="studio-language">
+          <label htmlFor={languageId}>
+            Language <span className="optional">(optional code, e.g. es)</span>
+          </label>
+          <input id={languageId} value={language} maxLength={20} onChange={(e) => setLanguage(e.target.value.trim())} disabled={Boolean(making)} />
+        </div>
+        <p className="sr-only" aria-live="polite">
+          {announce}
+        </p>
+        {error ? (
+          <p className="error-text" role="alert">
+            {error}
+          </p>
+        ) : null}
+        {artifacts === null ? <p className="loading">Loading saved study aids…</p> : null}
+        {artifacts?.length || making ? (
+          <>
+            <h3 className="saved-heading" id={`${languageId}-saved`}>
+              Saved
+            </h3>
+            {/* One flat list of children, so the card being written keeps its element when it is done. */}
+            <ul ref={list} className="saved" aria-label="Saved study aids">
+              {[
+                ...(making ? [<Card key={making.key} making={making} elapsed={elapsed} fly={flyRect.current} onCancel={() => controller.current?.abort()} />] : []),
+                ...(artifacts ?? []).map((artifact) => <Card key={keys.current.get(artifact.id) ?? artifact.id} artifact={artifact} elapsed={0} onOpen={() => setOpenId(artifact.id)} />),
+              ]}
+            </ul>
+          </>
         ) : null}
       </div>
-      {error ? (
-        <p className="error-text" role="alert">
-          {error}
-        </p>
-      ) : null}
-      {artifacts === null ? <p className="loading">Loading saved outputs…</p> : null}
-      {artifacts?.length ? (
-        <ul className="artifact-list" aria-labelledby="studio-heading">
-          {artifacts.map((artifact) => (
-            <ArtifactCard
-              key={artifact.id}
-              artifact={artifact}
-              open={openId === artifact.id}
-              onToggle={() => setOpenId((id) => (id === artifact.id ? null : artifact.id))}
-              onDelete={() => setDeleting(artifact)}
-              onCite={onCite}
-            />
-          ))}
-        </ul>
-      ) : null}
-      {deleting ? (
-        <ConfirmDialog title="Delete this output?" message={<p>“{deleting.title}” will be deleted for good.</p>} confirmLabel="Delete" onConfirm={() => remove(deleting)} onClose={() => setDeleting(null)} />
-      ) : null}
+      <div role="tabpanel" id={`${tabIds.notes}-panel`} aria-labelledby={tabIds.notes} hidden={tab !== "notes"} className="studio-panel">
+        <NotesPanel />
+      </div>
+      {open && narrow ? <ArtifactDoc artifact={open} onClose={close} onDelete={() => setDeleting(open)} onCite={onCite} sheet /> : null}
+      {deleting ? <ConfirmDialog title="Delete this output?" message={<p>“{deleting.title}” will be deleted for good.</p>} confirmLabel="Delete" onConfirm={() => remove(deleting)} onClose={() => setDeleting(null)} /> : null}
     </div>
   );
 }

@@ -1,0 +1,116 @@
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Artifact, Note, SourceSummary } from "../../../shared/types";
+import { NotebookView } from "../pages/NotebookView";
+
+const now = Date.now();
+const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json" } });
+const source: SourceSummary = {
+  id: "src-1", n: 1, kind: "text", title: "Smith 2019", origin: null, language: null, page_count: 0, char_count: 100, token_estimate: 25, status: "ready",
+  status_detail: null, included: true, has_original: false, original_type: null, summary: null, topics: [], job: null, created_at: now,
+};
+const artifact: Artifact = {
+  id: "art-1", kind: "summary", title: "Floods in the valley", model: "m-1", mode: "whole", created_at: now,
+  citations: [{ marker: 1, id: "S1.4", source_id: "src-1", source_n: 1, source_title: "Smith 2019", seq: 4, page: "7" }] as Artifact["citations"],
+  body: { title: "Floods in the valley", overview: "The river flooded.", sections: [{ heading: "Causes", points: [{ text: "Rain upstream.", citations: [1] }] }] },
+};
+const note: Note = { id: "note-1", title: "Reading list", body: "Read Smith first.", created_at: now, updated_at: now } as Note;
+
+afterEach(() => vi.unstubAllGlobals());
+
+function mock(extra: Record<string, (init?: RequestInit) => Response | Promise<Response>> = {}) {
+  const calls: string[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const key = `${init?.method ?? "GET"} ${String(input).replace(/\?.*$/u, "")}`;
+    calls.push(key);
+    const routes: Record<string, (init?: RequestInit) => Response | Promise<Response>> = {
+      "GET /notebook/api/notebooks/nb-1": () => json({ notebook: { id: "nb-1", title: "N", role: "owner", source_count: 1, passage_count: 0, stored_bytes: 0, created_at: now, last_active_at: now, delete_after: now + 170 * 86_400_000 }, sources: [source], threads: [] }),
+      "GET /notebook/api/notebooks/nb-1/notes": () => json({ notes: [note] }),
+      "GET /notebook/api/notebooks/nb-1/artifacts": () => json({ artifacts: [] }),
+      "GET /notebook/api/notebooks": () => json({ notebooks: [], limits: { notebooks: 25, sources: 50, retention_days: 180, retention_warn_days: 30, stored_bytes: 0 } }),
+      ...extra,
+    };
+    const handler = routes[key];
+    return handler ? handler(init) : json({ error: { code: "not_found", message: key, request_id: "r" } }, 404);
+  }));
+  return calls;
+}
+
+/** A request that only ends when it is cancelled, or when `finish` is called. */
+function held() {
+  let finish: (r: Response) => void = () => undefined;
+  const route = (init?: RequestInit) =>
+    new Promise<Response>((resolve, reject) => {
+      finish = resolve;
+      init?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
+    });
+  return { route, finish: (r: Response) => finish(r) };
+}
+
+describe("studio", () => {
+  it("pressing a tile puts a card in Saved at once, before the request returns; Cancel takes it away", async () => {
+    const request = held();
+    mock({ "POST /notebook/api/notebooks/nb-1/artifacts": request.route });
+    render(<NotebookView id="nb-1" />);
+    await userEvent.click(await screen.findByRole("button", { name: /^Summary/u }));
+    const saved = await screen.findByRole("list", { name: "Saved study aids" });
+    const card = within(saved).getByText("Writing a summary…").closest("li") as HTMLElement;
+    expect(card.getAttribute("aria-busy")).toBe("true");
+    await userEvent.click(within(card).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByText("Writing a summary…")).toBeNull());
+  });
+
+  it("when it is done the card becomes the output, which opens beside the conversation, not in a dialog", async () => {
+    const request = held();
+    mock({ "POST /notebook/api/notebooks/nb-1/artifacts": request.route });
+    render(<NotebookView id="nb-1" />);
+    await userEvent.click(await screen.findByRole("button", { name: /^Summary/u }));
+    const saved = await screen.findByRole("list", { name: "Saved study aids" });
+    const making = within(saved).getByText("Writing a summary…").closest("li") as HTMLElement;
+    request.finish(json({ artifact }, 201));
+    const open = await within(saved).findByRole("button", { name: /Floods in the valley/u });
+    // The same card, now the finished object.
+    expect(open.closest("li")).toBe(making);
+    expect(making.getAttribute("aria-busy")).toBe("false");
+    await userEvent.click(open);
+    const doc = await screen.findByRole("article", { name: "Floods in the valley" });
+    expect(within(doc).getByText("Rain upstream.")).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("region", { name: "Conversation" })).toBeTruthy();
+    expect(document.activeElement).toBe(within(doc).getByRole("heading", { name: "Floods in the valley" }));
+    await userEvent.click(within(doc).getByRole("button", { name: "Back to the studio" }));
+    expect(screen.queryByRole("article", { name: "Floods in the valley" })).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: /Floods in the valley/u }));
+  });
+
+  it("explains why the tiles are off when no ticked source is ready", async () => {
+    mock({
+      "GET /notebook/api/notebooks/nb-1": () => json({ notebook: { id: "nb-1", title: "N", role: "owner", source_count: 1, passage_count: 0, stored_bytes: 0, created_at: now, last_active_at: now, delete_after: now + 170 * 86_400_000 }, sources: [{ ...source, included: false }], threads: [] }),
+    });
+    render(<NotebookView id="nb-1" />);
+    const tile = await screen.findByRole("button", { name: /^Summary/u });
+    expect((tile as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText("Study aids are made from ticked sources once they have been indexed.")).toBeTruthy();
+  });
+
+  it("Study aids and Notes are tabs; the Notes tab counts the notes; a note is removed with Undo", async () => {
+    const calls = mock();
+    render(<NotebookView id="nb-1" />);
+    const tabs = await screen.findByRole("tablist", { name: "Study aids or notes" });
+    const notesTab = within(tabs).getByRole("tab", { name: /^Notes/u });
+    await waitFor(() => expect(notesTab.textContent).toContain("1"));
+    within(tabs).getByRole("tab", { name: "Study aids" }).focus();
+    await userEvent.keyboard("{ArrowRight}");
+    expect(notesTab.getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(notesTab);
+    const panel = screen.getByRole("tabpanel", { name: /^Notes/u });
+    await userEvent.click(within(panel).getByRole("button", { name: "Actions for note Reading list" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Remove" }));
+    await waitFor(() => expect(within(panel).queryByText("Reading list")).toBeNull());
+    expect(calls.some((c) => c.startsWith("DELETE"))).toBe(false);
+    await userEvent.click(screen.getByRole("button", { name: "Undo" }));
+    expect(await within(panel).findByText("Reading list")).toBeTruthy();
+    expect(calls.some((c) => c.startsWith("DELETE"))).toBe(false);
+  });
+});

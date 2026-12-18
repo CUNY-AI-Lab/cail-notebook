@@ -15,6 +15,11 @@ const PATHS = {
   down: "M12 5v14M6 13l6 6 6-6",
   upload: "M12 16V4M7 9l5-5 5 5M5 20h14",
   paste: "M9 4h6v3H9zM7 5H5v15h14V5h-2M8 12h8M8 16h5",
+  "k-summary": "M5 5h14M5 10h14M5 15h9M5 20h6",
+  "k-study_guide": "M4 5a2 2 0 0 1 2-2h12v16H6a2 2 0 0 0-2 2zM4 19V5M8 7h6",
+  "k-faq": "M9 9a3 3 0 1 1 4 2.8c-.6.3-1 .9-1 1.6V15M12 19h.01",
+  "k-timeline": "M12 3v18M12 7h5M12 12H7M12 17h5",
+  "k-quiz": "M4 4h16v16H4zM8 12l3 3 5-6",
   link: "M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1",
 } as const;
 
