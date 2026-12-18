@@ -1,13 +1,14 @@
 // Sharing a notebook by CUNY email and by class, through a stand-in for Admission's
 // AdmissionSharing entrypoint: who can see what, and who can do what.
 import { env as testEnv } from "cloudflare:workers";
-import { TEST_SUBJECTS } from "@cuny-ai-lab/cail-identity/testing";
+import { canonicalTestSubject, TEST_SUBJECTS } from "@cuny-ai-lab/cail-identity/testing";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { Env } from "../worker/src/env";
 import { SHARE_LIMITS, type AdmissionSharing, type TaughtClass } from "../worker/src/sharing";
 import { ALICE, BOB, addSource, api, call, createNotebook, json, makeEnv } from "./helpers";
 
 const CAROL = TEST_SUBJECTS.carol;
+const DAVE = canonicalTestSubject("dave");
 
 async function hex(text: string) {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
@@ -21,8 +22,11 @@ interface Person {
   classes?: string[];
 }
 
+/** Invitation emails the stand-in "sent", newest last. */
+const outbox: Array<{ email: string; token: string; sharerSubject: string; notebookTitle: string }> = [];
+
 /** A stand-in for AdmissionSharing: handles are a pure function of the email, as in Admission. */
-function admission(people: Record<string, Person>, taught: Record<string, TaughtClass[]> = {}, options: { profileFails?: boolean; profileRefuses?: boolean } = {}): AdmissionSharing {
+function admission(people: Record<string, Person>, taught: Record<string, TaughtClass[]> = {}, options: { profileFails?: boolean; profileRefuses?: boolean; mailDown?: boolean } = {}): AdmissionSharing {
   return {
     async sharingHandles({ emails }) {
       return { ok: true, results: await Promise.all(emails.map(async (e) => (/^[^@\s]+@[^@\s]+\.[^@\s]+$/u.test(e) ? { email: e.toLowerCase(), handle: await handle(e) } : { email: e, invalid: true as const }))) };
@@ -36,6 +40,11 @@ function admission(people: Record<string, Person>, taught: Record<string, Taught
     async sharingTaughtClasses({ subject }) {
       return { ok: true, classes: taught[subject] ?? [] };
     },
+    async sendShareInvitation(input) {
+      if (options.mailDown) return { status: "rejected", code: "unavailable", retryable: true, requestId: input.requestId };
+      outbox.push(input);
+      return { status: "accepted", requestId: input.requestId };
+    },
   };
 }
 
@@ -48,6 +57,7 @@ const TAUGHT = { [ALICE]: [{ classId: "class-hist210", title: "HIST 210", termLa
 
 beforeEach(async () => {
   await testEnv.DB.prepare("DELETE FROM sharing_profiles").run();
+  outbox.length = 0;
 });
 
 async function setup(people = PEOPLE, taught: Record<string, TaughtClass[]> = TAUGHT, options = {}) {
@@ -130,6 +140,95 @@ describe("sharing by email", () => {
     const many = Array.from({ length: SHARE_LIMITS.emailsPerRequest + 1 }, (_, i) => `p${i}@cuny.edu`);
     expect((await share(env, id, { emails: many })).status).toBe(400);
     expect((await share(env, id, {})).status).toBe(400);
+  });
+});
+
+describe("emailed invitations", () => {
+  const redeem = (env: Env, token: string, as: string) => call(api("/invites/redeem"), { method: "POST", as, env, body: { token } });
+
+  it("everyone named by address is emailed, and the link lets someone in whose address is not on record", async () => {
+    // Carol signed in with a different address from the one Alice knows.
+    const { env, id } = await setup();
+    await share(env, id, { emails: ["carol.c@login.cuny.edu", "bob@hunter.cuny.edu", "nobody@york.cuny.edu"] });
+    expect(outbox.map((m) => m.email).sort()).toEqual(["bob@hunter.cuny.edu", "carol.c@login.cuny.edu", "nobody@york.cuny.edu"]);
+    expect(outbox[0]).toMatchObject({ sharerSubject: ALICE, notebookTitle: "Shared reading" });
+    expect(await canOpen(env, id, CAROL)).toBe(false);
+
+    const carolMail = outbox.find((m) => m.email === "carol.c@login.cuny.edu")!;
+    const res = await redeem(env, carolMail.token, CAROL);
+    expect(res.status).toBe(200);
+    expect((await json(res)).notebook.id).toBe(id);
+    expect(await canOpen(env, id, CAROL)).toBe(true);
+
+    // The link works once.
+    expect((await redeem(env, carolMail.token, DAVE)).status).toBe(404);
+    const info = await json(await call(api(`/notebooks/${id}/sharing`), { env }));
+    expect(info.shared_with.find((s: any) => s.label === "carol.c@login.cuny.edu")).toMatchObject({ joined: true, invitation: null });
+    expect(info.shared_with.find((s: any) => s.label === "nobody@york.cuny.edu")).toMatchObject({ joined: false, invitation: "sent" });
+    expect(info.shared_with).toHaveLength(3);
+  });
+
+  it("the owner, or someone who already has access, opening a link does not use it up", async () => {
+    const { env, id } = await setup();
+    await share(env, id, { emails: ["bob@hunter.cuny.edu"] });
+    const token = outbox[0]!.token;
+    expect((await redeem(env, token, ALICE)).status).toBe(200);
+    expect((await redeem(env, token, BOB)).status).toBe(200);
+    expect((await redeem(env, token, CAROL)).status).toBe(200);
+    expect(await canOpen(env, id, CAROL)).toBe(true);
+  });
+
+  it("removing the person withdraws the link and the access of whoever used it", async () => {
+    const { env, id } = await setup();
+    await share(env, id, { emails: ["carol.c@login.cuny.edu", "x@york.cuny.edu"] });
+    const [carolMail, xMail] = outbox;
+    await redeem(env, carolMail!.token, CAROL);
+    const info = await json(await call(api(`/notebooks/${id}/sharing`), { env }));
+    for (const s of info.shared_with) expect((await call(api(`/notebooks/${id}/shares/${s.id}`), { method: "DELETE", env })).status).toBe(204);
+    expect(await canOpen(env, id, CAROL)).toBe(false);
+    expect((await redeem(env, xMail!.token, DAVE)).status).toBe(404);
+  });
+
+  it("leaving removes the share it came from", async () => {
+    const { env, id } = await setup();
+    await share(env, id, { emails: ["carol.c@login.cuny.edu"] });
+    await redeem(env, outbox[0]!.token, CAROL);
+    expect((await call(api(`/notebooks/${id}/membership`), { method: "DELETE", as: CAROL, env })).status).toBe(204);
+    expect(await canOpen(env, id, CAROL)).toBe(false);
+    expect((await json(await call(api(`/notebooks/${id}/sharing`), { env }))).shared_with).toEqual([]);
+  });
+
+  it("sharing again or Resend sends a fresh link and retires the old one; expired links fail", async () => {
+    const { env, id } = await setup();
+    await share(env, id, { emails: ["x@york.cuny.edu"] });
+    await share(env, id, { emails: ["X@york.cuny.edu"] });
+    expect(outbox).toHaveLength(2);
+    expect((await redeem(env, outbox[0]!.token, CAROL)).status).toBe(404);
+    const sid = (await json(await call(api(`/notebooks/${id}/sharing`), { env }))).shared_with[0].id;
+    expect((await call(api(`/notebooks/${id}/shares/${sid}/resend`), { method: "POST", env })).status).toBe(200);
+    expect(outbox).toHaveLength(3);
+    expect((await redeem(env, outbox[1]!.token, CAROL)).status).toBe(404);
+    await testEnv.DB.prepare("UPDATE share_invites SET expires_at = ? WHERE share_id = ?").bind(Date.now() - 1, sid).run();
+    expect((await redeem(env, outbox[2]!.token, CAROL)).status).toBe(404);
+    expect((await call(api(`/notebooks/${id}/shares/${sid}/resend`), { method: "POST", as: BOB, env })).status).toBe(404);
+  });
+
+  it("if mail cannot be sent the share still stands and says so", async () => {
+    const env = await makeEnv({ ADMISSION_SHARING: admission(PEOPLE, TAUGHT, { mailDown: true }) } as Partial<Env>);
+    const id = await createNotebook(env, ALICE);
+    const body = await json(await share(env, id, { emails: ["bob@hunter.cuny.edu"] }));
+    expect(body.emailed).toEqual({ sent: 0, failed: 1, rate_limited: 0 });
+    expect(body.shared_with[0]).toMatchObject({ invitation: "failed" });
+    expect(await canOpen(env, id, BOB)).toBe(true);
+  });
+
+  it("a malformed or unknown code fails the same way", async () => {
+    const { env } = await setup();
+    for (const token of ["short", "a".repeat(43)]) {
+      const res = await redeem(env, token, BOB);
+      expect(res.status).toBe(404);
+      expect((await json(res)).error.code).toBe("invite_invalid");
+    }
   });
 });
 

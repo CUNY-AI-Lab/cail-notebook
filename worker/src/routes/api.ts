@@ -14,9 +14,9 @@ import { EMBED_BATCH, embed } from "../gateway/embeddings";
 import { cleanTitle, json, readJson, viaStore, type JsonObject } from "../http";
 import type { Caller } from "../identity";
 import { isId } from "../ids";
-import { accessibleNotebook, addShares, contacts, createNotebook, deleteNotebookRow, hasShares, leaveNotebook, listNotebooks, listSharedNotebooks, listSharedWith, rememberContacts, releaseUpload, removeShare, renameNotebook, sharedWithClasses, reserveUpload, setCounts, setOwnerIdentity, sharersWithMe, touchNotebook } from "../index-db";
-import { handlesFor, SHARE_LIMITS, sharingAvailable, sharingProfile, splitEmails, taughtClasses } from "../sharing";
-import { limits as limitsOf, type Limits } from "../limits";
+import { accessibleNotebook, addShares, contacts, createNotebook, deleteNotebookRow, hasShares, leaveNotebook, listNotebooks, listSharedNotebooks, listSharedWith, rememberContacts, releaseUpload, removeShare, renameNotebook, sharedWithClasses, INVITE_TOKEN, newInviteToken, personShare, putInvitation, redeemInvitation, setDelivery, tokenHash, reserveUpload, setCounts, setOwnerIdentity, sharersWithMe, touchNotebook } from "../index-db";
+import { handlesFor, INVITE_DAYS, sendInvitation, SHARE_LIMITS, sharingAvailable, sharingProfile, splitEmails, taughtClasses } from "../sharing";
+import { limits as limitsOf, type Limits, DAY_MS } from "../limits";
 import { logChatTurn, logger } from "../logging";
 import { validPages, type PageRange } from "../passages";
 import { sourceSummaryMessages } from "../prompts/chat";
@@ -80,6 +80,17 @@ async function mayChange(access: Access, kind: AuthoredKind, id: string): Promis
 /** Notes who added an item when a member adds it (the owner's items carry no author). */
 async function stamp(access: Access, kind: AuthoredKind, id: string): Promise<void> {
   if (access.role !== "owner") await access.stub.markAuthor(kind, id, access.viewer.author);
+}
+
+/** Makes a fresh invitation link for a person share and asks Admission to email it. */
+async function invite(c: Ctx, notebook: { id: string; title: string }, ownerSubject: string, shareId: string, email: string, now: number) {
+  const token = newInviteToken();
+  const hash = await tokenHash(token);
+  const expiresAt = now + INVITE_DAYS * DAY_MS;
+  await putInvitation(c.env.DB, shareId, notebook.id, hash, now, expiresAt);
+  const outcome = await sendInvitation(c.env, { sharerSubject: ownerSubject, email, token, requestId: crypto.randomUUID(), notebookTitle: notebook.title, expiresAt });
+  await setDelivery(c.env.DB, shareId, hash, outcome === "rate_limited" ? "failed" : outcome);
+  return outcome;
 }
 
 async function reread(c: Ctx, id: string) {
@@ -233,7 +244,8 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
 
     const profile = await sharingProfile(c.env, subject);
     const own = new Set(profile.handles);
-    const people: Array<{ target: string; label: string }> = [];
+    // `email` is set for people the owner named by address; those get an emailed invitation.
+    const people: Array<{ target: string; label: string; email?: string }> = [];
     const remembered: Array<{ handle: string; email: string }> = [];
     let invalid: string[] = [];
     let yourself = 0;
@@ -246,13 +258,13 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
       for (const { email, handle } of resolved.valid) {
         if (own.has(handle)) yourself++;
         else {
-          people.push({ target: handle, label: email });
+          people.push({ target: handle, label: email, email });
           remembered.push({ handle, email });
         }
       }
     }
     if (refs.length) {
-      const known = new Map((await contacts(c.env.DB, subject)).map((k) => [`c:${k.handle}`, { target: k.handle, label: k.email }]));
+      const known = new Map<string, { target: string; label: string; email?: string }>((await contacts(c.env.DB, subject)).map((k) => [`c:${k.handle}`, { target: k.handle, label: k.email, email: k.email }]));
       for (const sharer of await sharersWithMe(c.env.DB, subject, profile)) known.set(`n:${sharer.notebookId}`, { target: sharer.ownerHandle, label: sharer.ownerName ?? "Shared back" });
       for (const ref of refs) {
         const entry = known.get(ref);
@@ -275,13 +287,51 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
     const classResult = await addShares(c.env.DB, notebook.id, "class", classes, SHARE_LIMITS.classes, now);
     await rememberContacts(c.env.DB, subject, remembered, now);
     await setOwnerIdentity(c.env.DB, notebook.id, subject, profile);
+    // Everyone named by address gets an invitation email, whether or not they have CAIL access, and
+    // again when the owner shares with them again (until they have joined).
+    const mail = { sent: 0, failed: 0, rate_limited: 0 };
+    for (const [index, person] of people.entries()) {
+      const shareId = personResult[index]?.id;
+      if (!person.email || !shareId) continue;
+      const outcome = await invite(c, notebook, subject, shareId, person.email, now);
+      if (outcome === "sent" || outcome === "unknown") mail.sent++;
+      else if (outcome === "rate_limited") mail.rate_limited++;
+      else if (outcome === "failed") mail.failed++;
+    }
+    const all = [...personResult, ...classResult];
     return json({
-      added: personResult.added + classResult.added,
+      added: all.filter((r) => r.added).length,
       invalid,
       yourself,
-      full: personResult.full + classResult.full,
+      full: all.filter((r) => r.id === null).length,
+      emailed: mail,
       shared_with: await listSharedWith(c.env.DB, notebook.id),
     });
+  });
+
+  /** Sends a person's invitation email again, with a fresh link. */
+  api.post("/notebooks/:id/shares/:sid/resend", async (c) => {
+    const { notebook, subject } = await owned(c, { ownerOnly: true });
+    const share = await personShare(c.env.DB, notebook.id, sourceId(c, "sid"));
+    if (!share) throw notFound();
+    if (share.joined) throw new AppError("invalid_request", "This person has already opened the notebook.", 400);
+    if (!share.label.includes("@")) throw new AppError("invalid_request", "This person was added without an email address, so there is nothing to resend.", 400);
+    const outcome = await invite(c, notebook, subject, share.id, share.label, Date.now());
+    if (outcome === "rate_limited") throw new AppError("rate_limited", "Too many invitations were sent recently. Try again later.", 429, true);
+    if (outcome === "failed") throw new AppError("sharing_unavailable", "The invitation email could not be sent. Try again in a minute.", 503, true);
+    return json({ shared_with: await listSharedWith(c.env.DB, notebook.id) });
+  });
+
+  /** Opens a notebook from an emailed invitation. */
+  api.post("/invites/redeem", async (c) => {
+    const body = await readJson(c.req.raw, 4096);
+    const token = typeof body.token === "string" ? body.token : "";
+    const gone = () => new AppError("invite_invalid", "This invitation has already been used, was withdrawn, or has expired. Ask the person who shared it to send it again.", 404);
+    if (!INVITE_TOKEN.test(token)) throw gone();
+    const caller = c.get("caller").subject;
+    const result = await redeemInvitation(c.env.DB, token, caller, await sharingProfile(c.env, caller));
+    if (!result.ok) throw gone();
+    return json({ notebook: await reread(c, result.notebookId) });
   });
 
   /** Stops sharing with one person, class or older link member. */

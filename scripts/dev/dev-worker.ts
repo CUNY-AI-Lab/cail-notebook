@@ -45,6 +45,11 @@ const devAdmission: AdmissionSharing = {
   async sharingTaughtClasses({ subject }) {
     return { ok: true, classes: subject === TEST_SUBJECTS.alice ? [DEV_CLASS] : [] };
   },
+  // No mail locally: the invitation link is printed to the dev server's console instead.
+  async sendShareInvitation({ email, token, requestId }) {
+    console.log(`[dev] invitation for ${email}: /notebook/join?code=${token}`);
+    return { status: "accepted", requestId };
+  },
 };
 
 function vector(text: string): number[] {

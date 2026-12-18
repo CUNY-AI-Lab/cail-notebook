@@ -17,7 +17,8 @@
   body in an event. `route` is a template (`{id}`), `error_type` a code or a packed count slug.
 - Only `worker/src/store/address.ts` turns a subject and notebook ID into a Durable Object stub. Every
   notebook route checks in D1 first that the caller owns the notebook or it is shared with them (by
-  email handle or class, from Admission's `AdmissionSharing`, or an older link membership), then
+  email handle or class, from Admission's `AdmissionSharing`, or a membership from an emailed
+  invitation or an older link), then
   addresses the OWNER's object; anyone else gets a 404. If Admission is unreachable, shared access
   fails closed; owners are never affected. Owner-only routes
   (rename, delete, sharing) answer members 403. Conversations are scoped to their author inside the

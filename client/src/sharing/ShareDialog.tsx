@@ -9,6 +9,18 @@ import { plural } from "../lib/format";
 
 const KIND_LABEL: Record<SharedWith["kind"], string> = { person: "", class: "Class", link: "Joined by link" };
 
+const dateFmt = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
+
+/** What the owner sees next to a person: joined, or where their invitation email stands. */
+function accessNote(s: SharedWith): string {
+  if (s.kind !== "person") return KIND_LABEL[s.kind];
+  if (s.joined) return "Joined";
+  if (s.invitation === "failed") return "Invitation email not sent";
+  if (s.invitation === "sent" || s.invitation === "unknown" || s.invitation === "sending")
+    return s.invitation_expires_at ? `Invited · link works until ${dateFmt.format(s.invitation_expires_at)}` : "Invited";
+  return "";
+}
+
 export function ShareDialog({ notebookId, title, onClose, onCountChange }: { notebookId: string; title: string; onClose: () => void; onCountChange?: (count: number) => void }) {
   const [sharedWith, setSharedWith] = useState<SharedWith[] | null>(null);
   const [available, setAvailable] = useState(true);
@@ -66,12 +78,15 @@ export function ShareDialog({ notebookId, title, onClose, onCountChange }: { not
     setEmails((text) => (typing ? text.slice(0, text.length - typing.length) : text));
   };
 
-  const report = (r: { added: number; invalid: string[]; yourself: number; full: number }) => {
+  const report = (r: { added: number; invalid: string[]; yourself: number; full: number; emailed: { sent: number; failed: number; rate_limited: number } }) => {
     const parts = [r.added ? `Shared with ${plural(r.added, "more person", "more people")}.` : "Nobody new was added."];
+    if (r.emailed.sent) parts.push(`${plural(r.emailed.sent, "invitation email")} sent.`);
+    if (r.emailed.failed) parts.push(`${plural(r.emailed.failed, "invitation email")} could not be sent; use Resend.`);
+    if (r.emailed.rate_limited) parts.push(`${plural(r.emailed.rate_limited, "invitation email")} held back: too many were sent recently. Use Resend later.`);
     if (r.invalid.length) parts.push(`Not a CUNY email address: ${r.invalid.join(", ")}.`);
     if (r.yourself) parts.push("You already have access.");
     if (r.full) parts.push(`${plural(r.full, "address")} did not fit: a notebook can be shared with 100 people.`);
-    if (r.added) parts.push("Anyone who does not have CAIL access yet will see the notebook once they do.");
+    if (r.emailed.sent) parts.push("The email lets them in even if they sign in with a different CUNY address, and tells anyone without CAIL access how to request it.");
     return parts.join(" ");
   };
 
@@ -112,6 +127,17 @@ export function ShareDialog({ notebookId, title, onClose, onCountChange }: { not
     }
   };
 
+  const resend = async (entry: SharedWith) => {
+    setError(null);
+    setStatus(null);
+    try {
+      show((await endpoints.resend(notebookId, entry.id)).shared_with);
+      setStatus(`Sent the invitation to ${entry.label} again. The earlier link no longer works.`);
+    } catch (e) {
+      setError(messageOf(e));
+    }
+  };
+
   const remove = async (entry: SharedWith) => {
     setError(null);
     setStatus(null);
@@ -147,8 +173,8 @@ export function ShareDialog({ notebookId, title, onClose, onCountChange }: { not
               </button>
             </div>
             <p className="help">
-              Use the address they sign in to CUNY Login with (for many students, the one ending in login.cuny.edu). Paste as many as you
-              like, separated by commas, spaces or new lines.
+              Each person gets an email with a link to this notebook. Paste as many addresses as you like, separated by commas, spaces or
+              new lines.
             </p>
             {picked.length ? (
               <ul className="share-picked" aria-label="People to add">
@@ -212,11 +238,18 @@ export function ShareDialog({ notebookId, title, onClose, onCountChange }: { not
             <li key={s.id}>
               <span>
                 <strong>{s.label}</strong>
-                {KIND_LABEL[s.kind] ? <span className="help"> {KIND_LABEL[s.kind]}</span> : null}
+                {accessNote(s) ? <span className="help"> {accessNote(s)}</span> : null}
               </span>
-              <button type="button" className="text-button danger" onClick={() => remove(s)}>
-                Remove{" "}<span className="sr-only">{s.label}</span>
-              </button>
+              <span className="share-actions">
+                {s.kind === "person" && !s.joined && s.label.includes("@") ? (
+                  <button type="button" className="text-button" onClick={() => resend(s)}>
+                    Resend{" "}<span className="sr-only">invitation to {s.label}</span>
+                  </button>
+                ) : null}
+                <button type="button" className="text-button danger" onClick={() => remove(s)}>
+                  Remove{" "}<span className="sr-only">{s.label}</span>
+                </button>
+              </span>
             </li>
           ))}
         </ul>

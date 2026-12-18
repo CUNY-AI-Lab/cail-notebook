@@ -49,16 +49,21 @@ address or the person's identity.
   starts, so concurrent uploads cannot pass the limit together.
 - Sharing (`migrations/0004_share_by_email_and_class.sql`, `worker/src/sharing.ts`): Doorway gives
   the tool only an opaque subject, never an email. The owner types or pastes CUNY email addresses, or
-  picks a class they teach; Admission's `AdmissionSharing` entrypoint turns each address into an
-  opaque sharing handle and tells the tool, for a signed-in person, their handles and current
-  classes (cached in D1 for five minutes). Admission looks nobody up for the owner, so the answer is
-  the same whether or not someone has CAIL access yet; they see the notebook once they sign in with
-  that address. Suggestions are only people the owner shared with before and people who shared with
-  them. People with access can read and add sources, chat, and use notes and studio outputs, and
-  change or delete only what they added; conversations stay private to the person who started them;
-  renaming, deleting and sharing are the owner's. Their uploads count against the owner's storage;
-  their questions spend their own Gateway allowance. Up to 100 people and 10 classes per notebook.
-  The single-use links of `0003_sharing.sql` are gone; people who joined by one keep their access.
+  picks a class they teach, and Admission's `AdmissionSharing` entrypoint does the rest:
+  - each address becomes an opaque sharing handle, so a person whose CUNY Login address matches gets
+    the notebook at once (Admission tells the tool a signed-in person's handles and current classes,
+    cached in D1 for five minutes, at most an hour stale during an Admission outage);
+  - each address also gets an invitation email from Admission (sent whether or not the person has
+    CAIL access, so it reveals nothing): a single-use link, valid 30 days, that lets in whoever
+    signs in from it, which covers people whose CUNY Login address differs; it says how to request
+    access. Only the link's SHA-256 is stored; removing the person withdraws it and the access of
+    whoever used it. Sharing again or Resend sends a fresh link.
+  Suggestions are only people the owner shared with before and people who shared with them. People
+  with access can read and add sources, chat, and use notes and studio outputs, and change or delete
+  only what they added; conversations stay private to the person who started them; renaming,
+  deleting and sharing are the owner's. Their uploads count against the owner's storage; their
+  questions spend their own Gateway allowance. Up to 100 people and 10 classes per notebook. The
+  hand-made links of `0003_sharing.sql` are gone; people who joined by one keep their access.
 
 ## Develop
 

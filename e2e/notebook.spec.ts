@@ -100,7 +100,10 @@ test("the Share dialog shares by email and with a class, and has no serious axe 
   const dialog = page.getByRole("dialog", { name: /^Share/u });
   await dialog.getByRole("textbox", { name: "Add people by CUNY email" }).fill("bob@example.cuny.edu, someone@example.cuny.edu");
   await dialog.getByRole("button", { name: "Share", exact: true }).click();
-  await expect(dialog.getByRole("status")).toContainText("Shared with 2 more people.");
+  await expect(dialog.getByRole("status")).toContainText("Shared with 2 more people. 2 invitation emails sent.");
+  await expect(dialog.getByText(/Invited · link works until/u).first()).toBeVisible();
+  await dialog.getByRole("button", { name: "Resend invitation to bob@example.cuny.edu" }).click();
+  await expect(dialog.getByRole("status")).toContainText("Sent the invitation to bob@example.cuny.edu again.");
   await expect(dialog.getByRole("button", { name: "Remove bob@example.cuny.edu" })).toBeVisible();
   await dialog.getByRole("button", { name: "Share with class" }).click();
   await expect(dialog.getByRole("button", { name: "Remove HIST 210 (local) (Spring 2027)" })).toBeVisible();

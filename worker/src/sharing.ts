@@ -25,7 +25,16 @@ export interface AdmissionSharing {
   sharingHandles(input: { emails: string[] }): Promise<{ ok: true; results: Array<{ email: string; handle: string } | { email: string; invalid: true }> } | Failure>;
   sharingProfile(input: { subject: string }): Promise<({ ok: true } & SharingProfile) | Failure>;
   sharingTaughtClasses(input: { subject: string }): Promise<{ ok: true; classes: TaughtClass[] } | Failure>;
+  sendShareInvitation(input: { sharerSubject: string; email: string; token: string; requestId: string; notebookTitle: string; expiresAt: string }): Promise<InvitationResult>;
 }
+
+export type InvitationResult =
+  | { status: "accepted"; requestId: string }
+  | { status: "rejected"; code: "invalid" | "forbidden" | "unavailable" | "rate_limited"; retryable: boolean; requestId?: string; retryAfter?: number }
+  | { status: "delivery_unknown"; requestId: string; retryable: false };
+
+/** How long an emailed invitation works: long enough to request CAIL access and be approved. */
+export const INVITE_DAYS = 30;
 
 export const EMPTY_PROFILE: SharingProfile = { handles: [], classIds: [], displayName: null };
 /** How long a person's handles and classes are trusted before Admission is asked again. */
@@ -130,6 +139,22 @@ export async function taughtClasses(env: Env, subject: string, strict = false): 
   return result.classes
     .filter((c) => typeof c.classId === "string" && CLASS_ID.test(c.classId) && typeof c.title === "string")
     .map((c) => ({ classId: c.classId, title: c.title.slice(0, 200), termLabel: typeof c.termLabel === "string" ? c.termLabel.slice(0, 80) : null, studentCount: Number.isSafeInteger(c.studentCount) ? c.studentCount : 0 }));
+}
+
+/** Asks Admission to email an invitation. Never throws: the share stands whether or not mail goes out. */
+export async function sendInvitation(
+  env: Env,
+  input: { sharerSubject: string; email: string; token: string; requestId: string; notebookTitle: string; expiresAt: number },
+): Promise<"sent" | "failed" | "unknown" | "rate_limited"> {
+  if (!env.ADMISSION_SHARING) return "failed";
+  try {
+    const result = await env.ADMISSION_SHARING.sendShareInvitation({ ...input, notebookTitle: input.notebookTitle.slice(0, 200) || "Untitled notebook", expiresAt: new Date(input.expiresAt).toISOString() });
+    if (result.status === "accepted") return "sent";
+    if (result.status === "delivery_unknown") return "unknown";
+    return result.code === "rate_limited" ? "rate_limited" : "failed";
+  } catch {
+    return "unknown";
+  }
 }
 
 /** Splits pasted text into candidate addresses: commas, semicolons, spaces or new lines. */

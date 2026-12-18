@@ -20,7 +20,7 @@ interface Row {
 
 /** People and classes a notebook is shared with (link members from before email sharing, plus shares). */
 const MEMBER_COUNT =
-  "((SELECT COUNT(*) FROM notebook_members m WHERE m.notebook_id = notebooks.id) + (SELECT COUNT(*) FROM notebook_shares x WHERE x.notebook_id = notebooks.id)) AS member_count";
+  "((SELECT COUNT(*) FROM notebook_members m WHERE m.notebook_id = notebooks.id AND m.share_id IS NULL) + (SELECT COUNT(*) FROM notebook_shares x WHERE x.notebook_id = notebooks.id)) AS member_count";
 
 /** True when the caller may open the notebook as a member: a link member, or shared by handle or class. */
 const MEMBER_OF = `(EXISTS (SELECT 1 FROM notebook_members j WHERE j.notebook_id = notebooks.id AND j.member_subject = ?2)
@@ -128,6 +128,7 @@ export async function deleteNotebookRow(db: D1Database, subject: string, id: str
     db.prepare(`DELETE FROM notebook_members WHERE notebook_id = ?1 AND ${mine}`).bind(id, subject),
     db.prepare(`DELETE FROM notebook_invites WHERE notebook_id = ?1 AND ${mine}`).bind(id, subject),
     db.prepare(`DELETE FROM notebook_shares WHERE notebook_id = ?1 AND ${mine}`).bind(id, subject),
+    db.prepare(`DELETE FROM share_invites WHERE notebook_id = ?1 AND ${mine}`).bind(id, subject),
     db.prepare("DELETE FROM upload_reservations WHERE notebook_id = ? AND owner_subject = ?").bind(id, subject),
     db.prepare("DELETE FROM notebooks WHERE id = ? AND owner_subject = ?").bind(id, subject),
   ]);
@@ -187,19 +188,34 @@ export async function hasShares(db: D1Database, notebookId: string): Promise<boo
 /** Everyone the notebook is shared with, as its owner sees them: never a subject or a handle. */
 export async function listSharedWith(db: D1Database, notebookId: string): Promise<SharedWith[]> {
   const [shares, members] = await Promise.all([
-    db.prepare("SELECT id, kind, label, created_at FROM notebook_shares WHERE notebook_id = ? ORDER BY kind DESC, created_at, rowid").bind(notebookId).all<{ id: string; kind: "person" | "class"; label: string; created_at: number }>(),
-    db.prepare("SELECT id, label, joined_at FROM notebook_members WHERE notebook_id = ? ORDER BY joined_at").bind(notebookId).all<{ id: string; label: string; joined_at: number }>(),
+    db
+      .prepare(
+        `SELECT s.id, s.kind, s.label, s.created_at, s.joined_at, i.delivery, i.expires_at
+           FROM notebook_shares s LEFT JOIN share_invites i ON i.share_id = s.id
+          WHERE s.notebook_id = ? ORDER BY s.kind DESC, s.created_at, s.rowid`,
+      )
+      .bind(notebookId)
+      .all<{ id: string; kind: "person" | "class"; label: string; created_at: number; joined_at: number | null; delivery: SharedWith["invitation"] | null; expires_at: number | null }>(),
+    db.prepare("SELECT id, label, joined_at FROM notebook_members WHERE notebook_id = ? AND share_id IS NULL ORDER BY joined_at").bind(notebookId).all<{ id: string; label: string; joined_at: number }>(),
   ]);
   return [
-    ...shares.results.map((r) => ({ id: r.id, kind: r.kind, label: r.label, since: r.created_at })),
-    ...members.results.map((r) => ({ id: r.id, kind: "link" as const, label: r.label, since: r.joined_at })),
+    ...shares.results.map((r) => ({
+      id: r.id,
+      kind: r.kind,
+      label: r.label,
+      since: r.created_at,
+      joined: r.joined_at !== null,
+      invitation: r.kind === "person" && !r.joined_at ? (r.delivery ?? null) : null,
+      invitation_expires_at: r.kind === "person" && !r.joined_at ? r.expires_at : null,
+    })),
+    ...members.results.map((r) => ({ id: r.id, kind: "link" as const, label: r.label, since: r.joined_at, joined: true, invitation: null, invitation_expires_at: null })),
   ];
 }
 
 /**
- * Shares the notebook with people (handles) or classes, skipping ones already there, while the
- * notebook stays under its limit for that kind (each insert checks the count in the same statement).
- * Returns how many were added and how many did not fit.
+ * Shares the notebook with people (handles) or classes while it stays under its limit for that kind
+ * (each insert checks the count in the same statement). Returns each entry's share ID (existing
+ * shares included), or null for one that did not fit.
  */
 export async function addShares(
   db: D1Database,
@@ -208,30 +224,99 @@ export async function addShares(
   entries: Array<{ target: string; label: string }>,
   limit: number,
   now = Date.now(),
-): Promise<{ added: number; full: number }> {
-  let added = 0;
-  let full = 0;
+): Promise<Array<{ id: string | null; added: boolean }>> {
+  const out: Array<{ id: string | null; added: boolean }> = [];
   for (const entry of entries) {
+    const id = uuidv7(now);
     const result = await db
       .prepare(
         `INSERT INTO notebook_shares (id, notebook_id, kind, target, label, created_at)
          SELECT ?1, ?2, ?3, ?4, ?5, ?6 WHERE (SELECT COUNT(*) FROM notebook_shares WHERE notebook_id = ?2 AND kind = ?3) < ?7
          ON CONFLICT (notebook_id, kind, target) DO NOTHING`,
       )
-      .bind(uuidv7(now), notebookId, kind, entry.target, entry.label, now, limit)
+      .bind(id, notebookId, kind, entry.target, entry.label, now, limit)
       .run();
-    if (result.meta.changes === 1) added++;
+    if (result.meta.changes === 1) out.push({ id, added: true });
     else {
-      const exists = await db.prepare("SELECT 1 FROM notebook_shares WHERE notebook_id = ? AND kind = ? AND target = ?").bind(notebookId, kind, entry.target).first();
-      if (!exists) full++;
+      const existing = await db.prepare("SELECT id FROM notebook_shares WHERE notebook_id = ? AND kind = ? AND target = ?").bind(notebookId, kind, entry.target).first<{ id: string }>();
+      out.push({ id: existing?.id ?? null, added: false });
     }
   }
-  return { added, full };
+  return out;
+}
+
+/** Records a fresh emailed invitation for a person share, replacing any earlier one. */
+export async function putInvitation(db: D1Database, shareId: string, notebookId: string, hash: string, now: number, expiresAt: number): Promise<void> {
+  await db
+    .prepare(
+      `INSERT INTO share_invites (share_id, token_hash, notebook_id, sent_at, expires_at, delivery) VALUES (?1, ?2, ?3, ?4, ?5, 'sending')
+       ON CONFLICT (share_id) DO UPDATE SET token_hash = ?2, sent_at = ?4, expires_at = ?5, delivery = 'sending'`,
+    )
+    .bind(shareId, hash, notebookId, now, expiresAt)
+    .run();
+}
+
+export async function setDelivery(db: D1Database, shareId: string, hash: string, delivery: "sent" | "failed" | "unknown"): Promise<void> {
+  await db.prepare("UPDATE share_invites SET delivery = ? WHERE share_id = ? AND token_hash = ?").bind(delivery, shareId, hash).run();
+}
+
+export async function personShare(db: D1Database, notebookId: string, shareId: string): Promise<{ id: string; label: string; joined: boolean } | null> {
+  const row = await db.prepare("SELECT id, label, joined_at FROM notebook_shares WHERE id = ? AND notebook_id = ? AND kind = 'person'").bind(shareId, notebookId).first<{ id: string; label: string; joined_at: number | null }>();
+  return row ? { id: row.id, label: row.label, joined: row.joined_at !== null } : null;
+}
+
+export async function tokenHash(token: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+export function newInviteToken(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  return btoa(String.fromCharCode(...bytes)).replace(/\+/gu, "-").replace(/\//gu, "_").replace(/=+$/u, "");
+}
+
+export const INVITE_TOKEN = /^[A-Za-z0-9_-]{43}$/u;
+
+/**
+ * Uses an emailed invitation. The owner, or someone who already has access, opening it lands on the
+ * notebook without using it up. Anyone else signed in becomes a member tied to the share, and the
+ * link stops working.
+ */
+export async function redeemInvitation(
+  db: D1Database,
+  token: string,
+  subject: string,
+  profile: SharingProfile | null,
+  now = Date.now(),
+): Promise<{ ok: true; notebookId: string } | { ok: false }> {
+  const hash = await tokenHash(token);
+  const found = await db.prepare("SELECT share_id, notebook_id FROM share_invites WHERE token_hash = ? AND expires_at > ?").bind(hash, now).first<{ share_id: string; notebook_id: string }>();
+  if (!found) return { ok: false };
+  if (await accessibleNotebook(db, subject, found.notebook_id, profile)) return { ok: true, notebookId: found.notebook_id };
+  const taken = await db.prepare("DELETE FROM share_invites WHERE token_hash = ? AND expires_at > ? RETURNING share_id, notebook_id").bind(hash, now).first<{ share_id: string; notebook_id: string }>();
+  if (!taken) return { ok: false };
+  const share = await db.prepare("SELECT label FROM notebook_shares WHERE id = ? AND notebook_id = ?").bind(taken.share_id, taken.notebook_id).first<{ label: string }>();
+  if (!share) return { ok: false };
+  await db.batch([
+    db
+      .prepare(
+        `INSERT INTO notebook_members (id, notebook_id, member_subject, label, joined_at, share_id)
+         SELECT ?1, ?2, ?3, ?4, ?5, ?6 WHERE EXISTS (SELECT 1 FROM notebooks WHERE id = ?2)
+         ON CONFLICT (notebook_id, member_subject) DO NOTHING`,
+      )
+      .bind(uuidv7(now), taken.notebook_id, subject, share.label, now, taken.share_id),
+    db.prepare("UPDATE notebook_shares SET joined_at = COALESCE(joined_at, ?) WHERE id = ?").bind(now, taken.share_id),
+  ]);
+  return { ok: true, notebookId: taken.notebook_id };
 }
 
 export async function removeShare(db: D1Database, notebookId: string, shareId: string): Promise<boolean> {
-  const share = await db.prepare("DELETE FROM notebook_shares WHERE id = ? AND notebook_id = ?").bind(shareId, notebookId).run();
-  if (share.meta.changes === 1) return true;
+  const [share] = await db.batch([
+    db.prepare("DELETE FROM notebook_shares WHERE id = ? AND notebook_id = ?").bind(shareId, notebookId),
+    db.prepare("DELETE FROM share_invites WHERE share_id = ? AND notebook_id = ?").bind(shareId, notebookId),
+    db.prepare("DELETE FROM notebook_members WHERE share_id = ? AND notebook_id = ?").bind(shareId, notebookId),
+  ]);
+  if (share!.meta.changes === 1) return true;
   const member = await db.prepare("DELETE FROM notebook_members WHERE id = ? AND notebook_id = ?").bind(shareId, notebookId).run();
   return member.meta.changes === 1;
 }
@@ -239,6 +324,9 @@ export async function removeShare(db: D1Database, notebookId: string, shareId: s
 /** A person leaves a notebook shared with them: their link membership and every share to one of their handles. */
 export async function leaveNotebook(db: D1Database, notebookId: string, subject: string, profile: SharingProfile): Promise<void> {
   await db.batch([
+    // A share the person joined from an emailed invitation goes with them.
+    db.prepare("DELETE FROM share_invites WHERE notebook_id = ?1 AND share_id IN (SELECT share_id FROM notebook_members WHERE notebook_id = ?1 AND member_subject = ?2)").bind(notebookId, subject),
+    db.prepare("DELETE FROM notebook_shares WHERE notebook_id = ?1 AND id IN (SELECT share_id FROM notebook_members WHERE notebook_id = ?1 AND member_subject = ?2)").bind(notebookId, subject),
     db.prepare("DELETE FROM notebook_members WHERE notebook_id = ? AND member_subject = ?").bind(notebookId, subject),
     db.prepare("DELETE FROM notebook_shares WHERE notebook_id = ? AND kind = 'person' AND target IN (SELECT value FROM json_each(?))").bind(notebookId, JSON.stringify(profile.handles)),
   ]);
@@ -285,5 +373,5 @@ export async function sharersWithMe(db: D1Database, subject: string, profile: Sh
 }
 
 export async function pruneSharingProfiles(db: D1Database, now: number): Promise<void> {
-  await db.prepare("DELETE FROM sharing_profiles WHERE fetched_at < ?").bind(now - DAY_MS).run();
+  await db.batch([db.prepare("DELETE FROM sharing_profiles WHERE fetched_at < ?").bind(now - DAY_MS), db.prepare("DELETE FROM share_invites WHERE expires_at <= ?").bind(now)]);
 }

@@ -1,11 +1,13 @@
-// Two client-side routes under /notebook/: the list ("/notebook/") and a notebook
-// ("/notebook/n/<id>"). History API only; the Worker serves index.html for both.
+// Client-side routes under /notebook/: the list ("/notebook/"), a notebook ("/notebook/n/<id>")
+// and an emailed invitation ("/notebook/join?code=<secret>"). History API only; the Worker serves
+// index.html for all of them.
 import { useEffect, useState } from "react";
 import { BASE } from "../api/client";
 
-export type Route = { name: "list" } | { name: "notebook"; id: string };
+export type Route = { name: "list" } | { name: "notebook"; id: string } | { name: "join" };
 
 export function parseRoute(pathname: string): Route {
+  if (new RegExp(`^${BASE}/join/?$`, "u").test(pathname)) return { name: "join" };
   const match = new RegExp(`^${BASE}/n/([^/]+)/?$`, "u").exec(pathname);
   if (match?.[1]) return { name: "notebook", id: decodeURIComponent(match[1]) };
   return { name: "list" };

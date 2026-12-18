@@ -62,6 +62,11 @@ export interface SharedWith {
   /** The email the owner typed, the class title, or the name given to an older link. */
   label: string;
   since: number;
+  /** Someone has opened the notebook from this share's emailed invitation (always true for "link"). */
+  joined: boolean;
+  /** The emailed invitation, while nobody has used it: "sending", "sent", "failed", "unknown" (may have gone), or null. */
+  invitation: "sending" | "sent" | "failed" | "unknown" | null;
+  invitation_expires_at: number | null;
 }
 
 /** A suggestion in the Share dialog: someone the owner shared with before, or who shared with them. */

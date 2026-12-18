@@ -191,7 +191,8 @@ describe("sharing", () => {
 
   it("the owner shares by pasted emails and a suggestion, and with a class", async () => {
     history.replaceState(null, "", "/notebook/n/nb-1");
-    let shared: Array<{ id: string; kind: string; label: string; since: number }> = [];
+    const person = (id: string, label: string) => ({ id, kind: "person", label, since: now, joined: false, invitation: "sent", invitation_expires_at: now + 30 * DAY });
+    let shared: Array<Record<string, unknown>> = [];
     const calls = mockApi({
       ...base,
       ...notebookRoutes,
@@ -201,10 +202,11 @@ describe("sharing", () => {
         json({ available: true, suggestions: [{ ref: "c:abc", label: "zach@gc.cuny.edu", detail: null }], classes: [{ id: "k1", title: "HIST 210", term: "Spring 2027", student_count: 24 }] }),
       "POST /notebook/api/notebooks/nb-1/shares": (init) => {
         const body = JSON.parse(String(init?.body)) as { classIds?: string[] };
-        if (body.classIds) shared = [...shared, { id: "s3", kind: "class", label: "HIST 210 (Spring 2027)", since: now }];
-        else shared = [{ id: "s1", kind: "person", label: "ana@hunter.cuny.edu", since: now }, { id: "s2", kind: "person", label: "zach@gc.cuny.edu", since: now }];
-        return json({ added: body.classIds ? 1 : 2, invalid: body.classIds ? [] : ["nope"], yourself: 0, full: 0, shared_with: shared });
+        if (body.classIds) shared = [...shared, { id: "s3", kind: "class", label: "HIST 210 (Spring 2027)", since: now, joined: false, invitation: null, invitation_expires_at: null }];
+        else shared = [person("s1", "ana@hunter.cuny.edu"), { ...person("s2", "zach@gc.cuny.edu"), joined: true, invitation: null }];
+        return json({ added: body.classIds ? 1 : 2, invalid: body.classIds ? [] : ["nope"], yourself: 0, full: 0, emailed: { sent: body.classIds ? 0 : 2, failed: 0, rate_limited: 0 }, shared_with: shared });
       },
+      "POST /notebook/api/notebooks/nb-1/shares/s1/resend": () => json({ shared_with: shared }),
     });
     render(<App />);
     await userEvent.click(await screen.findByRole("button", { name: "Share" }));
@@ -212,9 +214,14 @@ describe("sharing", () => {
     await userEvent.type(within(dialog).getByLabelText("Add people by CUNY email"), "ana@hunter.cuny.edu, nope, za");
     await userEvent.click(await within(dialog).findByRole("button", { name: "+ zach@gc.cuny.edu" }));
     await userEvent.click(within(dialog).getByRole("button", { name: "Share" }));
-    expect(await within(dialog).findByText(/Shared with 2 more people\. Not a CUNY email address: nope\./u)).toBeTruthy();
+    expect(await within(dialog).findByText(/Shared with 2 more people\. 2 invitation emails sent\. Not a CUNY email address: nope\./u)).toBeTruthy();
     expect(calls.find((c) => c.method === "POST")?.body).toEqual({ emails: "ana@hunter.cuny.edu, nope,", refs: ["c:abc"] });
     expect(within(dialog).getByRole("button", { name: "Remove ana@hunter.cuny.edu" })).toBeTruthy();
+    expect(within(dialog).getByText(/Invited · link works until/u)).toBeTruthy();
+    expect(within(dialog).getByText("Joined")).toBeTruthy();
+    expect(within(dialog).queryByRole("button", { name: "Resend invitation to zach@gc.cuny.edu" })).toBeNull();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Resend invitation to ana@hunter.cuny.edu" }));
+    expect(await within(dialog).findByText(/Sent the invitation to ana@hunter\.cuny\.edu again/u)).toBeTruthy();
 
     await userEvent.click(within(dialog).getByRole("button", { name: "Share with class" }));
     expect(await within(dialog).findByText(/Students who join the class later get it too/u)).toBeTruthy();
@@ -229,5 +236,31 @@ describe("sharing", () => {
     expect(await screen.findByText("Shared with you")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Leave" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: /^Share/u })).toBeNull();
+  });
+
+  it("an emailed invitation is used, its code leaves the address bar, and the notebook opens", async () => {
+    history.replaceState(null, "", `/notebook/join?code=${"c".repeat(43)}`);
+    const calls = mockApi({
+      ...base,
+      ...notebookRoutes,
+      "POST /notebook/api/invites/redeem": () => json({ notebook: notebook({ role: "member" }) }),
+      "GET /notebook/api/notebooks/nb-1": view({ role: "member", member_count: 1, owner_name: "Zach M" }),
+    });
+    render(<App />);
+    expect(await screen.findByText("Shared by Zach M")).toBeTruthy();
+    expect(location.pathname).toBe("/notebook/n/nb-1");
+    expect(location.search).toBe("");
+    expect(calls.find((c) => c.url.endsWith("/invites/redeem"))?.body).toEqual({ token: "c".repeat(43) });
+  });
+
+  it("a used or expired invitation says so", async () => {
+    history.replaceState(null, "", `/notebook/join?code=${"c".repeat(43)}`);
+    mockApi({
+      ...base,
+      "POST /notebook/api/invites/redeem": () => json({ error: { code: "invite_invalid", message: "This invitation has already been used, was withdrawn, or has expired. Ask the person who shared it to send it again.", request_id: "r" } }, 404),
+    });
+    render(<App />);
+    expect(await screen.findByText(/already been used/u)).toBeTruthy();
+    expect(location.search).toBe("");
   });
 });
