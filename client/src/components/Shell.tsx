@@ -1,10 +1,10 @@
 import { useEffect, useId, useState, type ReactNode } from "react";
-import logo from "../assets/cuny-ai-lab-logo.png";
 import { onSignInRequired } from "../api/client";
 import type { QuotaSnapshot } from "../api/endpoints";
 import { useApp } from "../lib/appContext";
 import { formatQuota } from "../lib/format";
 import { linkClick, listPath } from "../lib/route";
+import { Logo } from "./Logo";
 
 export function QuotaChip({ quota, failed }: { quota: QuotaSnapshot | null; failed: boolean }) {
   if (failed) return <p className="quota-chip quota-unknown">Allowance unavailable</p>;
@@ -43,7 +43,7 @@ export function Header({ quota, quotaFailed }: { quota: QuotaSnapshot | null; qu
     <header className="site-header">
       <div className="header-inner">
         <a className="brand" href={listPath()} onClick={linkClick(listPath())}>
-          <img src={logo} alt="CUNY AI Lab" width="214" height="48" />
+          <Logo />
           <span className="brand-name">
             CAIL Notebook <span className="beta-tag">Beta</span>
           </span>

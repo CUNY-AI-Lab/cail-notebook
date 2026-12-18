@@ -1,23 +1,5 @@
-import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
-
-const TEXT = [
-  "Factions arise from the unequal distribution of property.",
-  "Liberty is to faction what air is to fire, an aliment without which it instantly expires.",
-  "A republic extends the sphere and takes in a greater variety of parties and interests.",
-].join("\n\n");
-
-async function seriousViolations(page: Page) {
-  const { violations } = await new AxeBuilder({ page }).analyze();
-  return violations.filter((v) => v.impact === "serious" || v.impact === "critical").map((v) => `${v.id}: ${v.nodes.length}`);
-}
-
-async function newNotebook(page: Page, title: string) {
-  await page.goto("/notebook/");
-  await page.getByRole("textbox", { name: "New notebook" }).fill(title);
-  await page.getByRole("button", { name: "Create" }).click();
-  await expect(page.getByRole("heading", { level: 1, name: title })).toBeVisible();
-}
+import { newNotebook, seriousViolations, TEXT } from "./helpers";
 
 async function pasteSource(page: Page) {
   await page.getByRole("button", { name: "Add source" }).click();
@@ -48,7 +30,7 @@ test("add a text source, ask, follow a citation to the highlighted passage", asy
   expect(errors).toEqual([]);
 });
 
-test("the notebook list and a notebook have no serious axe violations", async ({ page }) => {
+test("the notebook list and a notebook have no serious axe violations @theme", async ({ page }) => {
   await page.goto("/notebook/");
   await expect(page.getByRole("heading", { level: 1, name: "Your notebooks" })).toBeVisible();
   expect(await seriousViolations(page)).toEqual([]);

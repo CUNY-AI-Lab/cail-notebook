@@ -95,5 +95,8 @@ the version tag, and reads the deployment back with `scripts/verify-release.mjs 
 GNU Affero General Public License v3.0 or later (`LICENSE`). © 2026 CUNY AI Lab.
 
 Third-party code shipped to the browser: pdf.js (Apache-2.0), mammoth (BSD-2-Clause), markdown-it
-(MIT), React (MIT). In the Worker: Mozilla Readability (Apache-2.0), linkedom (ISC), Hono (MIT), zod
+(MIT), React (MIT). Fonts, self-hosted from `client/src/assets/fonts/` (Latin and Latin Extended
+subsets from Fontsource): Atkinson Hyperlegible Next (Braille Institute) and Source Serif 4 (Adobe),
+both under the SIL Open Font License 1.1 (`OFL-atkinson.txt`, `OFL-source-serif.txt`). The CUNY AI Lab
+logos in `client/src/assets/logos/` are the Lab's own. In the Worker: Mozilla Readability (Apache-2.0), linkedom (ISC), Hono (MIT), zod
 (MIT).

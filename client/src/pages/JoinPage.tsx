@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { messageOf } from "../api/client";
 import { endpoints } from "../api/endpoints";
+import { Logo } from "../components/Logo";
 import { linkClick, listPath, navigate, notebookPath } from "../lib/route";
 
 /** The invitation code from the link (query, or fragment for links copied by hand). */
@@ -34,7 +35,8 @@ export function JoinPage() {
   }, []);
 
   return (
-    <div className="page">
+    <div className="page page-centred">
+      <Logo vertical />
       <h1>Joining a shared notebook</h1>
       {error ? (
         <>
