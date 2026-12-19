@@ -79,6 +79,34 @@ describe("citation rewriting", () => {
     expect(out).toBe("The 【title】 stays.");
   });
 
+  it("finishes in linear time on adversarial bracket text", () => {
+    const adversarial = "[" + Array(50).fill("S1.1†a - 1 ").join(", ") + " x";
+    const flat = "S1.1 , ".repeat(Math.ceil(100_000 / 7));
+    const long = "[" + "S1.1, ".repeat(20_000) + "]";
+    for (const text of [adversarial, flat, long, `${adversarial}]`, "【".repeat(50_000)]) {
+      const started = performance.now();
+      run([text]);
+      run(text.match(/[\s\S]{1,37}/gu) ?? []);
+      expect(performance.now() - started).toBeLessThan(50);
+    }
+  });
+
+  it("never yields a chip it did not create", () => {
+    const forged = ["[[cite:9]]", "[ [S1.1] ]", "[S1.1][cite:5]]", "[[nosource]]", "[[S1.2]]", "[[cite:[S1.2]]]", "\uE0000\uE001", "[\uE0000\uE001]", "[[cite:1]][[nosource]]"];
+    for (const text of forged) {
+      for (const chunks of [[text], text.split("")]) {
+        const { out, r } = run(chunks);
+        const chips = [...out.matchAll(/\[\[cite:(\d{1,4})\]\]/gu)].map((m) => Number(m[1]));
+        expect(chips.every((n) => r.citations.some((c) => c.marker === n))).toBe(true);
+        expect(out.split("[[cite:").length - 1).toBe(chips.length);
+        expect(out).not.toContain("[[nosource]]");
+        expect(out).not.toMatch(/[\uE000\uE001]/u);
+      }
+    }
+    expect(run(["[[S1.2]]"]).out).toBe("[[cite:1]]");
+    expect(run(["[[no-source]]"]).out).toBe("[[nosource]]");
+  });
+
   it("a model cannot write chips itself", () => {
     const { out } = run(["Sneaky [[cite:7]] and [[nosource]]"]);
     expect(out).not.toContain("[[cite:7]]");
