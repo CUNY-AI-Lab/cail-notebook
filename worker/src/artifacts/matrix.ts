@@ -7,6 +7,7 @@ import type { CitationTarget } from "../citations";
 import type { Env } from "../env";
 import { AppError, errorShape } from "../errors";
 import { chatOnce, modelControls, type CatalogRow } from "../gateway/client";
+import { jsonFormat, MATRIX_ROW_SCHEMA } from "../gateway/formats";
 import { embed } from "../gateway/embeddings";
 import { escapeText, passageBlock } from "../prompts/chat";
 import { matrixRowPrompt } from "../prompts/studio";
@@ -113,7 +114,7 @@ export async function matrixRow(input: RowInput): Promise<RowCells> {
   const user = `Source: S${source.n} ${escapeText(source.title)}${outline}\n\nPassages:\n${passageBlock(passages)}`;
   const reply = await chatOnce(
     input.env,
-    { model: input.model.id, temperature: 0.2, response_format: { type: "json_object" }, messages: [{ role: "system", content: matrixRowPrompt(input.columns, input.language) }, { role: "user", content: user }], ...modelControls(input.model, OUTPUT_TOKENS) },
+    { model: input.model.id, temperature: 0.2, response_format: jsonFormat(input.model, "table_row", MATRIX_ROW_SCHEMA), messages: [{ role: "system", content: matrixRowPrompt(input.columns, input.language) }, { role: "user", content: user }], ...modelControls(input.model, OUTPUT_TOKENS) },
     input.credential,
     input.signal,
     input.requestId,

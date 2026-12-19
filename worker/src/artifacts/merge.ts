@@ -7,6 +7,7 @@
 import type { StudyKind } from "../../../shared/types";
 import { AppError, errorShape } from "../errors";
 import { chatOnce, modelControls } from "../gateway/client";
+import { jsonFormat, REDUCE_SCHEMAS } from "../gateway/formats";
 import { escapeText } from "../prompts/chat";
 import { reducePrompt, type ReducedKind } from "../prompts/studio";
 import type { SourceForModel } from "../store/NotebookStore";
@@ -211,7 +212,7 @@ async function composed(input: StudioInput, kind: ReducedKind, bySource: Array<{
   try {
     const reply = await chatOnce(
       input.env,
-      { model: input.model.id, temperature: 0.2, response_format: { type: "json_object" }, messages: [{ role: "system", content: reducePrompt(kind, count, n, input.language, input.focus) }, { role: "user", content: user }], ...modelControls(input.model, 8_000) },
+      { model: input.model.id, temperature: 0.2, response_format: jsonFormat(input.model, `reduce_${kind}`, REDUCE_SCHEMAS[kind]), messages: [{ role: "system", content: reducePrompt(kind, count, n, input.language, input.focus) }, { role: "user", content: user }], ...modelControls(input.model, 8_000) },
       input.credential,
       input.signal,
       input.requestId,

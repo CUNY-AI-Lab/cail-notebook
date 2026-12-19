@@ -7,6 +7,7 @@ import { z } from "zod";
 import type { StudyKind } from "../../../shared/types";
 import { AppError } from "../errors";
 import { chatOnce, modelControls } from "../gateway/client";
+import { EVIDENCE_SCHEMAS, jsonFormat } from "../gateway/formats";
 import { escapeText, passageBlock } from "../prompts/chat";
 import { EVIDENCE_VERSION, evidencePrompt } from "../prompts/studio";
 import type { ContextPassage, EvidenceKey, SourceForModel } from "../store/NotebookStore";
@@ -226,7 +227,7 @@ export async function sourceEvidence(input: StudioInput, source: SourceForModel,
   const user = `Source: S${source.n} ${escapeText(source.title)}${outline}\n\nPassages:\n${passageBlock(passages)}`;
   const reply = await chatOnce(
     env,
-    { model: model.id, temperature: 0.2, response_format: { type: "json_object" }, messages: [{ role: "system", content: evidencePrompt(kind, candidatesPerSource(kind, sourceCount), input.language, input.focus) }, { role: "user", content: user }], ...modelControls(model, OUTPUT_TOKENS) },
+    { model: model.id, temperature: 0.2, response_format: jsonFormat(model, `evidence_${kind}`, EVIDENCE_SCHEMAS[kind]), messages: [{ role: "system", content: evidencePrompt(kind, candidatesPerSource(kind, sourceCount), input.language, input.focus) }, { role: "user", content: user }], ...modelControls(model, OUTPUT_TOKENS) },
     credential,
     signal,
     requestId,
@@ -255,7 +256,11 @@ export async function evidenceFor(input: StudioInput, source: SourceForModel, so
   return { evidence, cached: false };
 }
 
-/** Used for an estimate when the catalog gives no price: DeepSeek V4.1 Flash's, per million tokens. */
+/**
+ * Used for an estimate when the catalog row carries no price: DeepSeek V4.1 Flash's, per million
+ * tokens. cail-client's catalog snapshot keeps no prices today, so this is what the page shows; a
+ * dearer model's real cost can be several times higher (see docs/eval/study-aids.md).
+ */
 const FALLBACK_PRICE = { input: 0.3, output: 1.2 };
 /** What one evidence call writes, on average, in tokens (measured in the phase 7 harness; see docs/eval). */
 const EVIDENCE_OUTPUT_TOKENS = 1_500;

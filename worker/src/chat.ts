@@ -9,6 +9,7 @@ import { AppError, errorBody, errorShape } from "./errors";
 import { z } from "zod";
 import { readModelJson } from "./artifacts/json";
 import { chatOnce, chatStream, modelControls, type CatalogRow } from "./gateway/client";
+import { jsonFormat, PLAN_SCHEMA } from "./gateway/formats";
 import { MarkupGuard } from "./gateway/tool-markup";
 import { embed } from "./gateway/embeddings";
 import { estimateTokens } from "./passages";
@@ -355,7 +356,7 @@ async function gather(input: TurnInput, sources: SourceForModel[], history: Mess
         {
           model: model.id,
           temperature: 0,
-          response_format: { type: "json_object" },
+          response_format: jsonFormat(model, "plan", PLAN_SCHEMA),
           messages: [
             { role: "system", content: planPrompt(sources) },
             { role: "user", content: planRequest(conversationText(history), input.content, blocks.join("\n") || "None yet.", searched, outlines) },

@@ -13,6 +13,7 @@ import type { Env } from "../env";
 import { AppError, errorShape } from "../errors";
 import { fetchSource } from "../fetch-url";
 import { boundedJson, catalog, chatModels, chatOnce, correlation, firstAvailable, gatewayClient, modelControls, resolveChatModel } from "../gateway/client";
+import { jsonFormat, SECTION_SUMMARY_SCHEMA, SOURCE_SUMMARY_SCHEMA } from "../gateway/formats";
 import { EMBED_BATCH, embed } from "../gateway/embeddings";
 import { cleanTitle, json, readJson, viaStore, type JsonObject } from "../http";
 import type { Caller } from "../identity";
@@ -791,7 +792,7 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
       if (section) {
         const model = await resolveChatModel(c.env, undefined);
         try {
-          const reply = await chatOnce(c.env, { model: model.id, temperature: 0.2, response_format: { type: "json_object" }, messages: sectionSummaryMessages(section.title, section.heading, section.text), ...modelControls(model, 400) }, credential, signal, requestId);
+          const reply = await chatOnce(c.env, { model: model.id, temperature: 0.2, response_format: jsonFormat(model, "section_outline", SECTION_SUMMARY_SCHEMA), messages: sectionSummaryMessages(section.title, section.heading, section.text), ...modelControls(model, 400) }, credential, signal, requestId);
           const parsed = JSON.parse(reply.content.replace(/^```(?:json)?\s*|\s*```$/gu, "")) as { title?: unknown; summary?: unknown };
           if (typeof parsed.title === "string") title = parsed.title.replace(/\s+/gu, " ").trim().slice(0, 200) || null;
           if (typeof parsed.summary === "string") summary = wordsAtMost(parsed.summary, 80) || null;
@@ -812,7 +813,7 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
       let stated: { title: string | null; doi: string | null } = { title: null, doi: null };
       const model = await resolveChatModel(c.env, undefined);
       try {
-        const reply = await chatOnce(c.env, { model: model.id, temperature: 0.2, response_format: { type: "json_object" }, messages: sourceSummaryMessages(title, text, outlined), ...modelControls(model, 800) }, credential, signal, requestId);
+        const reply = await chatOnce(c.env, { model: model.id, temperature: 0.2, response_format: jsonFormat(model, "source_summary", SOURCE_SUMMARY_SCHEMA), messages: sourceSummaryMessages(title, text, outlined), ...modelControls(model, 800) }, credential, signal, requestId);
         const parsed = JSON.parse(reply.content.replace(/^```(?:json)?\s*|\s*```$/gu, "")) as { summary?: unknown; topics?: unknown; questions?: unknown; authors?: unknown; year?: unknown; title?: unknown; doi?: unknown };
         details = bibliographic(parsed.authors, parsed.year) ?? details;
         stated = { title: typeof parsed.title === "string" ? statedTitle(parsed.title) : null, doi: typeof parsed.doi === "string" ? cleanDoi(parsed.doi) : null };
