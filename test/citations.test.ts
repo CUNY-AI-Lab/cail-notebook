@@ -37,6 +37,48 @@ describe("citation rewriting", () => {
     expect(out).toBe("A [[cite:1]][[cite:2]]. The sources do not say [[nosource]].");
   });
 
+  // gpt-oss-120b writes its own citation brackets (release harness, docs/eval/release-2026-12-19.md):
+  // 【S1.6】, sometimes with a †line range, and fullwidth square brackets appear too.
+  it("accepts lenticular and fullwidth brackets, with or without a dagger suffix", () => {
+    const { out, r } = run(["Removing causes【S1.2】. Controlling effects【S1.3†L4-L9】 and ［S2.10］【S1.2†L4-9】. None 【no-source】."]);
+    expect(out).toBe("Removing causes[[cite:1]]. Controlling effects[[cite:2]] and [[cite:3]][[cite:1]]. None [[nosource]].");
+    expect(r.citations.map((c) => c.id)).toEqual(["S1.2", "S1.3", "S2.10"]);
+  });
+
+  it("holds back a lenticular marker split across chunks", () => {
+    const { out } = run(["Faction 【S", "1.2†L", "3-L5】 and 【S1.3, ", "S2.10】."]);
+    expect(out).toBe("Faction [[cite:1]] and [[cite:2]][[cite:3]].");
+  });
+
+  it("reads a zero-width space, a footnote caret and a range of passages inside the brackets", () => {
+    const wide = new Map(["S1.2", "S1.3", "S1.4", "S1.5", "S2.10"].map((id) => [id, target(id)]));
+    const r = new CitationRewriter(wide);
+    const out = r.push("One [\u200bS1.2\u200b]. Two [^S2.10]. Span [S1.3‑S1.5]. Short 【S1.2‑3】.") + r.flush();
+    expect(out).toBe("One [[cite:1]]. Two [[cite:2]]. Span [[cite:3]][[cite:4]][[cite:5]]. Short [[cite:1]][[cite:3]].");
+    expect(r.dropped).toBe(0);
+  });
+
+  it("a range keeps the passages supplied and drops none of the rest as invented", () => {
+    const { out, r } = run(["Wide [S1.2–S1.9]."]);
+    expect(out).toBe("Wide [[cite:1]][[cite:2]].");
+    expect(r.dropped).toBe(0);
+  });
+
+  it("accepts IDs in parentheses and a no-source marker with any dash", () => {
+    const { out } = run(["Ten thousand square miles (S1.2). Two (S1.3; S2.10). Not said [no‑source]."]);
+    expect(out).toBe("Ten thousand square miles [[cite:1]]. Two [[cite:2]][[cite:3]]. Not said [[nosource]].");
+  });
+
+  it("leaves ordinary parentheses alone, and does not read (no source) as a marker", () => {
+    const { out } = run(["Madison (1787) wrote (see S1) with (no source) given."]);
+    expect(out).toBe("Madison (1787) wrote (see S1) with (no source) given.");
+  });
+
+  it("leaves other lenticular brackets alone", () => {
+    const { out } = run(["The 【title】 stays."]);
+    expect(out).toBe("The 【title】 stays.");
+  });
+
   it("a model cannot write chips itself", () => {
     const { out } = run(["Sneaky [[cite:7]] and [[nosource]]"]);
     expect(out).not.toContain("[[cite:7]]");
