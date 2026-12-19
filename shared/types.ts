@@ -169,6 +169,25 @@ export interface Artifact {
   focus?: string | null;
 }
 
+/** One passage found by "Find in sources": a snippet with the matched words' offsets in it. */
+export interface FindHit {
+  source_id: string;
+  source_n: number;
+  source_title: string;
+  seq: number;
+  page: string | null;
+  snippet: string;
+  marks: Array<[number, number]>;
+}
+
+export interface FindResult {
+  hits: FindHit[];
+  /** Passages that matched, beyond the ones returned. */
+  total: number;
+  /** "all": every word matched; "any": no passage had them all, so passages with any of them. */
+  matched: "all" | "any";
+}
+
 export interface TextWindow {
   source_id: string;
   page_count: number;

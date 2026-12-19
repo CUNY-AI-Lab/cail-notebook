@@ -8,6 +8,59 @@ import { windowAround } from "../lib/sourceWindows";
 import { useNotebook, type ViewerTarget } from "../pages/notebookContext";
 import { OriginalPage } from "./OriginalPage";
 import { Skeleton } from "../components/Skeleton";
+import { askText, readSelection, selectionNote, type ReaderSelection } from "./selection";
+
+const NEED_SELECTION = "Select some text in the source first";
+
+/** "Ask about selection" and "Add selection to a note": enabled while text in the reader is selected. */
+function SelectionTools({ textRef, view, sourceN }: { textRef: RefObject<HTMLDivElement | null>; view: TextWindow; sourceN: number }) {
+  const { notebookId, draftQuestion, setNotes } = useNotebook();
+  const [selection, setSelection] = useState<ReaderSelection | null>(null);
+  const [status, setStatus] = useState("");
+  // The last selection, kept while a button takes focus (which can clear the selection on some browsers).
+  const last = useRef<ReaderSelection | null>(null);
+  useEffect(() => {
+    const update = () => {
+      const root = textRef.current;
+      const found = root ? readSelection(root, view) : null;
+      setSelection(found);
+      if (found) last.current = found;
+      else if (!root?.ownerDocument.activeElement?.closest(".selection-tools")) last.current = null;
+    };
+    update();
+    document.addEventListener("selectionchange", update);
+    return () => document.removeEventListener("selectionchange", update);
+  }, [textRef, view]);
+  const current = selection ?? last.current;
+  const ask = () => {
+    if (!current) return;
+    draftQuestion(askText(current.text));
+  };
+  const note = async () => {
+    if (!current) return;
+    try {
+      const { note: made } = await endpoints.createNote(notebookId, selectionNote(current.text, sourceN, current.seq));
+      setNotes((notes) => [made, ...notes]);
+      setStatus("Added to notes");
+    } catch (e) {
+      setStatus(`Could not add the note: ${messageOf(e)}`);
+    }
+  };
+  const disabled = !current;
+  return (
+    <div className="selection-tools">
+      <button type="button" className="button secondary small" aria-disabled={disabled} title={disabled ? NEED_SELECTION : undefined} onClick={() => !disabled && ask()}>
+        Ask about selection
+      </button>
+      <button type="button" className="button secondary small" aria-disabled={disabled} title={disabled ? NEED_SELECTION : undefined} onClick={() => !disabled && void note()}>
+        Add selection to a note
+      </button>
+      <span className="sr-only" role="status" aria-live="polite">
+        {status}
+      </span>
+    </div>
+  );
+}
 
 export interface PageSlice {
   index: number;
@@ -45,6 +98,7 @@ function SourceReader({ target }: { target: ViewerTarget }) {
   const [loading, setLoading] = useState(true);
   const [original, setOriginal] = useState<number | null>(null);
   const markRef = useRef<HTMLElement | null>(null);
+  const textRef = useRef<HTMLDivElement | null>(null);
   const scrolled = useRef(false);
   // The source shown before this target: moving within one source scrolls smoothly.
   const shown = useRef<string | null>(null);
@@ -102,11 +156,11 @@ function SourceReader({ target }: { target: ViewerTarget }) {
     );
   else
     content = (
-      <div className="viewer-text" aria-busy={loading}>
+      <div ref={textRef} className="viewer-text" aria-busy={loading}>
         {pages.map((page) => (
           <section key={page.index} className="viewer-page" aria-label={page.label || undefined}>
             {page.label ? <h3 className="viewer-page-label">{page.label}</h3> : null}
-            <div className="viewer-page-text">
+            <div className="viewer-page-text" data-start={view.pages.find((p) => p.index === page.index)?.start ?? 0}>
               {page.pieces.map((piece, i) =>
                 piece.mark ? (
                   <mark
@@ -155,6 +209,7 @@ function SourceReader({ target }: { target: ViewerTarget }) {
           ) : null}
         </div>
       </div>
+      {original === null && view && source ? <SelectionTools textRef={textRef} view={view} sourceN={source.n} /> : null}
       {original !== null && canShowOriginal ? (
         <OriginalPage notebookId={notebookId} sourceId={target.sourceId} pageIndex={original} pageLabel={citedPage?.label ?? null} />
       ) : (

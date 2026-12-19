@@ -266,11 +266,24 @@ export function NotebookView({ id }: { id: string }) {
 
   // Set below, once the layout helpers exist; read through a ref so the context stays stable.
   const showPaneRef = useRef<(pane: Tab) => void>(() => undefined);
+  // The question box registers how to fill it; the reader's "Ask about selection" uses it.
+  const composerRef = useRef<((text: string) => void) | null>(null);
+  const narrowRef = useRef(narrow);
+  narrowRef.current = narrow;
 
   const state = useMemo<NotebookState>(
     () => ({
       notebookId: id,
       showPane: (pane) => showPaneRef.current(pane),
+      draftQuestion: (text) => {
+        // On a phone the reader is a sheet over the conversation: it closes so the question box shows.
+        if (narrowRef.current) setViewer(null);
+        showPaneRef.current("conversation");
+        requestAnimationFrame(() => composerRef.current?.(text));
+      },
+      setComposer: (fill) => {
+        composerRef.current = fill;
+      },
       loaded,
       sources,
       updateSource,

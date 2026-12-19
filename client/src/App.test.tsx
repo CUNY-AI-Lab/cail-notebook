@@ -742,3 +742,120 @@ describe("first open: starters, the owner's description and how the notebook ans
     expect(await screen.findByText("Start with S1.")).toBeTruthy();
   });
 });
+
+describe("find in sources and the reader's selection", () => {
+  const text = "Before the passage. The river flooded in 1903. After it.";
+  const routes = {
+    ...base,
+    "GET /notebook/api/notebooks/nb-1": () => json({ notebook: notebook(), sources: [source(), source({ id: "src-2", n: 2, title: "Jones 2020", included: false })], threads: [] }),
+    "GET /notebook/api/notebooks/nb-1/notes": () => json({ notes: [] }),
+    "GET /notebook/api/notebooks/nb-1/artifacts": () => json({ artifacts: [] }),
+    "GET /notebook/api/notebooks/nb-1/find": () =>
+      json({
+        hits: [
+          { source_id: "src-1", source_n: 1, source_title: "Smith 2019", seq: 4, page: "7", snippet: "The river flooded in 1903.", marks: [[10, 17]] },
+          { source_id: "src-2", source_n: 2, source_title: "Jones 2020", seq: 2, page: null, snippet: "Another flooded valley.", marks: [[8, 15]] },
+        ],
+        total: 2,
+        matched: "all",
+      }),
+    "GET /notebook/api/notebooks/nb-1/sources/src-1/text": () =>
+      json({ source_id: "src-1", page_count: 12, from: 5, to: 7, pages: [{ index: 6, label: "7", start: 100, end: 160 }], offset: 100, text, passages: [{ seq: 3, start: 100, end: 120 }, { seq: 4, start: 120, end: 146 }, { seq: 5, start: 146, end: 160 }] }),
+  };
+  beforeEach(() => {
+    localStorage.clear();
+    history.replaceState(null, "", "/notebook/n/nb-1");
+  });
+
+  it("finds after typing stops, shows grouped results with the words marked, and Escape brings the list and focus back", async () => {
+    const calls = mockApi(routes);
+    render(<App />);
+    const search = await screen.findByRole("search", { name: "Find in sources" });
+    const field = within(search).getByRole("searchbox", { name: "Find in sources" });
+    expect(within(search).getByText("Finds exact words.")).toBeTruthy();
+    await userEvent.type(field, "flooded");
+    await waitFor(() => expect(screen.getByRole("heading", { name: "S1 · Smith 2019" })).toBeTruthy());
+    // One request, after typing stopped.
+    expect(calls.filter((c) => c.url.includes("/find?")).map((c) => c.url)).toEqual(["/notebook/api/notebooks/nb-1/find?q=flooded"]);
+    expect(screen.getByRole("heading", { name: "S2 · Jones 2020" })).toBeTruthy();
+    expect(screen.getAllByText("2 passages in 2 sources").length).toBeGreaterThan(0);
+    const hit = screen.getByRole("button", { name: /Page 7 The river flooded in 1903\./u });
+    expect(hit.querySelector("mark")?.textContent).toBe("flooded");
+    expect(screen.queryByRole("list", { name: "Sources" })).toBeNull();
+    await userEvent.keyboard("{Escape}");
+    expect(screen.getByRole("list", { name: "Sources" })).toBeTruthy();
+    expect(document.activeElement).toBe(field);
+    expect((field as HTMLInputElement).value).toBe("");
+  });
+
+  it("a hit opens the reader at its passage", async () => {
+    const calls = mockApi(routes);
+    render(<App />);
+    const field = await screen.findByRole("searchbox", { name: "Find in sources" });
+    await userEvent.type(field, "flooded{Enter}");
+    await userEvent.click(await screen.findByRole("button", { name: /Page 7 The river flooded/u }));
+    const reader = await screen.findByRole("complementary", { name: "Source reader" });
+    expect((await within(reader).findByText("The river flooded in 1903.")).closest("mark")).toBeTruthy();
+    expect(calls.some((c) => c.url.endsWith("/sources/src-1/text?around=4"))).toBe(true);
+  });
+
+  it("the selection buttons wait for a selection in the source; a note gets the passage ID, and Ask fills the question box", async () => {
+    const calls = mockApi({
+      ...routes,
+      "POST /notebook/api/notebooks/nb-1/notes": (init) => {
+        const body = JSON.parse(String(init?.body));
+        return json({ note: { id: "n-1", title: body.title, body: body.body, created_at: now, updated_at: now, mine: true } });
+      },
+    });
+    render(<App />);
+    await userEvent.type(await screen.findByRole("searchbox", { name: "Find in sources" }), "flooded{Enter}");
+    await userEvent.click(await screen.findByRole("button", { name: /Page 7 The river flooded/u }));
+    const reader = await screen.findByRole("complementary", { name: "Source reader" });
+    const ask = await within(reader).findByRole("button", { name: "Ask about selection" });
+    const add = within(reader).getByRole("button", { name: "Add selection to a note" });
+    expect(ask.getAttribute("aria-disabled")).toBe("true");
+    expect(add.getAttribute("title")).toBe("Select some text in the source first");
+    await userEvent.click(add);
+    expect(calls.some((c) => c.method === "POST")).toBe(false);
+
+    // Select "After it." (passage 5) in the reader's text.
+    const after = within(reader).getByText(/After it\./u);
+    const node = [...after.childNodes].find((n) => n.nodeType === Node.TEXT_NODE && n.textContent?.includes("After"))!;
+    const range = document.createRange();
+    range.setStart(node, node.textContent!.indexOf("After"));
+    range.setEnd(node, node.textContent!.indexOf("After") + "After it.".length);
+    document.getSelection()!.removeAllRanges();
+    document.getSelection()!.addRange(range);
+    document.dispatchEvent(new Event("selectionchange"));
+    await waitFor(() => expect(add.getAttribute("aria-disabled")).toBe("false"));
+    await userEvent.click(add);
+    await waitFor(() => expect(calls.find((c) => c.method === "POST")?.body).toEqual({ title: "After it.", body: "> After it.\n\n[S1.5]" }));
+    expect(await within(reader).findByText("Added to notes")).toBeTruthy();
+
+    await userEvent.click(ask);
+    const box = await screen.findByRole("textbox", { name: "Your question" });
+    await waitFor(() => expect((box as HTMLTextAreaElement).value).toBe("> After it.\n\n"));
+    expect(document.activeElement).toBe(box);
+  });
+});
+
+describe("Go to… offers to find what matches no command", () => {
+  it("runs the find in the sources pane", async () => {
+    history.replaceState(null, "", "/notebook/n/nb-1");
+    const calls = mockApi({
+      ...base,
+      "GET /notebook/api/notebooks/nb-1": () => json({ notebook: notebook(), sources: [source()], threads: [] }),
+      "GET /notebook/api/notebooks/nb-1/notes": () => json({ notes: [] }),
+      "GET /notebook/api/notebooks/nb-1/artifacts": () => json({ artifacts: [] }),
+      "GET /notebook/api/notebooks/nb-1/find": () => json({ hits: [], total: 0, matched: "any" }),
+    });
+    render(<App />);
+    await screen.findByRole("searchbox", { name: "Find in sources" });
+    await userEvent.click(screen.getByRole("button", { name: /Go to…/u }));
+    await userEvent.type(screen.getByRole("combobox", { name: "Go to a notebook, a source or an action" }), "zebra crossing");
+    await userEvent.click(await screen.findByRole("option", { name: /Find “zebra crossing” in sources/u }));
+    await waitFor(() => expect(calls.some((c) => c.url.endsWith("/find?q=zebra%20crossing"))).toBe(true));
+    expect(await screen.findByText("Nothing found")).toBeTruthy();
+    expect((screen.getByRole("searchbox", { name: "Find in sources" }) as HTMLInputElement).value).toBe("zebra crossing");
+  });
+});

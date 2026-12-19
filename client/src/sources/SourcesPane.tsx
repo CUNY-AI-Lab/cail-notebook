@@ -8,7 +8,8 @@ import { animate, EASE_IN, pulse } from "../lib/motion";
 import { useFlipList } from "../lib/useFlipList";
 import { useNotebook } from "../pages/notebookContext";
 import type { Upload } from "./uploads";
-import { useCommands } from "../lib/commands";
+import { useCommands, useQueryCommands } from "../lib/commands";
+import { FindInSources } from "./FindInSources";
 import { Skeleton } from "../components/Skeleton";
 
 const KIND_LABEL: Record<SourceKind, string> = { pdf: "PDF", docx: "Word", text: "Text", url: "Web page", transcript: "Transcript" };
@@ -269,11 +270,21 @@ function UploadItem({ upload }: { upload: Upload }) {
 }
 
 export function SourcesPane({ collapse }: { collapse?: ReactNode }) {
-  const { sources, addSource, uploads, loaded, openViewer, ticks, canAdd, ticksDiffer, resetTicks } = useNotebook();
+  const { sources, addSource, uploads, loaded, openViewer, ticks, canAdd, ticksDiffer, resetTicks, showPane } = useNotebook();
   useCommands("sources", () =>
     sources
       .filter((s) => s.status === "ready")
       .map((s) => ({ id: `source:${s.id}`, label: `S${s.n} · ${s.title}`, group: "Source" as const, icon: "sources" as const, run: () => openViewer({ sourceId: s.id }) })),
+  );
+  const [finding, setFinding] = useState(false);
+  const [findRequest, setFindRequest] = useState<{ query: string; at: number } | null>(null);
+  useQueryCommands("find", (query) =>
+    sources.some((s) => s.status === "ready")
+      ? [{ id: "find", label: `Find “${query}” in sources`, group: "Action" as const, icon: "search" as const, run: () => {
+          showPane("sources");
+          setFindRequest({ query, at: Date.now() });
+        } }]
+      : [],
   );
   const list = useRef<HTMLUListElement>(null);
   const included = sources.filter((s) => ticks.has(s.id) && s.status === "ready").length;
@@ -316,7 +327,8 @@ export function SourcesPane({ collapse }: { collapse?: ReactNode }) {
         </p>
       ) : null}
       {loaded && indexing ? <p className="pane-note">Indexing continues while this page is open.</p> : null}
-      {sources.length || uploads.length ? (
+      {loaded && sources.some((s) => s.status === "ready") ? <FindInSources onActive={setFinding} request={findRequest} /> : null}
+      {!finding && (sources.length || uploads.length) ? (
         <ul ref={list} className="source-list" aria-labelledby="sources-heading">
           {sources.map((source) => (
             <SourceItem key={source.id} source={source} />

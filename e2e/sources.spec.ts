@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { newNotebook, seriousViolations, TEXT } from "./helpers";
+import { newNotebook, overflowsSideways, pasteSource, seriousViolations, TEXT } from "./helpers";
 
 const file = (name: string, body: string) => ({ name, mimeType: "text/plain", buffer: Buffer.from(body) });
 
@@ -72,4 +72,25 @@ test("a source's menu: rename in place, remove with Undo; the open menu has no s
   await page.getByRole("button", { name: "Undo" }).click();
   await expect(page.getByRole("button", { name: "Open S1: Madison on faction" })).toBeVisible();
   expect(deletes).toEqual([]);
+});
+
+test("find in sources: a word finds its passage, the hit opens the reader marked there; no serious axe violations; reflows at 320px", async ({ page }) => {
+  await newNotebook(page, `Find ${Date.now()}`);
+  await pasteSource(page);
+  const search = page.getByRole("search", { name: "Find in sources" });
+  await search.getByRole("searchbox", { name: "Find in sources" }).fill("aliment");
+  const hit = page.getByRole("button", { name: /aliment without which/u });
+  await expect(hit).toBeVisible();
+  await expect(hit.locator("mark")).toHaveText("aliment");
+  await expect(page.getByText("1 passage in 1 source", { exact: true })).toBeVisible();
+  expect(await seriousViolations(page)).toEqual([]);
+  await hit.click();
+  const reader = page.getByRole("complementary", { name: "Source reader" });
+  await expect(reader.locator("mark.cited-passage")).toContainText("aliment without which");
+  await page.keyboard.press("Escape");
+  await page.setViewportSize({ width: 320, height: 640 });
+  await expect(page.getByRole("tab", { name: "Sources" })).toBeVisible();
+  await page.getByRole("tab", { name: "Sources" }).click();
+  await expect(page.getByRole("searchbox", { name: "Find in sources" })).toBeVisible();
+  expect(await overflowsSideways(page)).toBe(false);
 });

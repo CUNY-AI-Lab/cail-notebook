@@ -2,9 +2,10 @@
 // built only in store/address.ts. This class makes no network calls: the Worker embeds and calls
 // models, and hands this object text, vectors and results.
 import { DurableObject } from "cloudflare:workers";
-import type { Artifact, ArtifactKind, Citation, JobState, Message, Note, SourceKind, SourceSummary, TextWindow, Thread } from "../../../shared/types";
+import type { Artifact, ArtifactKind, Citation, FindHit, FindResult, JobState, Message, Note, SourceKind, SourceSummary, TextWindow, Thread } from "../../../shared/types";
 import { estimateTokens, normalise, pageAt, splitPassages, type PageRange } from "../passages";
-import { DIMENSIONS, ftsQuery, fuse, normalised, topRows } from "./search";
+import { DIMENSIONS, ftsQuery, fuse, normalised, queryTerms, topRows } from "./search";
+import { snippetFor } from "./find";
 import { MIGRATIONS, SCHEMA_VERSION } from "./schema";
 
 /** Source text is stored in chunks: a SQLite row in a Durable Object holds at most 2 MB. */
@@ -490,6 +491,44 @@ export class NotebookStore extends DurableObject {
   }
 
   /** Hybrid search: int8 vector scan plus FTS5 BM25, fused by reciprocal rank. */
+  /**
+   * "Find in sources": exact words, no model. Every source that has not failed (or `sourceIds`),
+   * whatever is ticked. Passages with all the words; when none has them all, passages with any.
+   */
+  async find(request: { query: string; sourceIds?: string[]; limit?: number }): Promise<FindResult> {
+    const terms = queryTerms(request.query);
+    if (!terms.length) return { hits: [], total: 0, matched: "all" };
+    const limit = Math.max(1, Math.min(200, request.limit ?? 50));
+    const scope = request.sourceIds ? JSON.stringify(request.sourceIds) : null;
+    for (const matched of terms.length > 1 ? (["all", "any"] as const) : (["all"] as const)) {
+      const rows = this.sql
+        .exec(
+          `SELECT p.source_id, p.seq, p.page_label, p.start_char, p.end_char, s.n, s.title FROM passages_fts f
+             JOIN passages p ON p.id = f.rowid JOIN sources s ON s.id = p.source_id
+           WHERE passages_fts MATCH ? AND s.status != 'failed' AND (? IS NULL OR s.id IN (SELECT value FROM json_each(?)))
+           ORDER BY s.n, p.seq`,
+          ftsQuery(request.query, 32, matched === "all" ? "AND" : "OR"),
+          scope,
+          scope,
+        )
+        .toArray();
+      if (!rows.length && matched === "all" && terms.length > 1) continue;
+      const hits: FindHit[] = rows.slice(0, limit).map((row) => {
+        const text = this.text(String(row.source_id)).slice(Number(row.start_char), Number(row.end_char));
+        return {
+          source_id: String(row.source_id),
+          source_n: Number(row.n),
+          source_title: String(row.title),
+          seq: Number(row.seq),
+          page: row.page_label === null ? null : String(row.page_label),
+          ...snippetFor(text, terms),
+        };
+      });
+      return { hits, total: rows.length, matched };
+    }
+    return { hits: [], total: 0, matched: "any" };
+  }
+
   async search(request: { query: string; vector: number[] | null; sourceIds?: string[]; k?: number }): Promise<{ hits: Hit[]; vector_used: boolean }> {
     const allowed = this.allowedSources(request.sourceIds);
     if (allowed.size === 0) return { hits: [], vector_used: false };

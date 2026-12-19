@@ -259,7 +259,7 @@ function EmptyState({ onStarter }: { onStarter: (text: string) => void }) {
 }
 
 export function ConversationPane({ initialThreads }: { initialThreads: Thread[] }) {
-  const { notebookId, sources, openViewer, touched, showPane, sourceScope, ticks, settings, openAnswering } = useNotebook();
+  const { notebookId, sources, openViewer, touched, showPane, sourceScope, ticks, settings, openAnswering, setComposer } = useNotebook();
   const { model, refreshQuota } = useApp();
   const [threads, setThreads] = useState<Thread[]>(initialThreads);
   const [threadId, setThreadId] = useState<string | null>(initialThreads[0]?.id ?? null);
@@ -434,6 +434,19 @@ export function ConversationPane({ initialThreads }: { initialThreads: Thread[] 
     setQuestion(text);
     box.current?.focus();
   };
+
+  // "Ask about selection" in the reader fills the box (keeping anything typed after the quote).
+  useEffect(() => {
+    setComposer((text) => {
+      setQuestion((q) => (q.trim() ? `${text}${q}` : text));
+      const el = box.current;
+      if (el) {
+        el.focus();
+        requestAnimationFrame(() => el.setSelectionRange(el.value.length, el.value.length));
+      }
+    });
+    return () => setComposer(null);
+  }, [setComposer]);
 
   const questionOf = (index: number) => {
     for (let i = index - 1; i >= 0; i--) if (messages[i]?.role === "user") return messages[i]?.content;

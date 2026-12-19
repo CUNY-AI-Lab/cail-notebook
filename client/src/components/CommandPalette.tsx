@@ -3,7 +3,7 @@
 // the same, so the shortcut never has to be known. Commands come from lib/commands.
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
 import { endpoints } from "../api/endpoints";
-import { collectCommands, commandsVersion, filterCommands, subscribeCommands, type Command } from "../lib/commands";
+import { collectCommands, collectQueryCommands, commandsVersion, filterCommands, subscribeCommands, type Command } from "../lib/commands";
 import { cachedNotebooks, rememberNotebooks } from "../lib/notebookCache";
 import { navigate, notebookPath, parseRoute } from "../lib/route";
 import { Icon } from "./Icon";
@@ -87,7 +87,10 @@ export function CommandPalette() {
   const live = useSyncExternalStore(subscribeCommands, commandsVersion);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const commands = useMemo<Command[]>(() => (open ? [...collectCommands(), ...notebookCommands()] : []), [open, live, version]);
-  const shown = useMemo(() => filterCommands(commands, query).slice(0, MAX), [commands, query]);
+  const shown = useMemo(() => {
+    const matched = filterCommands(commands, query).slice(0, MAX);
+    return matched.length || !open ? matched : collectQueryCommands(query);
+  }, [commands, query, open]);
   const current = Math.min(at, Math.max(0, shown.length - 1));
 
   useEffect(() => {

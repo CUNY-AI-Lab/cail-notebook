@@ -497,6 +497,17 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
     return json({ source: await viaStore(stub.updateSource(sourceId(c), patch, access.viewer)) });
   });
 
+  // Exact words across the sources, no model call. Does not move the retention clock.
+  api.get("/notebooks/:id/find", async (c) => {
+    const started = Date.now();
+    const { stub } = await owned(c);
+    const q = (c.req.query("q") ?? "").trim();
+    if (q.length < 1 || q.length > 200) throw new AppError("invalid_request", "Type between 1 and 200 characters to find.", 400);
+    const result = await viaStore(stub.find({ query: q }));
+    logger(c.env).emit("notebook.find", { request_id: c.get("requestId"), duration_ms: Date.now() - started, error_type: `h${result.total}_a${result.matched === "all" ? 1 : 0}` });
+    return json(result);
+  });
+
   // Writes the summary, topics and suggested questions again (sources added before questions existed
   // have none). The page drives the job with the same step loop as indexing.
   api.post("/notebooks/:id/sources/:sid/resummarise", async (c) => {

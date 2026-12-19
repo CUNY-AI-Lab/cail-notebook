@@ -626,3 +626,18 @@ p.uncited { box-shadow: inset 2px 0 0 var(--surface-3); padding-left: var(--s2);
 .answering-read { display: grid; gap: var(--s2); }
 .answering-read h3 { font: var(--w-bold) var(--t-md) / var(--lh-head) var(--sans); }
 .answering-read .owner-text { white-space: pre-wrap; overflow-wrap: anywhere; padding: var(--s3); border-radius: var(--r-control); background: var(--surface-1); }
+
+/* Find in sources: a field the height of the Add source button; results as quiet rows. */
+.find { display: grid; gap: var(--s1); }
+.find input { min-height: var(--control-h-sm); font-size: var(--t-sm); }
+.find-help { margin: 0; }
+.find-summary { margin: 0; }
+.find-results { display: grid; gap: var(--s2); }
+.find-source { font: var(--w-bold) var(--t-sm) / var(--lh-head) var(--sans); color: var(--ink); margin: var(--s2) 0 0; }
+.find-hits { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s1); }
+.find-hit { display: grid; gap: var(--s1); width: 100%; min-height: 24px; text-align: left; padding: var(--s2); border: 0; border-radius: var(--r-md); background: var(--surface-2); color: var(--ink); font: inherit; font-size: var(--t-sm); line-height: var(--lh-body); cursor: pointer; transition: background-color var(--d-fast); }
+.find-hit:hover { background: var(--surface-3); }
+.find-page { color: var(--ink-2); font-weight: var(--w-bold); }
+.find-snippet mark { background: var(--mark); color: inherit; border-radius: 2px; }
+/* The reader's selection buttons, under its page tools. */
+.selection-tools { display: flex; gap: var(--s2); flex-wrap: wrap; }

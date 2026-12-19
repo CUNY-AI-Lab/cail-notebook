@@ -47,11 +47,8 @@ export function topRows(matrix: Int8Array, dims: number, query: Float32Array, al
   return best.sort((a, b) => b.score - a.score);
 }
 
-/**
- * An FTS5 MATCH expression from free text: each word becomes a quoted string term, joined by OR,
- * so nothing a person types can act as FTS syntax. Null when the text has no words.
- */
-export function ftsQuery(text: string, maxTerms = 32): string | null {
+/** The words of a query as FTS terms: lower case, apostrophes dropped, each once. */
+export function queryTerms(text: string, maxTerms = 32): string[] {
   const words = text.normalize("NFKC").match(/[\p{L}\p{N}][\p{L}\p{N}\p{M}'’]*/gu) ?? [];
   const seen = new Set<string>();
   const terms: string[] = [];
@@ -59,10 +56,19 @@ export function ftsQuery(text: string, maxTerms = 32): string | null {
     const term = word.toLowerCase().replace(/['’]/gu, "");
     if (!term || seen.has(term)) continue;
     seen.add(term);
-    terms.push(`"${term.replaceAll('"', '""')}"`);
+    terms.push(term);
     if (terms.length >= maxTerms) break;
   }
-  return terms.length ? terms.join(" OR ") : null;
+  return terms;
+}
+
+/**
+ * An FTS5 MATCH expression from free text: each word becomes a quoted string term, joined by OR (or
+ * AND), so nothing a person types can act as FTS syntax. Null when the text has no words.
+ */
+export function ftsQuery(text: string, maxTerms = 32, joiner: "OR" | "AND" = "OR"): string | null {
+  const terms = queryTerms(text, maxTerms);
+  return terms.length ? terms.map((t) => `"${t.replaceAll('"', '""')}"`).join(` ${joiner} `) : null;
 }
 
 /** Reciprocal-rank fusion of ranked ID lists. Returns IDs best first. */

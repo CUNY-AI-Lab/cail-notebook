@@ -62,6 +62,30 @@ export function collectCommands(): Command[] {
   return out;
 }
 
+/**
+ * Commands made from what was typed, offered only when nothing else matches (such as "Find “…” in
+ * sources"). One per part of the screen, by name, like the providers above.
+ */
+type QueryProvider = (query: string) => Command[];
+const queryProviders = new Map<string, { owner: object; provide: QueryProvider }>();
+
+export function useQueryCommands(name: string, provide: QueryProvider): void {
+  const owner = useRef({}).current;
+  queryProviders.set(name, { owner, provide });
+  useEffect(
+    () => () => {
+      if (queryProviders.get(name)?.owner === owner) queryProviders.delete(name);
+    },
+    [name, owner],
+  );
+}
+
+export function collectQueryCommands(query: string): Command[] {
+  const text = query.trim();
+  if (text.length < 2) return [];
+  return [...queryProviders.values()].flatMap((p) => p.provide(text));
+}
+
 /** Commands whose label (or kind) contains every word typed, in any order. */
 export function filterCommands(commands: Command[], query: string): Command[] {
   const words = query.toLowerCase().split(/\s+/u).filter(Boolean);

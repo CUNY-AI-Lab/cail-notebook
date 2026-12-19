@@ -64,6 +64,10 @@ export interface NotebookState {
   offerUndo: (item: Undoable) => void;
   /** Brings a pane into view: its tab on a phone; out of its rail on a wide screen. */
   showPane: (pane: "sources" | "conversation" | "studio") => void;
+  /** Puts text in the question box and focuses it, without sending. */
+  draftQuestion: (text: string) => void;
+  /** The question box registers how it is filled (null when it goes). */
+  setComposer: (fill: ((text: string) => void) | null) => void;
   /** An opened study aid widens the Studio pane on a wide screen. */
   setStudioWide: (wide: boolean) => void;
 }

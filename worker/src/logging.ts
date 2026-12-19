@@ -17,6 +17,8 @@ const catalog = defineEventCatalog({
   "notebook.chat.counts": { source: "tenant", severity: "info", required: ["request_id", "error_type"], optional: [] },
   // One per indexing step: "p<passages embedded>_d<done 1/0>".
   "notebook.index.step": { source: "tenant", severity: "info", required: ["request_id", "error_type"], optional: ["duration_ms"] },
+  // One per "Find in sources": "h<passages found>_a<every word matched 1/0>". Never the words.
+  "notebook.find": { source: "tenant", severity: "info", required: ["request_id", "error_type"], optional: ["duration_ms"] },
   // Retention sweep: "d<deleted>_f<failed>".
   "notebook.retention.sweep": { source: "tenant", severity: "info", required: ["error_type"], optional: ["duration_ms"] },
   "notebook.retention.failed": { source: "tenant", severity: "error", required: ["error_type"], optional: [] },

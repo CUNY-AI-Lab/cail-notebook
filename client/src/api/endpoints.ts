@@ -1,5 +1,5 @@
 // Typed wrappers for the routes in worker/src/routes/api.ts.
-import type { Artifact, ArtifactKind, JobState, Message, ModelsResponse, Note, NotebookSettings, NotebookSummary, ShareableClass, SharedWith, ShareSuggestion, SourceKind, SourceSummary, TextWindow, Thread } from "../../../shared/types";
+import type { Artifact, ArtifactKind, FindResult, JobState, Message, ModelsResponse, Note, NotebookSettings, NotebookSummary, ShareableClass, SharedWith, ShareSuggestion, SourceKind, SourceSummary, TextWindow, Thread } from "../../../shared/types";
 import { api } from "./client";
 
 export interface Limits {
@@ -61,6 +61,7 @@ export const endpoints = {
   addSource: (id: string, source: NewSource) => api.post<{ source: SourceSummary }>(`${nb(id)}/sources`, source),
   updateSource: (id: string, sid: string, patch: { title?: string; included?: boolean }) => api.patch<{ source: SourceSummary }>(`${nb(id)}/sources/${sid}`, patch),
   deleteSource: (id: string, sid: string) => api.del(`${nb(id)}/sources/${sid}`),
+  find: (id: string, q: string, signal?: AbortSignal) => api.get<FindResult>(`${nb(id)}/find?q=${encodeURIComponent(q)}`, signal ? { signal } : {}),
   resummarise: (id: string, sid: string) => api.post<{ source: SourceSummary }>(`${nb(id)}/sources/${sid}/resummarise`, {}),
   /** The same delete, sent as the page goes away (it outlives the page; its answer is not read). */
   deleteSourceOnLeave: (id: string, sid: string) => void api.raw("DELETE", `${nb(id)}/sources/${sid}`, { keepalive: true }).catch(() => undefined),

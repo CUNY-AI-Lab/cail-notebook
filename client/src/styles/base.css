@@ -72,7 +72,8 @@ label { display: block; font-size: var(--t-sm); font-weight: var(--w-bold); }
   transition: background-color var(--d-fast), color var(--d-fast), transform var(--d-fast) var(--ease-out);
 }
 .button:active:not(:disabled) { transform: scale(0.98); }
-.button:disabled { opacity: 0.55; }
+.button:disabled, .button[aria-disabled="true"] { opacity: 0.55; }
+.button[aria-disabled="true"] { cursor: not-allowed; }
 .button.small { min-height: var(--control-h-sm); padding: 0 var(--s3); font-size: var(--t-sm); }
 .button.primary { background: var(--accent-fill); color: var(--on-accent); }
 .button.primary:hover:not(:disabled) { background: var(--accent-fill-hover); color: var(--on-accent); }
