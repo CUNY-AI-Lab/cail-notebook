@@ -35,8 +35,8 @@ describe("wrangler.jsonc as deployed", () => {
     expect(config.observability?.logs?.invocation_logs ?? config.observability?.invocation_logs).toBe(false);
   });
 
-  it("ships the deletion warning by email switched off", () => {
-    expect(config.vars.RETENTION_EMAIL).toBe("off");
+  it("sends the deletion warning by email (turned on December 19, 2026)", () => {
+    expect(config.vars.RETENTION_EMAIL).toBe("on");
   });
 
   it("keeps the plan's limits", () => {
