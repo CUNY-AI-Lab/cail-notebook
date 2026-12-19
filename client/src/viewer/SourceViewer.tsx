@@ -9,6 +9,8 @@ import { useNotebook, type ViewerTarget } from "../pages/notebookContext";
 import { OriginalPage } from "./OriginalPage";
 import { Skeleton } from "../components/Skeleton";
 import { askText, readSelection, selectionNote, type ReaderSelection } from "./selection";
+import { labelSeconds } from "../../../shared/transcribe";
+import { parseTime } from "../ingest/transcripts";
 
 const NEED_SELECTION = "Select some text in the source first";
 
@@ -141,6 +143,39 @@ function SectionPicker({ sections, current, onPick }: { sections: NonNullable<Te
   );
 }
 
+/** "Go to" a time in a transcript: opens the section that covers it. */
+function GoToTime({ onGo }: { onGo: (seconds: number) => void }) {
+  const id = useId();
+  const errorId = useId();
+  const [value, setValue] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <form
+      className="go-to-time"
+      onSubmit={(e) => {
+        e.preventDefault();
+        const seconds = parseTime(value);
+        if (seconds === null) setError("Write a time like 12:34 or 1:02:03.");
+        else {
+          setError(null);
+          onGo(seconds);
+        }
+      }}
+    >
+      <label htmlFor={id}>Go to</label>
+      <input id={id} value={value} onChange={(e) => setValue(e.target.value)} placeholder="12:34" inputMode="numeric" size={7} autoComplete="off" spellCheck={false} aria-invalid={error ? true : undefined} aria-describedby={error ? errorId : undefined} />
+      <button type="submit" className="button secondary small">
+        Go
+      </button>
+      {error ? (
+        <span id={errorId} className="error-text" role="alert">
+          {error}
+        </span>
+      ) : null}
+    </form>
+  );
+}
+
 /** "Page or text": remembered per source for the session, for PDFs with their original kept. */
 const VIEW_KEY = (sourceId: string) => `cail-notebook:reader-view:${sourceId}`;
 export function preferredView(sourceId: string): "page" | "text" {
@@ -169,6 +204,8 @@ function SourceReader({ target }: { target: ViewerTarget }) {
   const textRef = useRef<HTMLDivElement | null>(null);
   const scrolled = useRef(false);
   const viewApplied = useRef(false);
+  // After "Go to", the first section shown takes focus (and so is scrolled to).
+  const goneTo = useRef(false);
   // The source shown before this target: moving within one source scrolls smoothly.
   const shown = useRef<string | null>(null);
   const smooth = useRef(false);
@@ -201,6 +238,11 @@ function SourceReader({ target }: { target: ViewerTarget }) {
   }, [notebookId, target.sourceId, target.seq]);
 
   useLayoutEffect(() => {
+    if (view && goneTo.current) {
+      goneTo.current = false;
+      textRef.current?.querySelector<HTMLElement>(".viewer-page-label")?.focus();
+      return;
+    }
     if (view && markRef.current && !scrolled.current) {
       markRef.current.scrollIntoView?.({ block: "center", behavior: smooth.current ? "smooth" : "auto" });
       scrolled.current = true;
@@ -240,7 +282,11 @@ function SourceReader({ target }: { target: ViewerTarget }) {
       <div ref={textRef} className="viewer-text" aria-busy={loading}>
         {pages.map((page) => (
           <section key={page.index} className="viewer-page" aria-label={page.label || undefined}>
-            {page.label ? <h3 className="viewer-page-label">{page.label}</h3> : null}
+            {page.label ? (
+              <h3 className="viewer-page-label" tabIndex={-1}>
+                {page.label}
+              </h3>
+            ) : null}
             <div className="viewer-page-text" data-start={view.pages.find((p) => p.index === page.index)?.start ?? 0}>
               {page.pieces.map((piece, i) =>
                 piece.mark ? (
@@ -273,6 +319,14 @@ function SourceReader({ target }: { target: ViewerTarget }) {
           </p>
         ) : null}
         <div className="viewer-buttons">
+          {transcript && view && original === null && view.pages.some((p) => labelSeconds(p.label) !== null) ? (
+            <GoToTime
+              onGo={(at) => {
+                goneTo.current = true;
+                settle(endpoints.sourceText(notebookId, target.sourceId, { at }));
+              }}
+            />
+          ) : null}
           {view?.sections?.length && original === null ? <SectionPicker sections={view.sections} current={target.seq ?? view.passages[0]?.seq} onPick={(seq) => openViewer({ sourceId: target.sourceId, seq })} /> : null}
           {original === null ? (
             <>

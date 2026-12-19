@@ -647,6 +647,9 @@ p.uncited { box-shadow: inset 2px 0 0 var(--surface-3); padding-left: var(--s2);
 .drop-progress { font-weight: var(--w-bold); color: var(--ink); }
 .section-picker { display: inline-flex; align-items: center; gap: var(--s2); font-size: var(--t-sm); }
 .section-picker select { min-height: var(--control-h-sm); font-size: var(--t-sm); max-width: 16rem; }
+.go-to-time { display: inline-flex; align-items: center; flex-wrap: wrap; gap: var(--s2); font-size: var(--t-sm); }
+.go-to-time input { min-height: var(--control-h-sm); font-size: var(--t-sm); width: 6rem; }
+.go-to-time .error-text { flex-basis: 100%; margin: 0; }
 .source-cite { font-weight: var(--w-bold); color: var(--ink); }
 .field-year { max-width: 8rem; }
 /* A table across sources: the region scrolls sideways by itself; the page never does. */

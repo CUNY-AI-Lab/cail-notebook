@@ -60,3 +60,40 @@ describe("page or text", () => {
     expect(sessionStorage.getItem("cail-notebook:reader-view:src-1")).toBe("text");
   });
 });
+
+describe("a transcript's reader", () => {
+  it("goes to a time: the section covering it opens and takes focus", async () => {
+    const transcript: SourceSummary = { ...pdf, id: "src-2", n: 2, kind: "transcript", title: "Lecture", has_original: false, original_type: null, page_count: 3 };
+    const asked: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const key = `${init?.method ?? "GET"} ${url.replace(/\?.*$/u, "")}`;
+      if (key === "GET /notebook/api/notebooks/nb-1/sources/src-2/text") {
+        asked.push(url.replace(/^.*\?/u, ""));
+        const at = new URLSearchParams(url.replace(/^.*\?/u, "")).get("at");
+        return at
+          ? json({ source_id: "src-2", page_count: 3, from: 2, to: 2, pages: [{ index: 2, label: "4:05", start: 60, end: 90 }], offset: 60, text: "[4:05] The republican remedy.", passages: [] })
+          : json({ source_id: "src-2", page_count: 3, from: 0, to: 1, pages: [{ index: 0, label: "0:00", start: 0, end: 28 }, { index: 1, label: "1:00", start: 30, end: 58 }], offset: 0, text: "[0:00] Opening remarks here.\n\n[1:00] Faction and its causes.", passages: [] });
+      }
+      const routes: Record<string, () => Response> = {
+        "GET /notebook/api/notebooks/nb-1": () => json({ notebook: { id: "nb-1", title: "N", role: "owner", source_count: 1, passage_count: 0, stored_bytes: 0, created_at: now, last_active_at: now, delete_after: now + 170 * 86_400_000 }, sources: [transcript], threads: [] }),
+        "GET /notebook/api/notebooks/nb-1/notes": () => json({ notes: [] }),
+        "GET /notebook/api/notebooks/nb-1/artifacts": () => json({ artifacts: [] }),
+        "GET /notebook/api/notebooks": () => json({ notebooks: [], limits: { notebooks: 25, sources: 50, retention_days: 400, retention_warn_days: 30, stored_bytes: 0 } }),
+      };
+      return routes[key]?.() ?? json({ error: { code: "not_found", message: key, request_id: "r" } }, 404);
+    }));
+    render(<NotebookView id="nb-1" />);
+    await userEvent.click(await screen.findByRole("button", { name: /Open S2: Lecture/u }));
+    const reader = await screen.findByRole("complementary", { name: "Source reader" });
+    const field = await within(reader).findByRole("textbox", { name: "Go to" });
+    await userEvent.type(field, "four");
+    await userEvent.click(within(reader).getByRole("button", { name: "Go" }));
+    expect(within(reader).getByRole("alert").textContent).toBe("Write a time like 12:34 or 1:02:03.");
+    await userEvent.clear(field);
+    await userEvent.type(field, "4:10{Enter}");
+    const heading = await within(reader).findByRole("heading", { name: "At 4:05" });
+    await waitFor(() => expect(document.activeElement).toBe(heading));
+    expect(asked.at(-1)).toBe("at=250");
+  });
+});
