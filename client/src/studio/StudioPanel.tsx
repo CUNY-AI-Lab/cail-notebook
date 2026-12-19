@@ -5,6 +5,7 @@ import { isAbort, messageOf } from "../api/client";
 import { endpoints } from "../api/endpoints";
 import { Icon, type IconName } from "../components/Icon";
 import { ConfirmDialog, Modal } from "../components/Modal";
+import { formatCost } from "../ingest/audio";
 import { validLanguage } from "../ingest/ingest";
 import { modelParam, useApp } from "../lib/appContext";
 import { formatDate, plural } from "../lib/format";
@@ -105,7 +106,16 @@ interface MatrixFill {
 interface Making {
   key: string;
   kind: ArtifactKind;
+  /** What it is doing now ("Reading the sources: 12 of 50"). */
+  detail?: string;
+  /** Asked before reading many sources: how many, and about what it costs. */
+  confirm?: { count: number; cost: string; answer: (go: boolean) => void };
 }
+
+/** More unread sources than this, and the page asks before reading them. */
+export const CONFIRM_ABOVE = 10;
+/** Sources read at once for a study aid. */
+const READ_AT_ONCE = 4;
 
 let made = 0;
 
@@ -150,13 +160,32 @@ function Card({ artifact, making, elapsed, onOpen, onCancel, fly, showVisibility
         </button>
       ) : (
         <>
-          <span className="obj-text">
-            <b>Writing {kindOf(kind).noun}…</b>
-            <small>{elapsed > 0 ? `${elapsed} s · ` : ""}This can take up to a minute.</small>
-          </span>
-          <button type="button" className="button secondary small" onClick={onCancel}>
-            Cancel
-          </button>
+          {making?.confirm ? (
+            <>
+              <span className="obj-text">
+                <b>
+                  Read {making.confirm.count} sources for {kindOf(kind).noun}?
+                </b>
+                <small>Each is read on its own. This uses your allowance: {making.confirm.cost}.</small>
+              </span>
+              <button type="button" className="button small" onClick={() => making.confirm?.answer(true)}>
+                Read them
+              </button>
+              <button type="button" className="button secondary small" onClick={() => making.confirm?.answer(false)}>
+                Cancel
+              </button>
+            </>
+          ) : (
+            <>
+              <span className="obj-text">
+                <b>Writing {kindOf(kind).noun}…</b>
+                <small aria-live="polite">{elapsed > 0 ? `${elapsed} s · ` : ""}{making?.detail ?? "This can take up to a minute."}</small>
+              </span>
+              <button type="button" className="button secondary small" onClick={onCancel}>
+                Cancel
+              </button>
+            </>
+          )}
         </>
       )}
     </li>
@@ -253,9 +282,11 @@ function ArtifactDoc({
         {kindOf(artifact.kind).label} · {formatDate(artifact.created_at)} ·{" "}
         {artifact.kind === "matrix"
           ? "One row per source, each read on its own."
-          : artifact.mode === "whole"
-            ? "Made from every passage of the ticked sources."
-            : "Made from source summaries and the passages found for it."}
+          : artifact.mode === "sources"
+            ? "Made from each ticked source, read on its own."
+            : artifact.mode === "whole"
+              ? "Made from every passage of the ticked sources."
+              : "Made from source summaries and the passages found for it."}
       </p>
       <DrewOn artifact={artifact} />
       {filling && (pending > 0 || filling.reading) ? (
@@ -370,12 +401,14 @@ export function StudioPanel({ collapse }: { collapse?: ReactNode }) {
     };
   }, [notebookId]);
 
+  // The timer runs from the press to the end; progress updates to the same card do not restart it.
+  const makingKey = making?.key;
   useEffect(() => {
-    if (!making) return;
+    if (!makingKey) return;
     setElapsed(0);
     const timer = setInterval(() => setElapsed((s) => s + 1), 1000);
     return () => clearInterval(timer);
-  }, [making]);
+  }, [makingKey]);
 
   // An opened study aid widens the pane on a wide screen.
   useEffect(() => {
@@ -407,12 +440,38 @@ export function StudioPanel({ collapse }: { collapse?: ReactNode }) {
     }
     setError(null);
     flyRect.current = tile.getBoundingClientRect();
-    const job = { key: `making-${++made}`, kind };
+    const job: Making = { key: `making-${++made}`, kind };
     setMaking(job);
     setAnnounce(`Writing ${kindOf(kind).noun}.`);
     const abort = (controller.current = new AbortController());
+    const request = { kind, ...modelParam(model), ...(language ? { language } : {}), ...(focus.trim() ? { focus: focus.trim() } : {}), sourceIds: sourceScope };
     try {
-      const { artifact } = await endpoints.createArtifact(notebookId, { kind, ...modelParam(model), ...(language ? { language } : {}), ...(focus.trim() ? { focus: focus.trim() } : {}), sourceIds: sourceScope }, abort.signal);
+      // Each source is read on its own first (a source read before for this kind is not read again).
+      const plan = await endpoints.evidencePlan(notebookId, request, abort.signal);
+      if (plan.uncached.length > CONFIRM_ABOVE) {
+        const go = await new Promise<boolean>((answer) => {
+          setMaking({ ...job, confirm: { count: plan.uncached.length, cost: formatCost(plan.estimate_usd), answer } });
+          if (abort.signal.aborted) answer(false);
+          else abort.signal.addEventListener("abort", () => answer(false), { once: true });
+        });
+        if (!go) throw new DOMException("Cancelled", "AbortError");
+      }
+      let done = 0;
+      const total = plan.uncached.length;
+      const progress = () => setMaking({ ...job, detail: `Reading the sources: ${done} of ${total}` });
+      if (total) progress();
+      const queue = [...plan.uncached];
+      await Promise.all(
+        Array.from({ length: Math.min(READ_AT_ONCE, total) }, async () => {
+          for (let next = queue.shift(); next; next = queue.shift()) {
+            await endpoints.readEvidence(notebookId, { ...request, source_id: next }, abort.signal);
+            done++;
+            progress();
+          }
+        }),
+      );
+      setMaking({ ...job, detail: total ? "Putting it together" : "This can take up to a minute." });
+      const { artifact } = await endpoints.createArtifact(notebookId, request, abort.signal);
       keys.current.set(artifact.id, job.key);
       setArtifacts((list) => [artifact, ...(list ?? [])]);
       setAnnounce(`${artifact.title} is ready.`);

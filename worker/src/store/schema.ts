@@ -108,6 +108,22 @@ export const MIGRATIONS: readonly (readonly string[])[] = [
   // 2: PDF metadata; 3: the document's own text; 4: Crossref), so only a better automatic title
   // replaces it, and the DOI it was identified by.
   ["ALTER TABLE sources ADD COLUMN title_auto INTEGER NOT NULL DEFAULT 0", "ALTER TABLE sources ADD COLUMN doi TEXT"],
+  // v8: study-aid evidence, one row per source, kind, model, prompt version, focus and language:
+  // the candidate items one source gave, with verified quotes (BUILD-PLAN-4 phase 3). Kept until
+  // its source is deleted, so a second study aid of the same kind reads nothing again.
+  [
+    `CREATE TABLE evidence (
+      source_id TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      model TEXT NOT NULL,
+      prompt_version INTEGER NOT NULL,
+      focus_hash TEXT NOT NULL,
+      language TEXT NOT NULL,
+      body TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      PRIMARY KEY (source_id, kind, model, prompt_version, focus_hash, language)
+    )`,
+  ],
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

@@ -5,7 +5,8 @@
 import { Hono, type Context } from "hono";
 import { ARTIFACT_KINDS, MATRIX_LIMITS, SOURCE_KINDS, type ArtifactKind, type JobState, type MatrixBody, type ShareSuggestion, type SourceKind, type StudyKind } from "../../../shared/types";
 import { matrixColumns, matrixRow } from "../artifacts/matrix";
-import { makeArtifact } from "../artifacts/run";
+import { evidenceCost, evidenceFor, evidenceKey } from "../artifacts/evidence";
+import { makeArtifact, type StudioInput } from "../artifacts/run";
 import { FOCUS_MAX } from "../prompts/studio";
 import { eventStream, runTurn, validQuestion } from "../chat";
 import type { Env } from "../env";
@@ -187,12 +188,35 @@ function optionalLanguage(value: unknown): string | null {
 }
 
 /** A person's focus for a study aid: optional, plain text, at most FOCUS_MAX characters. */
+function studyKind(value: unknown): StudyKind {
+  if (typeof value !== "string" || value === "matrix" || !ARTIFACT_KINDS.includes(value as ArtifactKind)) throw new AppError("invalid_request", "Choose a summary, study guide, FAQ, timeline, quiz, flashcards or discussion questions.", 400);
+  return value as StudyKind;
+}
+
 function optionalFocus(value: unknown): string | null {
   if (value === undefined || value === null) return null;
   if (typeof value !== "string") throw new AppError("invalid_request", "The focus could not be read.", 400);
   const focus = value.replace(/\s+/gu, " ").trim();
   if (focus.length > FOCUS_MAX) throw new AppError("invalid_request", `Keep the focus under ${FOCUS_MAX} characters.`, 400);
   return focus || null;
+}
+
+/** What a study aid, or one source's evidence for it, is made with. */
+async function studioInput(c: Ctx, stub: ReturnType<typeof notebookStub>, body: JsonObject, kind: StudyKind, sourceIds: string[] | undefined): Promise<StudioInput> {
+  return {
+    env: c.env,
+    stub,
+    credential: c.get("caller").gatewayCredential,
+    kind,
+    ...(sourceIds ? { sourceIds } : {}),
+    language: optionalLanguage(body.language),
+    focus: optionalFocus(body.focus),
+    model: await resolveChatModel(c.env, typeof body.model === "string" ? body.model : undefined),
+    requestId: c.get("requestId"),
+    signal: c.get("signal"),
+    wholeTokens: limitsOf(c.env).studioWholeTokens,
+    embeddingModel: (await stub.embeddingModel()) ?? embeddingModelOf(c.env),
+  };
 }
 
 function ocrModels(env: Env): string[] {
@@ -989,26 +1013,52 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
       await touchNotebook(c.env.DB, subject, notebook.id, l.retentionDays);
       return json({ artifact: saved }, 201);
     }
-    const focus = optionalFocus(body.focus);
-    const model = await resolveChatModel(c.env, typeof body.model === "string" ? body.model : undefined);
-    const made = await makeArtifact({
-      env: c.env,
-      stub,
-      credential: c.get("caller").gatewayCredential,
-      kind: body.kind as StudyKind,
-      ...(sourceIds ? { sourceIds } : {}),
-      language: optionalLanguage(body.language),
-      focus,
-      model,
-      requestId: c.get("requestId"),
-      signal: c.get("signal"),
-      wholeTokens: l.studioWholeTokens,
-      embeddingModel: (await stub.embeddingModel()) ?? embeddingModelOf(c.env),
-    });
+    const made = await makeArtifact(await studioInput(c, stub, body, body.kind as StudyKind, sourceIds));
     const { dropped: _dropped, ...artifact } = made;
     const saved = await viaStore(stub.addArtifact(artifact, access.viewer));
     await touchNotebook(c.env.DB, subject, notebook.id, l.retentionDays);
     return json({ artifact: saved }, 201);
+  });
+
+  /**
+   * Before a study aid: which of the ticked sources still need reading for it, and about what that
+   * costs. The page reads them through POST …/evidence, a few at a time, then asks for the study aid.
+   */
+  api.post("/notebooks/:id/evidence/plan", async (c) => {
+    const { stub } = await owned(c);
+    const body = await readJson(c.req.raw, 16 * 1024);
+    const kind = studyKind(body.kind);
+    const input = await studioInput(c, stub, body, kind, optionalSourceIds(body.sourceIds));
+    const sources = (await stub.sourcesForModel(input.sourceIds)).filter((s) => s.status === "ready");
+    const key = await evidenceKey(input, sources.length);
+    const cached = new Set(await stub.evidenceCached(sources.map((s) => s.id), key));
+    const uncached = sources.filter((s) => !cached.has(s.id));
+    return json({ sources: sources.length, uncached: uncached.map((s) => s.id), estimate_usd: Math.round(evidenceCost(uncached, input.model) * 1000) / 1000 });
+  });
+
+  /** Reads one source for a study aid and keeps what it gave (a source already read gives its stored evidence). */
+  api.post("/notebooks/:id/evidence", async (c) => {
+    const started = Date.now();
+    const { stub } = await owned(c);
+    const body = await readJson(c.req.raw, 16 * 1024);
+    const kind = studyKind(body.kind);
+    const sid = typeof body.source_id === "string" && isId(body.source_id) ? body.source_id : null;
+    const input = await studioInput(c, stub, body, kind, optionalSourceIds(body.sourceIds));
+    const sources = (await stub.sourcesForModel(input.sourceIds)).filter((s) => s.status === "ready");
+    const source = sources.find((s) => s.id === sid);
+    if (!source) throw new AppError("invalid_request", "That source is not ticked, or not ready.", 400);
+    let result: Awaited<ReturnType<typeof evidenceFor>>;
+    try {
+      result = await evidenceFor(input, source, sources.length);
+    } catch (error) {
+      // A reply the model got wrong leaves this source out of the study aid; anything else (quota, a cancel) is an error.
+      if (errorShape(error).code !== "invalid_model_response") throw error;
+      logger(c.env).emit("notebook.evidence", { request_id: c.get("requestId"), duration_ms: Date.now() - started, error_type: "failed" });
+      return json({ source_id: source.id, cached: false, failed: true, candidates: 0, dropped: 0, moved: 0 });
+    }
+    const { evidence, cached } = result;
+    logger(c.env).emit("notebook.evidence", { request_id: c.get("requestId"), duration_ms: Date.now() - started, error_type: `${cached ? "cached" : "made"}_c${evidence.candidates.length}_d${evidence.dropped}_m${evidence.moved}` });
+    return json({ source_id: source.id, cached, failed: false, candidates: evidence.candidates.length, dropped: evidence.dropped, moved: evidence.moved });
   });
 
   /**

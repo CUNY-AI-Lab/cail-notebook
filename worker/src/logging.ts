@@ -25,6 +25,8 @@ const catalog = defineEventCatalog({
   "notebook.source.identify": { source: "tenant", severity: "info", required: ["request_id", "error_type"], optional: ["duration_ms"] },
   "notebook.copy": { source: "tenant", severity: "info", required: ["request_id", "error_type"], optional: ["duration_ms"] },
   "notebook.matrix_row": { source: "tenant", severity: "info", required: ["request_id", "error_type"], optional: ["duration_ms"] },
+  // error_type is "cached_c…" or "made_c…_d…_m…" (candidates kept, dropped for a quote found nowhere, re-cited), or "failed".
+  "notebook.evidence": { source: "tenant", severity: "info", required: ["request_id", "error_type"], optional: ["duration_ms"] },
   // Retention sweep: "d<deleted>_f<failed>".
   "notebook.retention.sweep": { source: "tenant", severity: "info", required: ["error_type"], optional: ["duration_ms"] },
   "notebook.retention.warn": { source: "tenant", severity: "info", required: ["error_type"], optional: [] },

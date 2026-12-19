@@ -10,27 +10,27 @@ export const SCHEMAS = {
   summary: z.object({
     title: text(200),
     overview: text(4000),
-    sections: z.array(z.object({ heading: text(200), points: z.array(z.object({ text: text(2000), citations: cites })).min(1).max(20) })).min(1).max(20),
+    sections: z.array(z.object({ heading: text(200), points: z.array(z.object({ text: text(2000), citations: cites })).min(1).max(20) })).min(1).max(30),
   }),
   study_guide: z.object({
-    key_terms: z.array(z.object({ term: text(200), definition: text(2000), citations: cites })).max(40),
+    key_terms: z.array(z.object({ term: text(200), definition: text(2000), citations: cites })).max(60),
     concepts: z.array(z.object({ heading: text(200), explanation: text(4000), citations: cites })).max(20),
     review_questions: z.array(z.object({ question: text(1000), answer: text(3000), citations: cites })).max(30),
   }),
-  faq: z.object({ items: z.array(z.object({ question: text(1000), answer: text(4000), citations: cites })).min(1).max(30) }),
+  faq: z.object({ items: z.array(z.object({ question: text(1000), answer: text(4000), citations: cites })).min(1).max(80) }),
   timeline: z.object({ events: z.array(z.object({ date_text: text(200), sort_key: z.string().max(40).default(""), event: text(2000), citations: cites })).min(1).max(80) }),
   quiz: z.object({
     questions: z
       .array(z.object({ question: text(1000), choices: z.array(text(500)).length(4), correct_index: z.number().int().min(0).max(3), explanation: text(2000), citations: cites }))
       .min(1)
-      .max(30),
+      .max(60),
   }),
   flashcards: z.object({ cards: z.array(z.object({ front: text(300), back: text(1000), citations: cites })).min(1).max(60) }),
   discussion: z.object({
     groups: z
-      .array(z.object({ heading: text(200), questions: z.array(z.object({ question: text(1000), draws_on: text(2000), citations: cites })).min(1).max(10) }))
+      .array(z.object({ heading: text(200), questions: z.array(z.object({ question: text(1000), draws_on: text(2000), citations: cites })).min(1).max(20) }))
       .min(1)
-      .max(12),
+      .max(20),
   }),
 } as const satisfies Record<StudyKind, z.ZodType>;
 

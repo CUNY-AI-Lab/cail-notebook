@@ -340,12 +340,17 @@ describe("what members can do", () => {
   });
 });
 
+/** A scripted summary: evidence quoting the first passage shown, then a reduce resting on the first key. */
+function studyReply(body: any, overview: string): string {
+  const user = String(body.messages[1]?.content ?? "");
+  if (String(body.messages[0].content).startsWith("You turn candidate items")) return JSON.stringify({ title: "Summary", overview, sections: [{ heading: "Strike", points: [{ text: "Workers struck in 1910.", keys: ["K1"] }] }] });
+  const passage = /<passage id="(S\d+\.\d+)"[^>]*>([\s\S]*?)<\/passage>/u.exec(user);
+  return JSON.stringify({ points: [{ text: "Workers struck in 1910.", citations: [passage?.[1] ?? "S1.1"], quote: (passage?.[2] ?? "").split(/\s+/u).slice(0, 8).join(" ") }] });
+}
+
 describe("who sees notes and study aids", () => {
-  // A study aid citing the first passage it was shown.
-  const study = (body: any) => {
-    const cited = /<passage id="(S\d+\.\d+)"/u.exec(body.messages.map((m: any) => String(m.content)).join("\n"))?.[1] ?? "S1.1";
-    return JSON.stringify({ title: "Summary", overview: "Letters about a strike.", sections: [{ heading: "Strike", points: [{ text: "Workers struck in 1910.", citations: [cited] }] }] });
-  };
+  // A study aid: each source's evidence quotes the first passage it was shown; the summary rests on the first key.
+  const study = (body: any) => studyReply(body, "Letters about a strike.");
   const made: Array<{ env: Env; id: string }> = [];
   afterEach(async () => {
     for (const { env, id } of made.splice(0)) await call(api(`/notebooks/${id}`), { method: "DELETE", env });
@@ -517,10 +522,7 @@ describe("members' private items cannot crowd out the notebook", () => {
   afterEach(async () => {
     for (const { env, id } of made.splice(0)) await call(api(`/notebooks/${id}`), { method: "DELETE", env });
   });
-  const study = (body: any) => {
-    const cited = /<passage id="(S\d+\.\d+)"/u.exec(body.messages.map((m: any) => String(m.content)).join("\n"))?.[1] ?? "S1.1";
-    return JSON.stringify({ title: "Summary", overview: "Letters.", sections: [{ heading: "Strike", points: [{ text: "Workers struck.", citations: [cited] }] }] });
-  };
+  const study = (body: any) => studyReply(body, "Letters.");
   async function notebook() {
     const env = await makeEnv({ ADMISSION_SHARING: admission(PEOPLE, TAUGHT) } as Partial<Env>, {
       chat: async (body) => (body.response_format && String(body.messages[0]?.content).startsWith("You describe one source") ? { content: JSON.stringify({ summary: "Letters.", topics: ["strike"] }) } : body.response_format ? { content: study(body) } : { content: "ok [S1.1]" }),

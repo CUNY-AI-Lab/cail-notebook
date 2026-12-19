@@ -1,34 +1,28 @@
-// Makes one studio output (plan section 2.7): one buffered Gateway call in JSON mode, validated on
-// the server, citations kept only when they name passages supplied for this output.
+// Makes one studio output: every source read on its own for candidate items with checked quotes
+// (./evidence), then put together (./merge), validated on the server, citations kept only when they
+// name passages of the sources. BUILD-PLAN-4 phase 3 replaced the single call over all sources.
 import type { CailCredential } from "@cuny-ai-lab/cail-client";
 import type { Artifact, Citation, StudyKind } from "../../../shared/types";
 import type { CitationTarget } from "../citations";
 import type { Env } from "../env";
 import { AppError, errorShape } from "../errors";
-import { chatOnce, modelControls, type CatalogRow } from "../gateway/client";
+import type { CatalogRow } from "../gateway/client";
 import { embed } from "../gateway/embeddings";
 import { estimateTokens } from "../passages";
-import { escapeText, passageBlock, sourceList } from "../prompts/chat";
-import { STUDIO_QUERIES, studioSystemPrompt } from "../prompts/studio";
+import { STUDIO_QUERIES } from "../prompts/studio";
 import type { ContextPassage, SourceForModel } from "../store/NotebookStore";
 import type { notebookStub } from "../store/address";
-import { readModelJson, closedPrefixes } from "./json";
+import { evidenceFor, evidenceKey, type Candidate, type Evidence } from "./evidence";
+import { readModelJson } from "./json";
+import { mergeEvidence } from "./merge";
 import { leaves, SCHEMAS, TITLES } from "./schemas";
 
-const OUTPUT_TOKENS = 6_000;
-/** Passages supplied when the sources are too long to read whole. */
+/** Passages searched for, by default, when a source is too long to read whole. */
 export const STUDIO_SEARCH_TOKENS = 40_000;
 /** The most of that budget the first pass gives each source. */
 const SHARE_PER_SOURCE = 1_500;
 /** An outlined source's share, when the budget allows: enough for a passage from many sections. */
 export const OUTLINED_SHARE = 4_000;
-/**
- * Above this many sources, a study aid gets the balanced plan (a share for every source, then the
- * best of the rest) even when everything would fit: given every passage of forty sources, models
- * drew on a handful. The plan's budget is BALANCED_TOKENS.
- */
-export const BALANCED_FROM = 12;
-export const BALANCED_TOKENS = 60_000;
 /** Topics drawn from the sources' summaries and added to the kind's fixed searches. */
 const TOPIC_QUERIES = 5;
 
@@ -43,6 +37,7 @@ export interface StudioInput {
   model: CatalogRow;
   requestId: string;
   signal: AbortSignal;
+  /** A source longer than this (or than EVIDENCE_WHOLE_TOKENS) is read by sections and searches, not whole. */
   wholeTokens: number;
   embeddingModel: string;
 }
@@ -162,7 +157,7 @@ const order = (id: string): [number, number] => {
  * (so a forty-source notebook is not covered by the five that match best), then what is left of
  * the budget from searches across them all. Returned in source and passage order.
  */
-async function searchedPassages(input: StudioInput, sources: SourceForModel[], budget = STUDIO_SEARCH_TOKENS): Promise<ContextPassage[]> {
+export async function searchedPassages(input: StudioInput, sources: SourceForModel[], budget = STUDIO_SEARCH_TOKENS): Promise<ContextPassage[]> {
   const { stub, env, credential, signal, requestId } = input;
   const queries = [...STUDIO_QUERIES[input.kind], ...topicQueries(sources), ...(input.focus ? [input.focus] : [])];
   let vectors: Array<number[] | null> = queries.map(() => null);
@@ -228,82 +223,60 @@ async function searchedPassages(input: StudioInput, sources: SourceForModel[], b
   });
 }
 
-/** The outlines of outlined sources, for the prompt: section titles and summaries, marked not citable. */
-async function outlinesBlock(stub: StudioInput["stub"], sources: SourceForModel[]): Promise<string> {
-  const parts: string[] = [];
-  for (const source of sources) {
-    if (!source.sections) continue;
-    const outline = await stub.sections(source.id);
-    parts.push(outline.map((s) => `S${source.n} §${s.idx + 1} ${escapeText(s.title)} (passages ${s.from_seq}–${s.to_seq})${s.summary ? `: ${escapeText(s.summary)}` : ""}`).join("\n"));
-  }
-  return parts.length ? `\n\nOutlines (not citable):\n${parts.join("\n")}` : "";
-}
-
-export async function makeArtifact(input: StudioInput): Promise<Omit<Artifact, "id" | "created_at" | "mine" | "shared"> & { dropped: number }> {
-  const sources: SourceForModel[] = await input.stub.sourcesForModel(input.sourceIds);
-  if (sources.length === 0) throw new AppError("no_sources", "Add a source, or include one, first.", 409);
-  const total = sources.reduce((sum, s) => sum + s.token_estimate, 0);
-  const whole = total <= input.wholeTokens && (sources.length <= BALANCED_FROM || total <= BALANCED_TOKENS / 2);
-  if (!whole) return attempt(input, sources, "summaries", total);
-  try {
-    return await attempt(input, sources, "whole", total);
-  } catch (error) {
-    // Given every passage at once, a model can lose track of passage IDs (December 2026: a quiz over
-    // nine papers, about 140k tokens, was refused three times). Try once more with the balanced plan.
-    if (!(error instanceof AppError) || error.code !== "invalid_model_response") throw error;
-    return attempt(input, sources, "summaries", total);
-  }
-}
-
-async function attempt(input: StudioInput, sources: SourceForModel[], mode: Artifact["mode"], total: number): Promise<Omit<Artifact, "id" | "created_at" | "mine" | "shared"> & { dropped: number }> {
-  const { stub, env, credential, kind, signal, requestId, model } = input;
-  const passages: ContextPassage[] =
-    mode === "whole"
-      ? await stub.allPassages(sources.map((s) => s.id))
-      : await searchedPassages(input, sources, total <= input.wholeTokens ? Math.min(BALANCED_TOKENS, input.wholeTokens) : STUDIO_SEARCH_TOKENS);
-  const supplied = new Map<string, CitationTarget>();
-  for (const target of await stub.resolvePassages(passages.map((p) => p.id))) supplied.set(target.id, target);
-  const user =
-    mode === "whole"
-      ? `Sources:\n${sourceList(sources)}\n\nPassages:\n${passageBlock(passages)}`
-      : `Sources (too long to read whole; their summaries, then the most relevant passages):\n${sourceList(sources)}${await outlinesBlock(stub, sources)}\n\nPassages:\n${passageBlock(passages)}`;
-  const reply = await chatOnce(
-    env,
-    { model: model.id, temperature: 0.2, response_format: { type: "json_object" }, messages: [{ role: "system", content: studioSystemPrompt(kind, input.language, input.focus, sources.length) }, { role: "user", content: user }], ...modelControls(model, OUTPUT_TOKENS) },
-    credential,
-    signal,
-    requestId,
-  );
-  const { value, cut } = readOutput(kind, reply.content, reply.finish_reason === "length");
-  let cited: ReturnType<typeof citeOutput>;
-  try {
-    cited = citeOutput(value, supplied, MIN_ITEMS[kind]);
-  } catch (error) {
-    if (cut) throw outputLimit();
-    throw error;
-  }
-  const { body, citations, dropped, itemsDropped } = cited;
-  const title = kind === "summary" ? (value as { title: string }).title : TITLES[kind];
-  const sources_used = [...new Set(citations.map((c) => c.source_n))].sort((a, b) => a - b);
-  const sources_unused = sources.map((s) => s.n).filter((n) => !sources_used.includes(n)).sort((a, b) => a - b);
-  return { kind, title, body, citations, model: model.id, mode, dropped, items_dropped: itemsDropped, sources_used, sources_offered: sources.length, sources_unused, focus: input.focus ?? null };
-}
-
-const outputLimit = () => new AppError("model_output_limit", "The model ran out of room before it finished. Try with fewer sources.", 502);
+/** Sources one study-aid request reads itself; with more unread, the page reads them first (POST …/evidence). */
+export const INLINE_EVIDENCE = 8;
+const INLINE_AT_ONCE = 4;
 
 /**
- * The output as the kind's schema accepts it. A reply cut off by the output limit, or one that
- * cannot be read whole, is closed at its last complete item instead (`cut`); the caller then
- * checks that enough items survive.
+ * Makes a study aid from every source's evidence (BUILD-PLAN-4 phase 3): each source read on its own,
+ * stored evidence reused, then put together by mergeEvidence. With more than INLINE_EVIDENCE sources
+ * unread it refuses (409 evidence_needed) rather than leave them out or run past a page's patience.
+ * A source whose reply could not be used is listed as unused.
  */
-export function readOutput(kind: StudyKind, content: string, cutOff: boolean): { value: unknown; cut: boolean } {
-  if (!cutOff) {
-    const whole = SCHEMAS[kind].safeParse(readModelJson(content));
-    if (whole.success) return { value: whole.data, cut: false };
+export async function makeArtifact(input: StudioInput): Promise<Omit<Artifact, "id" | "created_at" | "mine" | "shared"> & { dropped: number }> {
+  const { stub, kind, model } = input;
+  const sources: SourceForModel[] = (await stub.sourcesForModel(input.sourceIds)).filter((s) => s.status === "ready").sort((x, y) => x.n - y.n);
+  if (sources.length === 0) throw new AppError("no_sources", "Add a source, or include one, first.", 409);
+  const n = sources.length;
+  const key = await evidenceKey(input, n);
+  const stored = new Map<string, Evidence>();
+  for (const source of sources) {
+    const body = await stub.evidence(source.id, key);
+    if (body) stored.set(source.id, JSON.parse(body) as Evidence);
   }
-  for (const prefix of closedPrefixes(content)) {
-    const parsed = SCHEMAS[kind].safeParse(prefix);
-    if (parsed.success) return { value: parsed.data, cut: true };
+  const unread = sources.filter((s) => !stored.has(s.id));
+  if (unread.length > INLINE_EVIDENCE) throw new AppError("evidence_needed", `${unread.length} sources still need reading for this. Reload the page and try again.`, 409);
+  for (let at = 0; at < unread.length; at += INLINE_AT_ONCE) {
+    input.signal.throwIfAborted();
+    await Promise.all(
+      unread.slice(at, at + INLINE_AT_ONCE).map(async (source) => {
+        try {
+          stored.set(source.id, (await evidenceFor(input, source, n)).evidence);
+        } catch (error) {
+          if (errorShape(error).code !== "invalid_model_response") throw error;
+        }
+      }),
+    );
   }
-  throw cutOff ? outputLimit() : invalid();
+  const bySource: Array<{ source_n: number; candidates: Candidate[] }> = [];
+  const totals = { candidates: 0, dropped: 0, moved: 0 };
+  for (const source of sources) {
+    const evidence = stored.get(source.id);
+    if (!evidence) continue;
+    bySource.push({ source_n: source.n, candidates: evidence.candidates });
+    totals.candidates += evidence.candidates.length;
+    totals.dropped += evidence.dropped;
+    totals.moved += evidence.moved;
+  }
+  const merged = await mergeEvidence(input, sources, bySource);
+  const parsed = SCHEMAS[kind].safeParse(merged.value);
+  if (!parsed.success) throw invalid();
+  const ids = [...new Set(leaves(parsed.data).flatMap((l) => l.citations.map(String)))];
+  const supplied = new Map<string, CitationTarget>();
+  for (const target of await stub.resolvePassages(ids)) supplied.set(target.id, target);
+  const { body, citations, dropped, itemsDropped } = citeOutput(parsed.data, supplied, MIN_ITEMS[kind]);
+  const title = kind === "summary" ? (parsed.data as { title: string }).title : TITLES[kind];
+  const sources_used = [...new Set(citations.map((c) => c.source_n))].sort((x, y) => x - y);
+  const sources_unused = sources.map((s) => s.n).filter((x) => !sources_used.includes(x)).sort((x, y) => x - y);
+  return { kind, title, body, citations, model: model.id, mode: "sources", dropped, items_dropped: itemsDropped, sources_used, sources_offered: n, sources_unused, focus: input.focus ?? null, evidence: totals };
 }

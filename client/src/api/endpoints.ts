@@ -37,6 +37,15 @@ export interface NewSource {
 
 const nb = (id: string) => `/notebooks/${encodeURIComponent(id)}`;
 
+/** What a study aid is asked for with. */
+export interface StudyRequest {
+  kind: ArtifactKind;
+  model?: string;
+  language?: string;
+  focus?: string;
+  sourceIds?: string[];
+}
+
 export const endpoints = {
   quota: (signal?: AbortSignal) => api.get<QuotaSnapshot>("/quota", signal ? { signal } : {}),
   models: () => api.get<ModelsResponse>("/models"),
@@ -116,6 +125,11 @@ export const endpoints = {
   matrixRow: (id: string, aid: string, body: { source_id: string; model?: string; language?: string }, signal: AbortSignal) => api.post<{ artifact: Artifact }>(`${nb(id)}/artifacts/${aid}/rows`, body, { signal }),
   createArtifact: (id: string, body: { kind: ArtifactKind; model?: string; language?: string; focus?: string; sourceIds?: string[]; columns?: Array<{ label: string; ask: string }> }, signal: AbortSignal) =>
     api.post<{ artifact: Artifact }>(`${nb(id)}/artifacts`, body, { signal }),
+  /** Which ticked sources a study aid still needs to read, and about what that costs. */
+  evidencePlan: (id: string, body: StudyRequest, signal: AbortSignal) => api.post<{ sources: number; uncached: string[]; estimate_usd: number }>(`${nb(id)}/evidence/plan`, body, { signal }),
+  /** Reads one source for a study aid (its evidence is kept for the next one). */
+  readEvidence: (id: string, body: StudyRequest & { source_id: string }, signal: AbortSignal) =>
+    api.post<{ source_id: string; cached: boolean; failed: boolean; candidates: number; dropped: number; moved: number }>(`${nb(id)}/evidence`, body, { signal }),
   shareArtifact: (id: string, aid: string, shared: boolean) => api.patch<{ artifact: Artifact }>(`${nb(id)}/artifacts/${aid}`, { shared }),
   deleteArtifact: (id: string, aid: string) => api.del(`${nb(id)}/artifacts/${aid}`),
 };

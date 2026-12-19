@@ -31,6 +31,7 @@ function mock(extra: Record<string, (init?: RequestInit) => Response | Promise<R
       "GET /notebook/api/notebooks/nb-1": () => json({ notebook: { id: "nb-1", title: "N", role: "owner", source_count: 1, passage_count: 0, stored_bytes: 0, created_at: now, last_active_at: now, delete_after: now + 170 * 86_400_000 }, sources: [source], threads: [] }),
       "GET /notebook/api/notebooks/nb-1/notes": () => json({ notes: [note] }),
       "GET /notebook/api/notebooks/nb-1/artifacts": () => json({ artifacts: [] }),
+      "POST /notebook/api/notebooks/nb-1/evidence/plan": () => json({ sources: 1, uncached: [], estimate_usd: 0 }),
       "GET /notebook/api/notebooks": () => json({ notebooks: [], limits: { notebooks: 25, sources: 50, retention_days: 400, retention_warn_days: 30, stored_bytes: 0 } }),
       ...extra,
     };
@@ -145,6 +146,52 @@ describe("studio", () => {
     expect(within(doc).getByText(/Drew on 1 of 3 sources\. Focus: week 5/u)).toBeTruthy();
     await userEvent.click(within(doc).getByText("Sources not used"));
     expect(within(doc).getByText("S2 (removed)")).toBeTruthy();
+  });
+});
+
+describe("study aids over many sources", () => {
+  it("asks before reading more than ten unread sources, then reads them a few at a time and says how far it is", async () => {
+    const unread = Array.from({ length: 12 }, (_, i) => `src-${i + 10}`);
+    let inFlight = 0;
+    let most = 0;
+    const calls = mock({
+      "POST /notebook/api/notebooks/nb-1/evidence/plan": () => json({ sources: 12, uncached: unread, estimate_usd: 0.034 }),
+      "POST /notebook/api/notebooks/nb-1/evidence": async (init) => {
+        inFlight++;
+        most = Math.max(most, inFlight);
+        await new Promise((r) => setTimeout(r, 5));
+        inFlight--;
+        const { source_id } = JSON.parse(String(init?.body));
+        return json({ source_id, cached: false, failed: false, candidates: 3, dropped: 0, moved: 0 });
+      },
+      "POST /notebook/api/notebooks/nb-1/artifacts": () => json({ artifact }, 201),
+    });
+    render(<NotebookView id="nb-1" />);
+    await userEvent.click(await screen.findByRole("button", { name: /^FAQ/u }));
+    const saved = await screen.findByRole("list", { name: "Saved study aids" });
+    expect(await within(saved).findByText("Read 12 sources for an FAQ?")).toBeTruthy();
+    expect(within(saved).getByText(/This uses your allowance: about \$0\.04\./u)).toBeTruthy();
+    expect(calls.filter((c) => c.endsWith("/evidence"))).toHaveLength(0);
+    await userEvent.click(within(saved).getByRole("button", { name: "Read them" }));
+    expect(await within(saved).findByRole("button", { name: /Floods in the valley/u })).toBeTruthy();
+    expect(calls.filter((c) => c.endsWith("/evidence"))).toHaveLength(12);
+    expect(most).toBeLessThanOrEqual(4);
+    expect(most).toBeGreaterThan(1);
+    const reads = bodies.filter((b) => b.key.endsWith("/evidence")).map((b) => (b.body as { source_id: string; kind: string }));
+    expect(reads.map((b) => b.source_id).sort()).toEqual([...unread].sort());
+    expect(reads.every((b) => b.kind === "faq")).toBe(true);
+  });
+
+  it("Cancel at the question reads nothing and makes nothing", async () => {
+    const calls = mock({ "POST /notebook/api/notebooks/nb-1/evidence/plan": () => json({ sources: 30, uncached: Array.from({ length: 30 }, (_, i) => `s${i}`), estimate_usd: 0.2 }) });
+    render(<NotebookView id="nb-1" />);
+    await userEvent.click(await screen.findByRole("button", { name: /^Quiz/u }));
+    const saved = await screen.findByRole("list", { name: "Saved study aids" });
+    await within(saved).findByText("Read 30 sources for a quiz?");
+    await userEvent.click(within(saved).getByRole("button", { name: "Cancel" }));
+    // The list goes with its last card, so ask the whole page.
+    await waitFor(() => expect(screen.queryByText("Read 30 sources for a quiz?")).toBeNull());
+    expect(calls.filter((c) => c.endsWith("/evidence") || (c.startsWith("POST") && c.endsWith("/artifacts")))).toHaveLength(0);
   });
 });
 

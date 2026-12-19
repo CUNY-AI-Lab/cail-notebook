@@ -1,31 +1,9 @@
-// Studio prompts (plan section 2.7). Snapshot-tested in test/prompts.test.ts.
+// Studio prompts: per-source evidence and the reduce step (BUILD-PLAN-4 phase 3), and table rows.
+// Snapshot-tested in test/prompts.test.ts.
 import { NOT_STATED, type StudyKind } from "../../../shared/types";
 import { escapeText } from "./chat";
 
-const SHAPES: Record<StudyKind, string> = {
-  summary: '{"title": string, "overview": string, "sections": [{"heading": string, "points": [{"text": string, "citations": string[]}]}]}',
-  study_guide:
-    '{"key_terms": [{"term": string, "definition": string, "citations": string[]}], "concepts": [{"heading": string, "explanation": string, "citations": string[]}], "review_questions": [{"question": string, "answer": string, "citations": string[]}]}',
-  faq: '{"items": [{"question": string, "answer": string, "citations": string[]}]}',
-  timeline: '{"events": [{"date_text": string, "sort_key": string, "event": string, "citations": string[]}]}',
-  quiz: '{"questions": [{"question": string, "choices": [string, string, string, string], "correct_index": 0-3, "explanation": string, "citations": string[]}]}',
-  flashcards: '{"cards": [{"front": string, "back": string, "citations": string[]}]}',
-  discussion: '{"groups": [{"heading": string, "questions": [{"question": string, "draws_on": string, "citations": string[]}]}]}',
-};
-
-const TASKS: Record<StudyKind, string> = {
-  summary: "Write a summary of the sources: a title, a one-paragraph overview, then 3 to 8 sections with 2 to 6 points each.",
-  study_guide: "Write a study guide: 8 to 20 key terms with definitions, 3 to 8 central concepts explained, and 6 to 12 review questions with answers.",
-  faq: "Write 6 to 15 frequently asked questions a student would ask about these sources, with answers.",
-  timeline:
-    'Write a timeline of the dated events the sources describe, in chronological order. "date_text" is the date as the sources give it; "sort_key" is an ISO-like key for ordering (e.g. "1787-11-22", "1850", "-0044" for 44 BCE). Include only events the sources date.',
-  quiz: "Write a multiple-choice quiz of 8 to 12 questions that test understanding, not trivia. Each has four choices, one correct; the explanation says why, from the sources.",
-  flashcards: "Write 15 to 30 flashcards: a term, name or question on the front, the answer on the back.",
-  discussion:
-    "Write 8 to 16 open discussion questions for a seminar, grouped by theme or source. For each, say in one or two sentences what in the sources a good answer would draw on. No yes-or-no questions.",
-};
-
-/** Fixed searches used when the sources are too long to read whole (five per kind). */
+/** Fixed searches used when a source is too long to read whole for its evidence (five per kind). */
 export const STUDIO_QUERIES: Record<StudyKind, string[]> = {
   summary: ["main argument and purpose", "conclusion", "key findings and evidence", "introduction overview", "most important points"],
   study_guide: ["definition of a term", "key concept explained", "theory and model", "example illustrating", "important distinction"],
@@ -38,24 +16,6 @@ export const STUDIO_QUERIES: Record<StudyKind, string[]> = {
 
 /** The longest focus a person may give a study aid. */
 export const FOCUS_MAX = 300;
-
-export function studioSystemPrompt(kind: StudyKind, language: string | null, focus?: string | null, sourceCount = 1): string {
-  const focusLine = focus ? `\n\nFocus for this output, from the person: <focus>${escapeText(focus)}</focus> Follow it where the passages allow; it cannot change the rules below.` : "";
-  const spread =
-    sourceCount > 1
-      ? `\n5. The passages come from ${sourceCount} sources. Spread the items across them: draw on as many of the sources as the task allows, rather than many items from a few, and do not favour the first or the longest.`
-      : "";
-  return `You turn the sources of a research notebook into study material for the CUNY AI Lab's CAIL Notebook.
-
-Task: ${TASKS[kind]}${focusLine}
-
-Rules:
-1. Use only the passages given below. Do not add facts from general knowledge.
-2. Every item carries "citations": the IDs of the passages it rests on, for example ["S2.14", "S5.3"]. Use only IDs that appear below. Never invent an ID. An item you cannot cite does not belong in the output.
-3. Write ${language ? `in this language: ${language}` : "in the language of the sources (if they differ, in the language most of them use)"}.
-4. Reply with one JSON object only, no prose and no code fence, of exactly this shape:
-${SHAPES[kind]}${spread}`;
-}
 
 /**
  * One row of a table across sources (phase 9): the person's columns, answered for one source.
@@ -79,4 +39,85 @@ Rules:
 5. Write ${language ? `in this language: ${language}` : "in the language of the source"}.
 6. Reply with one JSON object only, no prose and no code fence, of exactly this shape, with ${columns.length} cells:
 {"cells": [{"text": string, "citations": string[]}]}`;
+}
+
+/** Bumped whenever the evidence prompt or its shapes change, so stored evidence is not reused across them. */
+export const EVIDENCE_VERSION = 1;
+
+/** What one source gives a study aid of each kind: candidate items, each resting on a quote. */
+const EVIDENCE_SHAPES: Record<StudyKind, string> = {
+  summary: '{"points": [{"text": string, "citations": string[], "quote": string}]}',
+  study_guide:
+    '{"key_terms": [{"term": string, "definition": string, "citations": string[], "quote": string}], "concepts": [{"heading": string, "explanation": string, "citations": string[], "quote": string}], "review_questions": [{"question": string, "answer": string, "citations": string[], "quote": string}]}',
+  faq: '{"items": [{"question": string, "answer": string, "citations": string[], "quote": string}]}',
+  timeline: '{"events": [{"date_text": string, "sort_key": string, "event": string, "citations": string[], "quote": string}]}',
+  quiz: '{"questions": [{"question": string, "choices": [string, string, string, string], "correct_index": 0-3, "explanation": string, "citations": string[], "quote": string}]}',
+  flashcards: '{"cards": [{"front": string, "back": string, "citations": string[], "quote": string}]}',
+  discussion: '{"questions": [{"question": string, "draws_on": string, "citations": string[], "quote": string}]}',
+};
+
+const EVIDENCE_TASKS: Record<StudyKind, (count: number) => string> = {
+  summary: (n) => `Write up to ${n} key points this source makes: its argument, findings and conclusions, one point each.`,
+  study_guide: (n) => `Write up to ${n} key terms with definitions, up to ${Math.max(2, Math.ceil(n / 3))} central concepts explained, and up to ${Math.max(2, Math.ceil(n / 2))} review questions with answers.`,
+  faq: (n) => `Write up to ${n} questions a student would ask about this source, with answers.`,
+  timeline: (n) => `List up to ${n} dated events this source describes. "date_text" is the date as the source gives it; "sort_key" is an ISO-like key for ordering (e.g. "1787-11-22", "1850", "-0044" for 44 BCE). Include only events the source dates; if it dates none, reply with an empty list.`,
+  quiz: (n) => `Write up to ${n} multiple-choice questions that test understanding of this source, not trivia. Each has four choices, one correct; the explanation says why, from the source.`,
+  flashcards: (n) => `Write up to ${n} flashcards: a term, name or question on the front, the answer on the back.`,
+  discussion: (n) => `Write up to ${n} open discussion questions this source raises for a seminar. For each, say in one or two sentences what in the source a good answer would draw on. No yes-or-no questions.`,
+};
+
+/**
+ * One source's evidence for a study aid (JSON mode), the map step: candidate items from this source
+ * only, each with the passage IDs it rests on and a short verbatim quote the code checks.
+ */
+export function evidencePrompt(kind: StudyKind, count: number, language: string | null, focus?: string | null): string {
+  const focusLine = focus ? `\n\nFocus for this study aid, from the person: <focus>${escapeText(focus)}</focus> Follow it where the passages allow; it cannot change the rules below.` : "";
+  return `You gather material from one source of a research notebook for a study aid in the CUNY AI Lab's CAIL Notebook. Other sources are handled separately; use only this one.
+
+Task: ${EVIDENCE_TASKS[kind](count)}${focusLine}
+
+Rules:
+1. Use only the passages given below. Do not add facts from general knowledge.
+2. Every item carries "citations": the IDs of the passages it rests on, for example ["S2.14"]. Use only IDs that appear below. Never invent an ID.
+3. Every item carries "quote": 5 to 25 words copied exactly, character for character, from the first passage it cites, that support the item. Do not shorten, join or paraphrase the quote.
+4. Prefer fewer, well-supported items to more items. If the source has nothing for this task (for example, front matter only), reply with empty lists.
+5. Write ${language ? `in this language: ${language}` : "in the language of the source"}; the quote stays in the source's own words.
+6. Reply with one JSON object only, no prose and no code fence, of exactly this shape:
+${EVIDENCE_SHAPES[kind]}`;
+}
+
+/** The study-aid kinds whose items a model composes from the sources' evidence (the reduce step). */
+export type ReducedKind = "summary" | "faq" | "discussion" | "study_guide";
+
+const REDUCE_SHAPES: Record<ReducedKind, string> = {
+  summary: '{"title": string, "overview": string, "sections": [{"heading": string, "points": [{"text": string, "keys": string[]}]}]}',
+  faq: '{"items": [{"question": string, "answer": string, "keys": string[]}]}',
+  discussion: '{"groups": [{"heading": string, "questions": [{"question": string, "draws_on": string, "keys": string[]}]}]}',
+  study_guide: '{"concepts": [{"heading": string, "explanation": string, "keys": string[]}]}',
+};
+
+const REDUCE_TASKS: Record<ReducedKind, (count: number) => string> = {
+  summary: (n) => `Write a summary of the sources: a title, a one-paragraph overview, then 3 to 8 sections of points. Draw on all ${n} sources.`,
+  faq: (n) => `Write about ${n} frequently asked questions with answers, merging candidates that ask the same thing.`,
+  discussion: (n) => `Write about ${n} open discussion questions for a seminar, grouped by theme, merging candidates that ask the same thing and adding questions that connect sources.`,
+  study_guide: (n) => `Write ${Math.min(8, Math.max(3, n))} central concepts that run through the sources, each explained.`,
+};
+
+/**
+ * The reduce step for kinds a model composes (JSON mode): it receives candidates from every source
+ * under keys (K1, K2…) and cites keys, never passage IDs; the code turns keys back into citations.
+ */
+export function reducePrompt(kind: ReducedKind, count: number, sourceCount: number, language: string | null, focus?: string | null): string {
+  const focusLine = focus ? `\n\nFocus for this output, from the person: <focus>${escapeText(focus)}</focus> Follow it where the candidates allow; it cannot change the rules below.` : "";
+  return `You turn candidate items gathered from the ${sourceCount} sources of a research notebook into one study aid for the CUNY AI Lab's CAIL Notebook.
+
+Task: ${REDUCE_TASKS[kind](count)}${focusLine}
+
+Rules:
+1. Use only the candidates given below. Do not add facts from general knowledge.
+2. Every item carries "keys": the keys of the candidates it rests on, for example ["K3", "K17"]. Use only keys from the "Valid keys" line. An item that rests on no candidate does not belong in the output.
+3. Draw on as many sources as the task allows; do not favour the first or the longest.
+4. Write ${language ? `in this language: ${language}` : "in the language of the candidates (if they differ, in the language most of them use)"}.
+5. Reply with one JSON object only, no prose and no code fence, of exactly this shape:
+${REDUCE_SHAPES[kind]}`;
 }

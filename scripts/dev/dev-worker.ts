@@ -100,6 +100,54 @@ function scriptedTranscription(input: { audio?: unknown }): Response {
   return Response.json({ transcription_info: { language: "en", duration: seconds }, text: segments.map((s) => s.text).join(" "), segments, vtt: "" });
 }
 
+/** The scripted map step of a study aid: items from one source, each quoting the start of a passage it was given. */
+function scriptedEvidence(prompt: string): Record<string, unknown> {
+  const passages = [...prompt.matchAll(/<passage id="(S\d+\.\d+)"[^>]*>([\s\S]*?)<\/passage>/gu)].map((m) => ({ id: m[1] as string, quote: (m[2] as string).split(/\s+/u).slice(0, 8).join(" ") }));
+  if (!passages.length) return {};
+  const at = (i: number) => passages[Math.min(i, passages.length - 1)] as { id: string; quote: string };
+  const cite = (i: number) => ({ citations: [at(i).id], quote: at(i).quote });
+  if (prompt.includes("flashcards: a term"))
+    return {
+      cards: [
+        { front: "Faction", back: "A number of citizens united by a common interest.", ...cite(0) },
+        { front: "Republic", back: "Government in which a scheme of representation takes place.", ...cite(1) },
+        { front: "Liberty", back: "What air is to fire, an aliment without which faction expires.", ...cite(0) },
+      ],
+    };
+  if (prompt.includes("open discussion questions"))
+    return {
+      questions: [
+        { question: "Is faction a danger to be cured or a condition to be managed?", draws_on: "Madison's two methods of curing faction.", ...cite(0) },
+        { question: "Why might a large republic control faction better than a small one?", draws_on: "The argument for extending the sphere.", ...cite(0) },
+      ],
+    };
+  if (prompt.includes("dated events")) return { events: [{ date_text: "1787", sort_key: "1787", event: "The Federalist No. 10 is published.", ...cite(0) }] };
+  if (prompt.includes("multiple-choice"))
+    return { questions: [0, 1].map((i) => ({ question: `Scripted question ${i + 1}?`, choices: ["One", "Two", "Three", "Four"], correct_index: i, explanation: "As the source says.", ...cite(i) })) };
+  if (prompt.includes("key points this source makes")) return { points: [0, 1].map((i) => ({ text: `Scripted point ${i + 1}.`, ...cite(i) })) };
+  if (prompt.includes("key terms with definitions"))
+    return {
+      key_terms: ["Faction", "Republic", "Liberty"].map((term, i) => ({ term, definition: `What the source calls ${term.toLowerCase()}.`, ...cite(i) })),
+      concepts: [{ heading: "Curing faction", explanation: "Removing its causes or controlling its effects.", ...cite(0) }],
+      review_questions: [{ question: "What are the two methods of curing faction?", answer: "Removing its causes, or controlling its effects.", ...cite(0) }],
+    };
+  return {
+    items: [
+      { question: "What is this notebook about?", answer: "Its sources.", ...cite(0) },
+      { question: "Where does it say so?", answer: "In the passages cited.", ...cite(0) },
+    ],
+  };
+}
+
+/** The scripted reduce step: one item per candidate key, in order, keeping its question or text. */
+function scriptedReduce(prompt: string): Record<string, unknown> {
+  const lines = [...prompt.matchAll(/^(K\d+) \[S\d+\] (.*)$/gmu)].map((m) => ({ key: m[1] as string, fields: Object.fromEntries((m[2] as string).split(" | ").map((f) => [f.slice(0, f.indexOf(": ")), f.slice(f.indexOf(": ") + 2)])) as Record<string, string> }));
+  if (prompt.includes("Write a summary of the sources")) return { title: "Scripted summary", overview: "What the sources say, scripted.", sections: [{ heading: "Points", points: lines.map((l) => ({ text: l.fields.text, keys: [l.key] })) }] };
+  if (prompt.includes("frequently asked questions")) return { items: lines.map((l) => ({ question: l.fields.question, answer: l.fields.answer, keys: [l.key] })) };
+  if (prompt.includes("central concepts")) return { concepts: lines.map((l) => ({ heading: l.fields.heading, explanation: l.fields.explanation, keys: [l.key] })) };
+  return { groups: [{ heading: "Faction", questions: lines.map((l) => ({ question: l.fields.question, draws_on: l.fields.draws_on, keys: [l.key] })) }] };
+}
+
 /** The scripted Gateway: answers cite the first passages it was shown. */
 async function scripted(request: Request): Promise<Response> {
   const path = new URL(request.url).pathname;
@@ -125,17 +173,11 @@ async function scripted(request: Request): Promise<Response> {
         ? JSON.stringify({ summary: "A local summary written by the scripted Gateway.", topics: ["one", "two", "three", "four", "five"], questions: ["What does this source argue?", "Which examples does it give?", "What does it leave open?"] })
         : prompt.startsWith("You fill in one row")
           ? JSON.stringify({ cells: (/<columns>\n([\s\S]*?)\n<\/columns>/u.exec(prompt)?.[1] ?? "").split("\n").map((_, i) => (i === 1 ? { text: "Not stated in this source.", citations: [] } : { text: `What this source says, scripted (column ${i + 1}).`, citations: ids.slice(0, 1) })) })
-        : prompt.includes("flashcards: a term")
-          ? JSON.stringify({
-              cards: [
-                { front: "Faction", back: "A number of citizens united by a common interest.", citations: ids.slice(0, 1) },
-                { front: "Republic", back: "Government in which a scheme of representation takes place.", citations: ids.slice(1, 2).length ? ids.slice(1, 2) : ids.slice(0, 1) },
-                { front: "Liberty", back: "What air is to fire, an aliment without which faction expires.", citations: ids.slice(0, 1) },
-              ],
-            })
-          : prompt.includes("open discussion questions")
-            ? JSON.stringify({ groups: [{ heading: "Faction", questions: [{ question: "Is faction a danger to be cured or a condition to be managed?", draws_on: "Madison's two methods of curing faction.", citations: ids.slice(0, 1) }, { question: "Why might a large republic control faction better than a small one?", draws_on: "The argument for extending the sphere.", citations: ids.slice(0, 1) }] }] })
-            : JSON.stringify({ items: [{ question: "What is this notebook about?", answer: "Its sources.", citations: ids.slice(0, 1) }, { question: "Where does it say so?", answer: "In the passages cited.", citations: ids.slice(0, 1) }] });
+        : prompt.startsWith("You gather material from one source")
+          ? JSON.stringify(scriptedEvidence(prompt))
+          : prompt.startsWith("You turn candidate items")
+            ? JSON.stringify(scriptedReduce(prompt))
+            : JSON.stringify({});
       // A study aid takes a moment, as a real one does, so the card being written can be seen.
       if (!prompt.startsWith("You describe one source")) await new Promise((r) => setTimeout(r, 1500));
     } else if (ids.length && LONG.test(lastUserText(body.messages))) {

@@ -23,6 +23,7 @@ function mock(extra: Record<string, (init?: RequestInit) => Response>) {
       "GET /notebook/api/notebooks/nb-1": () => json({ notebook: { id: "nb-1", title: "N", source_count: 0, passage_count: 0, stored_bytes: 0, created_at: now, last_active_at: now, delete_after: now + 170 * 86_400_000 }, sources: [], threads: [] }),
       "GET /notebook/api/notebooks/nb-1/notes": () => json({ notes: [] }),
       "GET /notebook/api/notebooks/nb-1/artifacts": () => json({ artifacts: [] }),
+      "POST /notebook/api/notebooks/nb-1/evidence/plan": () => json({ sources: 1, uncached: [], estimate_usd: 0 }),
       "GET /notebook/api/notebooks": () => json({ notebooks: [], limits: { notebooks: 25, sources: 50, retention_days: 400, retention_warn_days: 30, stored_bytes: 0 } }),
       ...extra,
     };

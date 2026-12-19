@@ -199,96 +199,165 @@ The notebook's sources, in full, split into numbered passages:
 </source>"
 `;
 
-exports[`prompts > studio prompts > discussion 1`] = `
-"You turn the sources of a research notebook into study material for the CUNY AI Lab's CAIL Notebook.
+exports[`prompts > studio prompts > evidence, discussion 1`] = `
+"You gather material from one source of a research notebook for a study aid in the CUNY AI Lab's CAIL Notebook. Other sources are handled separately; use only this one.
 
-Task: Write 8 to 16 open discussion questions for a seminar, grouped by theme or source. For each, say in one or two sentences what in the sources a good answer would draw on. No yes-or-no questions.
+Task: Write up to 6 open discussion questions this source raises for a seminar. For each, say in one or two sentences what in the source a good answer would draw on. No yes-or-no questions.
 
 Rules:
 1. Use only the passages given below. Do not add facts from general knowledge.
-2. Every item carries "citations": the IDs of the passages it rests on, for example ["S2.14", "S5.3"]. Use only IDs that appear below. Never invent an ID. An item you cannot cite does not belong in the output.
-3. Write in the language of the sources (if they differ, in the language most of them use).
-4. Reply with one JSON object only, no prose and no code fence, of exactly this shape:
-{"groups": [{"heading": string, "questions": [{"question": string, "draws_on": string, "citations": string[]}]}]}"
+2. Every item carries "citations": the IDs of the passages it rests on, for example ["S2.14"]. Use only IDs that appear below. Never invent an ID.
+3. Every item carries "quote": 5 to 25 words copied exactly, character for character, from the first passage it cites, that support the item. Do not shorten, join or paraphrase the quote.
+4. Prefer fewer, well-supported items to more items. If the source has nothing for this task (for example, front matter only), reply with empty lists.
+5. Write in the language of the source; the quote stays in the source's own words.
+6. Reply with one JSON object only, no prose and no code fence, of exactly this shape:
+{"questions": [{"question": string, "draws_on": string, "citations": string[], "quote": string}]}"
 `;
 
-exports[`prompts > studio prompts > faq 1`] = `
-"You turn the sources of a research notebook into study material for the CUNY AI Lab's CAIL Notebook.
+exports[`prompts > studio prompts > evidence, faq 1`] = `
+"You gather material from one source of a research notebook for a study aid in the CUNY AI Lab's CAIL Notebook. Other sources are handled separately; use only this one.
 
-Task: Write 6 to 15 frequently asked questions a student would ask about these sources, with answers.
+Task: Write up to 6 questions a student would ask about this source, with answers.
 
 Rules:
 1. Use only the passages given below. Do not add facts from general knowledge.
-2. Every item carries "citations": the IDs of the passages it rests on, for example ["S2.14", "S5.3"]. Use only IDs that appear below. Never invent an ID. An item you cannot cite does not belong in the output.
-3. Write in the language of the sources (if they differ, in the language most of them use).
-4. Reply with one JSON object only, no prose and no code fence, of exactly this shape:
-{"items": [{"question": string, "answer": string, "citations": string[]}]}"
+2. Every item carries "citations": the IDs of the passages it rests on, for example ["S2.14"]. Use only IDs that appear below. Never invent an ID.
+3. Every item carries "quote": 5 to 25 words copied exactly, character for character, from the first passage it cites, that support the item. Do not shorten, join or paraphrase the quote.
+4. Prefer fewer, well-supported items to more items. If the source has nothing for this task (for example, front matter only), reply with empty lists.
+5. Write in the language of the source; the quote stays in the source's own words.
+6. Reply with one JSON object only, no prose and no code fence, of exactly this shape:
+{"items": [{"question": string, "answer": string, "citations": string[], "quote": string}]}"
 `;
 
-exports[`prompts > studio prompts > flashcards 1`] = `
-"You turn the sources of a research notebook into study material for the CUNY AI Lab's CAIL Notebook.
+exports[`prompts > studio prompts > evidence, flashcards 1`] = `
+"You gather material from one source of a research notebook for a study aid in the CUNY AI Lab's CAIL Notebook. Other sources are handled separately; use only this one.
 
-Task: Write 15 to 30 flashcards: a term, name or question on the front, the answer on the back.
+Task: Write up to 6 flashcards: a term, name or question on the front, the answer on the back.
 
 Rules:
 1. Use only the passages given below. Do not add facts from general knowledge.
-2. Every item carries "citations": the IDs of the passages it rests on, for example ["S2.14", "S5.3"]. Use only IDs that appear below. Never invent an ID. An item you cannot cite does not belong in the output.
-3. Write in the language of the sources (if they differ, in the language most of them use).
-4. Reply with one JSON object only, no prose and no code fence, of exactly this shape:
-{"cards": [{"front": string, "back": string, "citations": string[]}]}"
+2. Every item carries "citations": the IDs of the passages it rests on, for example ["S2.14"]. Use only IDs that appear below. Never invent an ID.
+3. Every item carries "quote": 5 to 25 words copied exactly, character for character, from the first passage it cites, that support the item. Do not shorten, join or paraphrase the quote.
+4. Prefer fewer, well-supported items to more items. If the source has nothing for this task (for example, front matter only), reply with empty lists.
+5. Write in the language of the source; the quote stays in the source's own words.
+6. Reply with one JSON object only, no prose and no code fence, of exactly this shape:
+{"cards": [{"front": string, "back": string, "citations": string[], "quote": string}]}"
 `;
 
-exports[`prompts > studio prompts > forty sources 1`] = `
-"You turn the sources of a research notebook into study material for the CUNY AI Lab's CAIL Notebook.
+exports[`prompts > studio prompts > evidence, quiz 1`] = `
+"You gather material from one source of a research notebook for a study aid in the CUNY AI Lab's CAIL Notebook. Other sources are handled separately; use only this one.
 
-Task: Write 6 to 15 frequently asked questions a student would ask about these sources, with answers.
+Task: Write up to 6 multiple-choice questions that test understanding of this source, not trivia. Each has four choices, one correct; the explanation says why, from the source.
 
 Rules:
 1. Use only the passages given below. Do not add facts from general knowledge.
-2. Every item carries "citations": the IDs of the passages it rests on, for example ["S2.14", "S5.3"]. Use only IDs that appear below. Never invent an ID. An item you cannot cite does not belong in the output.
-3. Write in the language of the sources (if they differ, in the language most of them use).
-4. Reply with one JSON object only, no prose and no code fence, of exactly this shape:
-{"items": [{"question": string, "answer": string, "citations": string[]}]}
-5. The passages come from 40 sources. Spread the items across them: draw on as many of the sources as the task allows, rather than many items from a few, and do not favour the first or the longest."
+2. Every item carries "citations": the IDs of the passages it rests on, for example ["S2.14"]. Use only IDs that appear below. Never invent an ID.
+3. Every item carries "quote": 5 to 25 words copied exactly, character for character, from the first passage it cites, that support the item. Do not shorten, join or paraphrase the quote.
+4. Prefer fewer, well-supported items to more items. If the source has nothing for this task (for example, front matter only), reply with empty lists.
+5. Write in the language of the source; the quote stays in the source's own words.
+6. Reply with one JSON object only, no prose and no code fence, of exactly this shape:
+{"questions": [{"question": string, "choices": [string, string, string, string], "correct_index": 0-3, "explanation": string, "citations": string[], "quote": string}]}"
 `;
 
-exports[`prompts > studio prompts > quiz 1`] = `
-"You turn the sources of a research notebook into study material for the CUNY AI Lab's CAIL Notebook.
+exports[`prompts > studio prompts > evidence, study_guide 1`] = `
+"You gather material from one source of a research notebook for a study aid in the CUNY AI Lab's CAIL Notebook. Other sources are handled separately; use only this one.
 
-Task: Write a multiple-choice quiz of 8 to 12 questions that test understanding, not trivia. Each has four choices, one correct; the explanation says why, from the sources.
+Task: Write up to 6 key terms with definitions, up to 2 central concepts explained, and up to 3 review questions with answers.
 
 Rules:
 1. Use only the passages given below. Do not add facts from general knowledge.
-2. Every item carries "citations": the IDs of the passages it rests on, for example ["S2.14", "S5.3"]. Use only IDs that appear below. Never invent an ID. An item you cannot cite does not belong in the output.
-3. Write in the language of the sources (if they differ, in the language most of them use).
-4. Reply with one JSON object only, no prose and no code fence, of exactly this shape:
-{"questions": [{"question": string, "choices": [string, string, string, string], "correct_index": 0-3, "explanation": string, "citations": string[]}]}"
+2. Every item carries "citations": the IDs of the passages it rests on, for example ["S2.14"]. Use only IDs that appear below. Never invent an ID.
+3. Every item carries "quote": 5 to 25 words copied exactly, character for character, from the first passage it cites, that support the item. Do not shorten, join or paraphrase the quote.
+4. Prefer fewer, well-supported items to more items. If the source has nothing for this task (for example, front matter only), reply with empty lists.
+5. Write in the language of the source; the quote stays in the source's own words.
+6. Reply with one JSON object only, no prose and no code fence, of exactly this shape:
+{"key_terms": [{"term": string, "definition": string, "citations": string[], "quote": string}], "concepts": [{"heading": string, "explanation": string, "citations": string[], "quote": string}], "review_questions": [{"question": string, "answer": string, "citations": string[], "quote": string}]}"
 `;
 
-exports[`prompts > studio prompts > study_guide 1`] = `
-"You turn the sources of a research notebook into study material for the CUNY AI Lab's CAIL Notebook.
+exports[`prompts > studio prompts > evidence, summary 1`] = `
+"You gather material from one source of a research notebook for a study aid in the CUNY AI Lab's CAIL Notebook. Other sources are handled separately; use only this one.
 
-Task: Write a study guide: 8 to 20 key terms with definitions, 3 to 8 central concepts explained, and 6 to 12 review questions with answers.
+Task: Write up to 6 key points this source makes: its argument, findings and conclusions, one point each.
 
 Rules:
 1. Use only the passages given below. Do not add facts from general knowledge.
-2. Every item carries "citations": the IDs of the passages it rests on, for example ["S2.14", "S5.3"]. Use only IDs that appear below. Never invent an ID. An item you cannot cite does not belong in the output.
-3. Write in the language of the sources (if they differ, in the language most of them use).
-4. Reply with one JSON object only, no prose and no code fence, of exactly this shape:
-{"key_terms": [{"term": string, "definition": string, "citations": string[]}], "concepts": [{"heading": string, "explanation": string, "citations": string[]}], "review_questions": [{"question": string, "answer": string, "citations": string[]}]}"
+2. Every item carries "citations": the IDs of the passages it rests on, for example ["S2.14"]. Use only IDs that appear below. Never invent an ID.
+3. Every item carries "quote": 5 to 25 words copied exactly, character for character, from the first passage it cites, that support the item. Do not shorten, join or paraphrase the quote.
+4. Prefer fewer, well-supported items to more items. If the source has nothing for this task (for example, front matter only), reply with empty lists.
+5. Write in the language of the source; the quote stays in the source's own words.
+6. Reply with one JSON object only, no prose and no code fence, of exactly this shape:
+{"points": [{"text": string, "citations": string[], "quote": string}]}"
 `;
 
-exports[`prompts > studio prompts > summary 1`] = `
-"You turn the sources of a research notebook into study material for the CUNY AI Lab's CAIL Notebook.
+exports[`prompts > studio prompts > evidence, timeline 1`] = `
+"You gather material from one source of a research notebook for a study aid in the CUNY AI Lab's CAIL Notebook. Other sources are handled separately; use only this one.
 
-Task: Write a summary of the sources: a title, a one-paragraph overview, then 3 to 8 sections with 2 to 6 points each.
+Task: List up to 6 dated events this source describes. "date_text" is the date as the source gives it; "sort_key" is an ISO-like key for ordering (e.g. "1787-11-22", "1850", "-0044" for 44 BCE). Include only events the source dates; if it dates none, reply with an empty list.
 
 Rules:
 1. Use only the passages given below. Do not add facts from general knowledge.
-2. Every item carries "citations": the IDs of the passages it rests on, for example ["S2.14", "S5.3"]. Use only IDs that appear below. Never invent an ID. An item you cannot cite does not belong in the output.
-3. Write in the language of the sources (if they differ, in the language most of them use).
-4. Reply with one JSON object only, no prose and no code fence, of exactly this shape:
-{"title": string, "overview": string, "sections": [{"heading": string, "points": [{"text": string, "citations": string[]}]}]}"
+2. Every item carries "citations": the IDs of the passages it rests on, for example ["S2.14"]. Use only IDs that appear below. Never invent an ID.
+3. Every item carries "quote": 5 to 25 words copied exactly, character for character, from the first passage it cites, that support the item. Do not shorten, join or paraphrase the quote.
+4. Prefer fewer, well-supported items to more items. If the source has nothing for this task (for example, front matter only), reply with empty lists.
+5. Write in the language of the source; the quote stays in the source's own words.
+6. Reply with one JSON object only, no prose and no code fence, of exactly this shape:
+{"events": [{"date_text": string, "sort_key": string, "event": string, "citations": string[], "quote": string}]}"
+`;
+
+exports[`prompts > studio prompts > reduce, discussion 1`] = `
+"You turn candidate items gathered from the 30 sources of a research notebook into one study aid for the CUNY AI Lab's CAIL Notebook.
+
+Task: Write about 12 open discussion questions for a seminar, grouped by theme, merging candidates that ask the same thing and adding questions that connect sources.
+
+Rules:
+1. Use only the candidates given below. Do not add facts from general knowledge.
+2. Every item carries "keys": the keys of the candidates it rests on, for example ["K3", "K17"]. Use only keys from the "Valid keys" line. An item that rests on no candidate does not belong in the output.
+3. Draw on as many sources as the task allows; do not favour the first or the longest.
+4. Write in the language of the candidates (if they differ, in the language most of them use).
+5. Reply with one JSON object only, no prose and no code fence, of exactly this shape:
+{"groups": [{"heading": string, "questions": [{"question": string, "draws_on": string, "keys": string[]}]}]}"
+`;
+
+exports[`prompts > studio prompts > reduce, faq 1`] = `
+"You turn candidate items gathered from the 30 sources of a research notebook into one study aid for the CUNY AI Lab's CAIL Notebook.
+
+Task: Write about 12 frequently asked questions with answers, merging candidates that ask the same thing.
+
+Rules:
+1. Use only the candidates given below. Do not add facts from general knowledge.
+2. Every item carries "keys": the keys of the candidates it rests on, for example ["K3", "K17"]. Use only keys from the "Valid keys" line. An item that rests on no candidate does not belong in the output.
+3. Draw on as many sources as the task allows; do not favour the first or the longest.
+4. Write in the language of the candidates (if they differ, in the language most of them use).
+5. Reply with one JSON object only, no prose and no code fence, of exactly this shape:
+{"items": [{"question": string, "answer": string, "keys": string[]}]}"
+`;
+
+exports[`prompts > studio prompts > reduce, study_guide 1`] = `
+"You turn candidate items gathered from the 30 sources of a research notebook into one study aid for the CUNY AI Lab's CAIL Notebook.
+
+Task: Write 8 central concepts that run through the sources, each explained.
+
+Rules:
+1. Use only the candidates given below. Do not add facts from general knowledge.
+2. Every item carries "keys": the keys of the candidates it rests on, for example ["K3", "K17"]. Use only keys from the "Valid keys" line. An item that rests on no candidate does not belong in the output.
+3. Draw on as many sources as the task allows; do not favour the first or the longest.
+4. Write in the language of the candidates (if they differ, in the language most of them use).
+5. Reply with one JSON object only, no prose and no code fence, of exactly this shape:
+{"concepts": [{"heading": string, "explanation": string, "keys": string[]}]}"
+`;
+
+exports[`prompts > studio prompts > reduce, summary 1`] = `
+"You turn candidate items gathered from the 30 sources of a research notebook into one study aid for the CUNY AI Lab's CAIL Notebook.
+
+Task: Write a summary of the sources: a title, a one-paragraph overview, then 3 to 8 sections of points. Draw on all 12 sources.
+
+Rules:
+1. Use only the candidates given below. Do not add facts from general knowledge.
+2. Every item carries "keys": the keys of the candidates it rests on, for example ["K3", "K17"]. Use only keys from the "Valid keys" line. An item that rests on no candidate does not belong in the output.
+3. Draw on as many sources as the task allows; do not favour the first or the longest.
+4. Write in the language of the candidates (if they differ, in the language most of them use).
+5. Reply with one JSON object only, no prose and no code fence, of exactly this shape:
+{"title": string, "overview": string, "sections": [{"heading": string, "points": [{"text": string, "keys": string[]}]}]}"
 `;
 
 exports[`prompts > studio prompts > table row 1`] = `
@@ -311,30 +380,19 @@ Rules:
 {"cells": [{"text": string, "citations": string[]}]}"
 `;
 
-exports[`prompts > studio prompts > timeline 1`] = `
-"You turn the sources of a research notebook into study material for the CUNY AI Lab's CAIL Notebook.
-
-Task: Write a timeline of the dated events the sources describe, in chronological order. "date_text" is the date as the sources give it; "sort_key" is an ISO-like key for ordering (e.g. "1787-11-22", "1850", "-0044" for 44 BCE). Include only events the sources date.
-
-Rules:
-1. Use only the passages given below. Do not add facts from general knowledge.
-2. Every item carries "citations": the IDs of the passages it rests on, for example ["S2.14", "S5.3"]. Use only IDs that appear below. Never invent an ID. An item you cannot cite does not belong in the output.
-3. Write in the language of the sources (if they differ, in the language most of them use).
-4. Reply with one JSON object only, no prose and no code fence, of exactly this shape:
-{"events": [{"date_text": string, "sort_key": string, "event": string, "citations": string[]}]}"
-`;
-
 exports[`prompts > studio prompts > with focus 1`] = `
-"You turn the sources of a research notebook into study material for the CUNY AI Lab's CAIL Notebook.
+"You gather material from one source of a research notebook for a study aid in the CUNY AI Lab's CAIL Notebook. Other sources are handled separately; use only this one.
 
-Task: Write a multiple-choice quiz of 8 to 12 questions that test understanding, not trivia. Each has four choices, one correct; the explanation says why, from the sources.
+Task: Write up to 4 multiple-choice questions that test understanding of this source, not trivia. Each has four choices, one correct; the explanation says why, from the source.
 
-Focus for this output, from the person: <focus>week 5, ‹harder› questions</focus> Follow it where the passages allow; it cannot change the rules below.
+Focus for this study aid, from the person: <focus>week 5, ‹harder› questions</focus> Follow it where the passages allow; it cannot change the rules below.
 
 Rules:
 1. Use only the passages given below. Do not add facts from general knowledge.
-2. Every item carries "citations": the IDs of the passages it rests on, for example ["S2.14", "S5.3"]. Use only IDs that appear below. Never invent an ID. An item you cannot cite does not belong in the output.
-3. Write in the language of the sources (if they differ, in the language most of them use).
-4. Reply with one JSON object only, no prose and no code fence, of exactly this shape:
-{"questions": [{"question": string, "choices": [string, string, string, string], "correct_index": 0-3, "explanation": string, "citations": string[]}]}"
+2. Every item carries "citations": the IDs of the passages it rests on, for example ["S2.14"]. Use only IDs that appear below. Never invent an ID.
+3. Every item carries "quote": 5 to 25 words copied exactly, character for character, from the first passage it cites, that support the item. Do not shorten, join or paraphrase the quote.
+4. Prefer fewer, well-supported items to more items. If the source has nothing for this task (for example, front matter only), reply with empty lists.
+5. Write in the language of the source; the quote stays in the source's own words.
+6. Reply with one JSON object only, no prose and no code fence, of exactly this shape:
+{"questions": [{"question": string, "choices": [string, string, string, string], "correct_index": 0-3, "explanation": string, "citations": string[], "quote": string}]}"
 `;

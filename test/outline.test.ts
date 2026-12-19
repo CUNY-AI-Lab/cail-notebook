@@ -135,14 +135,16 @@ describe("outlines", () => {
     expect(outline?.sections).toHaveLength(3);
   }, 60_000);
 
-  it("a study aid over an outlined source draws a passage from every section", async () => {
+  it("a study aid over an outlined source too long to read whole draws a passage from every section", async () => {
     const env = await makeEnv({ STUDIO_WHOLE_TOKENS: "5" } as any, {
       chat: (body) => {
         const system = String(body.messages[0].content);
         if (system.startsWith("You outline one section")) return { content: JSON.stringify({ title: "T", summary: "S." }) };
         if (system.startsWith("You describe one source")) return { content: JSON.stringify({ summary: "A long history.", topics: ["harbour"], questions: [] }) };
-        const first = /<passage id="(S\d+\.\d+)"/u.exec(String(body.messages[1].content))?.[1] ?? "S1.1";
-        return { content: JSON.stringify({ items: [{ question: "Q", answer: "A", citations: [first] }, { question: "Q2", answer: "A2", citations: [first] }] }) };
+        if (system.startsWith("You turn candidate items")) return { content: "{}" };
+        const [, first, text] = /<passage id="(S\d+\.\d+)"[^>]*>([\s\S]*?)<\/passage>/u.exec(String(body.messages[1].content)) ?? [];
+        const quote = String(text).split(/\s+/u).slice(0, 8).join(" ");
+        return { content: JSON.stringify({ items: [{ question: "Q", answer: "A", citations: [first], quote }, { question: "Q2", answer: "A2", citations: [first], quote }] }) };
       },
     });
     const id = await createNotebook(env);
@@ -150,9 +152,10 @@ describe("outlines", () => {
     const sections = await runInDurableObject(notebookStub(env, ALICE, id), (instance: NotebookStore) => instance.sections(long.id));
     const res = await call(api(`/notebooks/${id}/artifacts`), { method: "POST", body: { kind: "faq" }, env });
     expect(res.status).toBe(201);
-    const studio = (await chatBodies(env)).filter((b) => b.response_format && String(b.messages[0].content).startsWith("You turn the sources")).at(-1);
+    // The source is too long to read whole: its evidence call gets the outline and a passage from every section.
+    const studio = (await chatBodies(env)).filter((b) => b.response_format && String(b.messages[0].content).startsWith("You gather material from one source")).at(-1);
     const user = String(studio.messages[1].content);
-    expect(user).toContain("Outlines (not citable):");
+    expect(user).toContain("Outline (not citable):");
     const seqs = [...user.matchAll(/<passage id="S1\.(\d+)"/gu)].map((m) => Number(m[1]));
     for (const s of sections) expect(seqs.some((q) => q >= s.from_seq && q <= s.to_seq), s.title).toBe(true);
   }, 60_000);

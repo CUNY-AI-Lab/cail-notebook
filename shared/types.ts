@@ -176,8 +176,12 @@ export interface Artifact {
   body: unknown;
   citations: Citation[];
   model: string | null;
-  /** "whole" when every passage was read, "summaries" when summaries plus searched passages were. */
-  mode: "whole" | "summaries";
+  /**
+   * "sources" when each source was read on its own and the results put together (BUILD-PLAN-4 phase 3);
+   * on older study aids, "whole" when every passage was read at once, "summaries" when summaries plus
+   * searched passages were.
+   */
+  mode: "whole" | "summaries" | "sources";
   created_at: number;
   /** True when the viewer made it. */
   mine: boolean;
@@ -193,6 +197,8 @@ export interface Artifact {
   focus?: string | null;
   /** Items the model wrote without a usable citation, left out of the output. */
   items_dropped?: number;
+  /** Per-source evidence behind it: candidate items kept, dropped because their quote was not in the source, and re-cited to the passage holding the quote. */
+  evidence?: { candidates: number; dropped: number; moved: number };
 }
 
 /** One passage found by "Find in sources": a snippet with the matched words' offsets in it. */

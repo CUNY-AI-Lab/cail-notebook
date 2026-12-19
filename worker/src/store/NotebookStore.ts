@@ -87,6 +87,17 @@ export interface Hit {
   passages: ContextPassage[];
 }
 
+/** What a source's study-aid evidence is stored under. */
+export interface EvidenceKey {
+  kind: string;
+  model: string;
+  prompt_version: number;
+  /** A hash of the focus, or "" for none. */
+  focus_hash: string;
+  /** The language asked for, or "". */
+  language: string;
+}
+
 export interface ContextPassage {
   id: string;
   source_n: number;
@@ -101,6 +112,7 @@ interface ArtifactMeta {
   sources_unused?: number[];
   focus: string | null;
   items_dropped?: number;
+  evidence?: { candidates: number; dropped: number; moved: number };
 }
 
 export interface SourceForModel {
@@ -364,6 +376,7 @@ export class NotebookStore extends DurableObject {
       this.sql.exec("DELETE FROM source_text WHERE source_id = ?", id);
       this.sql.exec("DELETE FROM jobs WHERE source_id = ?", id);
       this.sql.exec("DELETE FROM sections WHERE source_id = ?", id);
+      this.sql.exec("DELETE FROM evidence WHERE source_id = ?", id);
       this.sql.exec("DELETE FROM sources WHERE id = ?", id);
     });
     this.texts.delete(id);
@@ -868,10 +881,46 @@ export class NotebookStore extends DurableObject {
     return result;
   }
 
+  // ---- Study-aid evidence (BUILD-PLAN-4 phase 3) ----
+
+  /** A source's stored evidence for one kind, model, prompt version, focus and language, or null. */
+  async evidence(sourceId: string, key: EvidenceKey): Promise<string | null> {
+    const row = this.sql
+      .exec("SELECT body FROM evidence WHERE source_id = ? AND kind = ? AND model = ? AND prompt_version = ? AND focus_hash = ? AND language = ?", sourceId, key.kind, key.model, key.prompt_version, key.focus_hash, key.language)
+      .toArray()[0];
+    return row ? String(row.body) : null;
+  }
+
+  /** Which of these sources already have evidence for the key. */
+  async evidenceCached(sourceIds: string[], key: EvidenceKey): Promise<string[]> {
+    return sourceIds.filter(
+      (id) => this.sql.exec("SELECT 1 FROM evidence WHERE source_id = ? AND kind = ? AND model = ? AND prompt_version = ? AND focus_hash = ? AND language = ?", id, key.kind, key.model, key.prompt_version, key.focus_hash, key.language).toArray().length > 0,
+    );
+  }
+
+  /** Stores a source's evidence (replacing any for the same key); a source deleted meanwhile stores nothing. */
+  async putEvidence(sourceId: string, key: EvidenceKey, body: string): Promise<void> {
+    if (!this.sql.exec("SELECT 1 FROM sources WHERE id = ?", sourceId).toArray().length) return;
+    this.sql.exec("INSERT OR REPLACE INTO evidence (source_id, kind, model, prompt_version, focus_hash, language, body, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", sourceId, key.kind, key.model, key.prompt_version, key.focus_hash, key.language, body, Date.now());
+  }
+
+  /** Passages of one source by sequence number, in order (for checking a quote near the cited passage). */
+  async passagesOf(sourceId: string, seqs: number[]): Promise<ContextPassage[]> {
+    const source = this.sql.exec("SELECT n FROM sources WHERE id = ?", sourceId).toArray()[0];
+    if (!source || !seqs.length) return [];
+    const text = this.text(sourceId);
+    const out: ContextPassage[] = [];
+    for (const seq of [...new Set(seqs)].sort((a, b) => a - b).slice(0, 200)) {
+      const row = this.sql.exec("SELECT seq, start_char, end_char, page_label FROM passages WHERE source_id = ? AND seq = ?", sourceId, seq).toArray()[0];
+      if (row) out.push({ id: `S${Number(source.n)}.${Number(row.seq)}`, source_n: Number(source.n), page: row.page_label === null ? null : String(row.page_label), text: text.slice(Number(row.start_char), Number(row.end_char)).trim() });
+    }
+    return out;
+  }
+
   /** Resolves passage IDs ("S3.41") to citation details; unknown IDs are left out. */
   async resolvePassages(ids: string[]): Promise<Array<Omit<Citation, "marker">>> {
     const result: Array<Omit<Citation, "marker">> = [];
-    for (const id of ids.slice(0, 500)) {
+    for (const id of ids.slice(0, 2000)) {
       const match = PASSAGE_ID.exec(id);
       if (!match) continue;
       const row = this.sql
@@ -1090,7 +1139,7 @@ export class NotebookStore extends DurableObject {
       created_at: Number(row.created_at),
       mine: isMine(row.author ?? null, viewer),
       shared: Number(row.shared) === 1,
-      ...(meta ? { sources_used: meta.sources_used, sources_offered: meta.sources_offered, sources_unused: meta.sources_unused ?? [], focus: meta.focus, ...(meta.items_dropped ? { items_dropped: meta.items_dropped } : {}) } : {}),
+      ...(meta ? { sources_used: meta.sources_used, sources_offered: meta.sources_offered, sources_unused: meta.sources_unused ?? [], focus: meta.focus, ...(meta.items_dropped ? { items_dropped: meta.items_dropped } : {}), ...(meta.evidence ? { evidence: meta.evidence } : {}) } : {}),
     };
   }
 
@@ -1110,7 +1159,7 @@ export class NotebookStore extends DurableObject {
         body: artifact.body,
         citations: artifact.citations,
         mode: artifact.mode,
-        ...(artifact.sources_used ? { _meta: { sources_used: artifact.sources_used, sources_offered: artifact.sources_offered ?? 0, sources_unused: artifact.sources_unused ?? [], focus: artifact.focus ?? null, ...(artifact.items_dropped ? { items_dropped: artifact.items_dropped } : {}) } satisfies ArtifactMeta } : {}),
+        ...(artifact.sources_used ? { _meta: { sources_used: artifact.sources_used, sources_offered: artifact.sources_offered ?? 0, sources_unused: artifact.sources_unused ?? [], focus: artifact.focus ?? null, ...(artifact.items_dropped ? { items_dropped: artifact.items_dropped } : {}), ...(artifact.evidence ? { evidence: artifact.evidence } : {}) } satisfies ArtifactMeta } : {}),
       }),
       artifact.model, Date.now(), authorFor(viewer), viewer.owner ? 1 : 0,
     );
