@@ -69,6 +69,9 @@ describe("outlines", () => {
     const summaryCall = (await chatBodies(env)).find((b) => String(b.messages[0].content).startsWith("You describe one source"));
     expect(String(summaryCall.messages[1].content)).toContain("Outline of the document, section by section:");
     expect(String(summaryCall.messages[1].content)).toContain("§2 A chapter: What this chapter covers.");
+    // And the beginning of the document, where a byline and a copyright page are (BUILD-PLAN-5 phase 2).
+    expect(String(summaryCall.messages[1].content)).toContain(`Beginning of the document:\n\n${LONG.slice(0, 200)}`);
+    expect(String(summaryCall.messages[1].content).indexOf("Beginning of the document:")).toBeLessThan(String(summaryCall.messages[1].content).indexOf("Outline of the document"));
     // The reader gets the sections.
     const window = await json(await call(api(`/notebooks/${id}/sources/${source.id}/text?from=0&to=0`), { env }));
     expect(window.sections.map((s: any) => s.idx)).toEqual([0, 1, 2]);
@@ -165,7 +168,8 @@ describe("bibliographic details", () => {
   it("accepts only well-formed authors and years", () => {
     expect(bibliographic(["W. E. B. Du Bois"], "1903")).toEqual({ authors: ["W. E. B. Du Bois"], year: "1903" });
     expect(bibliographic([], null)).toEqual({ authors: [], year: null });
-    expect(bibliographic(Array.from({ length: 11 }, () => "A"), null)).toBeNull();
+    expect(bibliographic(Array.from({ length: 50 }, () => "A"), null)?.authors).toHaveLength(50);
+    expect(bibliographic(Array.from({ length: 51 }, () => "A"), null)).toBeNull();
     expect(bibliographic(["x".repeat(101)], null)).toBeNull();
     expect(bibliographic(["A"], "circa 1900")).toBeNull();
     expect(bibliographic("Du Bois", null)).toBeNull();
@@ -179,7 +183,9 @@ describe("bibliographic details", () => {
     const ok = await json(await patch({ authors: ["W. E. B. Du Bois"], year: "1903" }));
     expect(ok.source).toMatchObject({ authors: ["W. E. B. Du Bois"], year: "1903" });
     expect((await patch({ year: "03" })).status).toBe(400);
-    expect((await patch({ authors: Array.from({ length: 11 }, () => "A") })).status).toBe(400);
+    expect((await patch({ authors: Array.from({ length: 13 }, (_, i) => `Author ${i}`) })).status).toBe(200);
+    expect((await patch({ authors: Array.from({ length: 51 }, () => "A") })).status).toBe(400);
+    await patch({ authors: ["W. E. B. Du Bois"] });
     const cleared = await json(await patch({ year: "" }));
     expect(cleared.source).toMatchObject({ authors: ["W. E. B. Du Bois"], year: null });
   });

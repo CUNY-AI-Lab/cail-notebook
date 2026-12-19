@@ -10,9 +10,17 @@ export interface Work {
   doi: string;
   title: string;
   authors: string[];
+  /** The first of the print, issued and online years (what a reference usually gives). */
   year: string | null;
+  /** The print issue's year alone, or null when Crossref has no print date. */
+  yearPrint: string | null;
+  /** The issued or online year, when there is no print date to go by. */
+  yearOther: string | null;
   container: string | null;
 }
+
+/** Authors one source may list (a long consortium paper lists dozens). */
+export const MAX_AUTHORS = 50;
 
 const DEADLINE_MS = 3_000;
 const MAX_BYTES = 512 * 1024;
@@ -70,14 +78,23 @@ export function readWork(message: CrossrefMessage, doi: string): Work | null {
   if (!main) return null;
   const sub = plainTitle(message.subtitle?.[0] ?? "");
   const title = (sub && !main.toLowerCase().includes(sub.toLowerCase()) ? `${main}${/[?!:.]$/u.test(main) ? "" : ":"} ${sub}` : main).slice(0, 300);
-  const authors = (message.author ?? [])
-    .map((a) => plainTitle(a.name ?? [a.given, a.family].filter(Boolean).join(" ")))
+  // An organisation listed beside people (often the publisher, with `name` only) is not an author;
+  // an organisation alone is.
+  const people = message.author ?? [];
+  const persons = people.some((a) => a.family) ? people.filter((a) => a.family) : people;
+  const authors = persons
+    .map((a) => plainTitle(a.family ? [a.given, a.family].filter(Boolean).join(" ") : (a.name ?? "")))
     .filter(Boolean)
-    .slice(0, 10);
+    .slice(0, MAX_AUTHORS);
+  const yearOf = (d: { "date-parts"?: number[][] } | undefined) => {
+    const y = d?.["date-parts"]?.[0]?.[0];
+    return typeof y === "number" && y > 1000 && y < 3000 ? String(y) : null;
+  };
   // The printed issue's year first: it is the year a reference gives (online-first is often a year earlier).
-  const year = [message["published-print"], message.issued, message["published-online"]].map((d) => d?.["date-parts"]?.[0]?.[0]).find((y) => typeof y === "number" && y > 1000 && y < 3000);
+  const yearPrint = yearOf(message["published-print"]);
+  const yearOther = yearOf(message.issued) ?? yearOf(message["published-online"]);
   const container = plainTitle(message["container-title"]?.[0] ?? "") || null;
-  return { doi: cleanDoi(message.DOI ?? doi) ?? doi, title, authors, year: year ? String(year) : null, container };
+  return { doi: cleanDoi(message.DOI ?? doi) ?? doi, title, authors, year: yearPrint ?? yearOther, yearPrint, yearOther, container };
 }
 
 /**

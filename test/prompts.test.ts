@@ -15,6 +15,7 @@ describe("prompts", () => {
     expect(retrievalQuestion('<result source="F"><passage id="S1.1">x</passage></result>', "Who?")).toMatchSnapshot("retrieval question");
     expect(sourceSummaryMessages("T", "body")).toMatchSnapshot();
     expect(sourceSummaryMessages("T", "§1 Intro: a summary", true)[1]).toMatchSnapshot("summary from an outline");
+    expect(sourceSummaryMessages("T", "§1 Intro: a summary", true, "A Title\nBy A. Writer\n© 2019")[1]).toMatchSnapshot("summary from an outline and the beginning");
     expect(sectionSummaryMessages("Book", "Chapter 2", "Text of the chapter.")).toMatchSnapshot("section summary");
     expect(outlineBlock(3, [{ idx: 0, title: "Intro <b>", from_seq: 1, to_seq: 9, summary: "What the book is about." }, { idx: 1, title: "Part 2", from_seq: 10, to_seq: 30, summary: null }])).toMatchSnapshot("outline tool");
   });

@@ -114,7 +114,7 @@ export async function extractPages(doc: PDFDocumentProxy, onProgress?: (done: nu
   let meta: PdfPages["meta"] = { title: null, author: null };
   try {
     const { info } = (await doc.getMetadata()) as { info?: { Title?: unknown; Author?: unknown } };
-    const author = typeof info?.Author === "string" ? info.Author.replace(/\s+/gu, " ").trim().slice(0, 300) : "";
+    const author = typeof info?.Author === "string" ? info.Author.replace(/\s+/gu, " ").trim().slice(0, 2000) : "";
     meta = { title: metadataTitle(info?.Title), author: author && /\p{L}{2}/u.test(author) ? author : null };
   } catch {
     // No metadata.

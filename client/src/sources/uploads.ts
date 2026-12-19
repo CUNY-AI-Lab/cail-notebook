@@ -339,7 +339,7 @@ export class UploadQueue {
     const body = pdfSource(read);
     const file = item.file;
     if (!file) return;
-    const result = await submitSource(this.notebookId, { ...body, title: titleFromName(file.name), title_auto: true, ...(item.language ? { language: item.language } : {}), ...(item.origin ? { origin: item.origin } : {}) }, { blob: file, type: MIME.pdf }, { metadataTitle: read.meta.title });
+    const result = await submitSource(this.notebookId, { ...body, title: titleFromName(file.name), title_auto: true, ...(item.language ? { language: item.language } : {}), ...(item.origin ? { origin: item.origin } : {}) }, { blob: file, type: MIME.pdf }, { metadataTitle: read.meta.title, metadataAuthor: read.meta.author });
     void read.doc.loadingTask.destroy();
     item.read = undefined;
     const notice = [extra, result.warning].filter(Boolean).join(" ");

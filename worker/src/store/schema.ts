@@ -128,7 +128,8 @@ export const MIGRATIONS: readonly (readonly string[])[] = [
   // member whose focus a row answers (NULL for the owner's, and for rows with no focus, which everyone
   // shares); `bytes` counts toward the notebook's storage; `used_at` picks what goes when a source
   // holds too many rows. Focused rows from before this cannot be attributed (the hash is one-way):
-  // they are a cache, remade on the next request, so they go.
+  // they are a cache, remade on the next request, so they go. `sources.file_name` keeps the name a
+  // title was made from (phase 2), so a "Author - YYYY - Title" name can fill details last.
   [
     "ALTER TABLE evidence ADD COLUMN author TEXT",
     "ALTER TABLE evidence ADD COLUMN bytes INTEGER NOT NULL DEFAULT 0",
@@ -136,6 +137,7 @@ export const MIGRATIONS: readonly (readonly string[])[] = [
     "DELETE FROM evidence WHERE focus_hash <> ''",
     "UPDATE evidence SET bytes = LENGTH(CAST(body AS BLOB)), used_at = created_at",
     "CREATE INDEX evidence_author ON evidence (author) WHERE author IS NOT NULL",
+    "ALTER TABLE sources ADD COLUMN file_name TEXT",
   ],
 ];
 

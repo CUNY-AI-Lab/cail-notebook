@@ -17,6 +17,8 @@ function crossref(seen: string[] = []) {
     const doi = decodeURIComponent(url.pathname.replace(/^\/works\//u, "")).toLowerCase();
     if (doi === "10.1080/0740770x.2012.720826") return reply(ngo);
     if (doi === "10.1215/01636545-2007-024") return reply(nyongo);
+    // Invented: online in 2007, no print date (as Crossref holds some Oxford journals' articles).
+    if (doi === "10.9999/online-only") return reply({ status: "ok", message: { DOI: "10.9999/online-only", title: ["Stylometry of an Imagined Poet"], author: [{ given: "Eva", family: "Writer" }], issued: { "date-parts": [[2007, 10]] }, "published-online": { "date-parts": [[2007, 10, 1]] } } });
     return reply({ status: "error", message: "Resource not found." }, 404);
   });
 }
@@ -39,13 +41,25 @@ describe("DOIs and Crossref records", () => {
     expect(plainTitle("<i>Punk</i>&#8217;d Theory &#x2014; again")).toBe("Punk’d Theory — again");
     // The print year, not the earlier online-first one.
     expect(readWork({ title: ["T"], issued: { "date-parts": [[2013, 11]] }, "published-print": { "date-parts": [[2014, 3]] } }, "10.1/y")?.year).toBe("2014");
-    expect(readWork({ title: ["Main"], subtitle: ["A <scp>Sub</scp>title"], author: [{ given: "A.", family: "B" }], issued: { "date-parts": [[2001]] } }, "10.1/x")).toEqual({ doi: "10.1/x", title: "Main: A Subtitle", authors: ["A. B"], year: "2001", container: null });
+    expect(readWork({ title: ["Main"], subtitle: ["A <scp>Sub</scp>title"], author: [{ given: "A.", family: "B" }], issued: { "date-parts": [[2001]] } }, "10.1/x")).toEqual({ doi: "10.1/x", title: "Main: A Subtitle", authors: ["A. B"], year: "2001", yearPrint: null, yearOther: "2001", container: null });
+  });
+
+  it("keeps the print year apart from the online one, up to 50 authors, and drops an organisation listed beside people", () => {
+    const work = readWork({ title: ["T"], issued: { "date-parts": [[2007, 10]] }, "published-online": { "date-parts": [[2007, 10]] } }, "10.1/z");
+    expect(work).toMatchObject({ year: "2007", yearPrint: null, yearOther: "2007" });
+    const printed = readWork({ title: ["T"], issued: { "date-parts": [[2013]] }, "published-print": { "date-parts": [[2014]] } }, "10.1/z");
+    expect(printed).toMatchObject({ year: "2014", yearPrint: "2014", yearOther: "2013" });
+    const many = Array.from({ length: 60 }, (_, i) => ({ given: "A.", family: `Person${i}` }));
+    expect(readWork({ title: ["T"], author: many }, "10.1/z")?.authors).toHaveLength(50);
+    const withOrg = readWork({ title: ["T"], author: [{ given: "Pat", family: "Garland" }, { name: "Philosophy Documentation Center" }] }, "10.1/z");
+    expect(withOrg?.authors).toEqual(["Pat Garland"]);
+    expect(readWork({ title: ["T"], author: [{ name: "The Lab Collective" }] }, "10.1/z")?.authors).toEqual(["The Lab Collective"]);
   });
 
   it("reads a work, and gives null for a 404, a failed request or an oversized reply", async () => {
     const seen: string[] = [];
     crossref(seen);
-    expect(await lookupDoi("10.1080/0740770x.2012.720826")).toEqual({ doi: "10.1080/0740770x.2012.720826", title: "Punk in the Shadow of War", authors: ["Fiona I.B. Ngô"], year: "2012", container: "Women & Performance: a journal of feminist theory" });
+    expect(await lookupDoi("10.1080/0740770x.2012.720826")).toMatchObject({ doi: "10.1080/0740770x.2012.720826", title: "Punk in the Shadow of War", authors: ["Fiona I.B. Ngô"], year: "2012", container: "Women & Performance: a journal of feminist theory" });
     expect(seen[0]).toBe("https://api.crossref.org/works/10.1080%2F0740770x.2012.720826");
     expect(await lookupDoi("10.9999/nothing")).toBeNull();
     expect(await lookupDoi("10.1080/0740770x.2012.720826", { fetcher: async () => Promise.reject(new Error("down")) })).toBeNull();
@@ -93,6 +107,47 @@ describe("identifying a source", () => {
     const auto = await add(env, id, "10.1215@01636545-2007-024", "Text.");
     await call(api(`/notebooks/${id}/sources/${auto.id}`), { method: "PATCH", env, body: { title: "My name for it" } });
     expect((await identify(env, id, auto.id)).title).toBe("My name for it");
+  });
+
+  it("the printed issue year outranks Crossref's online date", async () => {
+    crossref();
+    const env = await makeEnv();
+    const id = await createNotebook(env);
+    const source = await add(env, id, "10.9999@online-only", "Literary Studies Imagined, Vol. 23, No. 2, 2008\nStylometry of an Imagined Poet\nEva Writer\nAdvance Access published 2007.");
+    expect(await identify(env, id, source.id)).toMatchObject({ title: "Stylometry of an Imagined Poet", authors: ["Eva Writer"], year: "2008" });
+  });
+
+  it("without a DOI: a JSTOR cover gives authors and year; a PDF Author field counts only when the page prints the names", async () => {
+    crossref();
+    const env = await makeEnv();
+    const id = await createNotebook(env);
+    const identifyWith = async (sid: string, body: Record<string, unknown>) => (await json(await call(api(`/notebooks/${id}/sources/${sid}/identify`), { method: "POST", env, body }))).source;
+    const cover = await add(env, id, "traber-like", "The Unreal Scene\nAuthor(s): Daniel Q. Writer\nSource: Imaginary Cultures, No. 48 (Spring, 2001), pp. 30-64\nPublished by: A Press\nStable URL: https://www.jstor.org/stable/1234567\n");
+    expect(await identifyWith(cover.id, { metadata_title: null })).toMatchObject({ authors: ["Daniel Q. Writer"], year: "2001" });
+    const page = "Text Mining Imagined\nIngrid Fein, Kurt Horn and David Mayer\nJournal of Imagined Software, Volume 25, Issue 5, March 2008\n";
+    const meta = await add(env, id, "v25i05", page);
+    expect(await identifyWith(meta.id, { metadata_title: "Text Mining Imagined", metadata_author: "Fein, Ingrid; Horn, Kurt; Mayer, David" })).toMatchObject({ title: "Text Mining Imagined", authors: ["Ingrid Fein", "Kurt Horn", "David Mayer"], year: "2008" });
+    const admin = await add(env, id, "scan-77", page);
+    expect((await identifyWith(admin.id, { metadata_author: "Administrator" })).authors).toEqual([]);
+  });
+
+  it("never replaces authors or a year the person set", async () => {
+    crossref();
+    const env = await makeEnv();
+    const id = await createNotebook(env);
+    const source = await add(env, id, "10.9999@online-only", "Literary Studies Imagined, Vol. 23, No. 2, 2008");
+    await call(api(`/notebooks/${id}/sources/${source.id}`), { method: "PATCH", env, body: { authors: ["Someone Else"], year: "1999" } });
+    expect(await identify(env, id, source.id)).toMatchObject({ authors: ["Someone Else"], year: "1999" });
+  });
+
+  it("a file name in Zotero's form fills authors and year last, after the summary step", async () => {
+    crossref();
+    const env = await makeEnv({}, { chat: () => ({ content: JSON.stringify({ summary: "About it.", topics: ["a", "b", "c", "d", "e"], questions: [], authors: [], year: null, title: null, doi: null }) }) });
+    const id = await createNotebook(env);
+    const source = await add(env, id, "Writer and Other - 2014 - A Joint Paper", "A paper whose pages print neither names nor a year.");
+    let job = source.job;
+    for (let i = 0; i < 20 && job.state !== "done"; i++) job = (await json(await call(api(`/notebooks/${id}/jobs/${job.id}/step`), { method: "POST", env }))).job;
+    expect((await json(await call(api(`/notebooks/${id}/sources/${source.id}`), { env }))).source).toMatchObject({ authors: ["Writer", "Other"], year: "2014" });
   });
 
   it("the summary step's stated title replaces a file name; its stated DOI is looked up", async () => {

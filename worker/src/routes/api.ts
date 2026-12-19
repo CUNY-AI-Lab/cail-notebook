@@ -24,7 +24,8 @@ import { limits as limitsOf, type Limits, DAY_MS, wholeContextLimit } from "../l
 import { logChatTurn, logger } from "../logging";
 import { validPages, type PageRange } from "../passages";
 import { sectionSummaryMessages, sourceSummaryMessages } from "../prompts/chat";
-import { cleanDoi, doiFromName, doiInText, lookupDoi, TITLE_FROM } from "../crossref";
+import { bestYear, fileNameDetails, frontMatter, issueYear, jstorCover, metadataAuthors, stripChapterNumber } from "../bibliography";
+import { cleanDoi, doiFromName, doiInText, lookupDoi, MAX_AUTHORS, TITLE_FROM } from "../crossref";
 import { deleteNotebook } from "../retention";
 import { notebookStub, originalKey, subjectHash } from "../store/address";
 import type { AuthoredKind, ThreadViewer } from "../store/NotebookStore";
@@ -640,25 +641,30 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
   });
 
   // Identifies a source just added: by its DOI (in its file name or first two pages) through Crossref,
-  // else by the title in its PDF metadata. Changes the title only while it is still automatic.
+  // and by what its first pages print (an issue line, a JSTOR cover, a book's copyright page) and its
+  // PDF metadata, the Author field kept only when the page prints those names (bibliography.ts).
+  // Changes the title only while it is still automatic; authors and year fill only what is empty.
   api.post("/notebooks/:id/sources/:sid/identify", async (c) => {
     const access = await owned(c);
     const { stub } = access;
     await mayChange(access, "source", sourceId(c));
-    const body = await readJson(c.req.raw, 4 * 1024);
+    const body = await readJson(c.req.raw, 8 * 1024);
     const started = Date.now();
     const known = await viaStore(stub.identity(sourceId(c)));
     let found = "none";
     if (known.title_auto > 0 && !known.doi) {
       const doi = doiFromName(known.title) ?? doiInText(known.head);
       const work = doi ? await lookupDoi(doi, { mailto: c.env.CROSSREF_MAILTO, signal: c.get("signal") }) : null;
-      if (work) {
-        found = "crossref";
-        await viaStore(stub.identify(sourceId(c), { title: work.title, from: TITLE_FROM.crossref, authors: work.authors, year: work.year, doi: work.doi }));
-      } else if (typeof body.metadata_title === "string" && statedTitle(body.metadata_title)) {
-        found = "metadata";
-        await viaStore(stub.identify(sourceId(c), { title: statedTitle(body.metadata_title), from: TITLE_FROM.metadata }));
-      }
+      const cover = jstorCover(known.head);
+      const book = frontMatter(known.front);
+      const metaTitle = typeof body.metadata_title === "string" ? statedTitle(body.metadata_title) : null;
+      const metaAuthors = typeof body.metadata_author === "string" ? metadataAuthors(body.metadata_author, known.front) : null;
+      const authors = work?.authors.length ? work.authors : cover?.authors.length ? cover.authors : metaAuthors?.length ? metaAuthors : (book?.authors ?? []);
+      const year = bestYear({ crossrefPrint: work?.yearPrint, issue: issueYear(known.head), jstor: cover?.year, copyright: book?.year, crossrefOther: work?.yearOther });
+      const title = work ? work.title : metaTitle ? stripChapterNumber(metaTitle) : null;
+      found = work ? "crossref" : cover ? "cover" : book?.year || book?.authors.length ? "front" : metaTitle || metaAuthors ? "metadata" : year ? "issue" : "none";
+      if (title || authors.length || year || work)
+        await viaStore(stub.identify(sourceId(c), { title, from: work ? TITLE_FROM.crossref : TITLE_FROM.metadata, authors, year, doi: work?.doi ?? null }));
     }
     logger(c.env).emit("notebook.source.identify", { request_id: c.get("requestId"), duration_ms: Date.now() - started, error_type: found });
     return json({ source: await viaStore(stub.getSource(sourceId(c), access.viewer)) });
@@ -678,7 +684,7 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
     if (body.title !== undefined) patch.title = cleanTitle(body.title, 300);
     if (body.authors !== undefined || body.year !== undefined) {
       const details = bibliographic(body.authors ?? [], body.year === "" ? null : body.year ?? null);
-      if (!details) throw new AppError("invalid_request", "Give up to 10 authors of up to 100 characters each, and a four-digit year or none.", 400);
+      if (!details) throw new AppError("invalid_request", "Give up to 50 authors of up to 100 characters each, and a four-digit year or none.", 400);
       if (body.authors !== undefined) patch.authors = details.authors;
       if (body.year !== undefined) patch.year = details.year;
     }
@@ -843,7 +849,7 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
       }
       job = await viaStore(stub.storeSection(jobId, job.cursor, title, summary));
     } else if (job.state === "summarising") {
-      const { title, text, outlined } = await viaStore(stub.summaryInput(jobId, SUMMARY_INPUT_TOKENS));
+      const { title, text, outlined, beginning } = await viaStore(stub.summaryInput(jobId, SUMMARY_INPUT_TOKENS));
       let summary: string | null = null;
       let topics: string[] = [];
       let questions: string[] = [];
@@ -851,7 +857,7 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
       let stated: { title: string | null; doi: string | null } = { title: null, doi: null };
       const model = await resolveChatModel(c.env, undefined);
       try {
-        const reply = await chatOnce(c.env, { model: model.id, temperature: 0.2, response_format: jsonFormat(model, "source_summary", SOURCE_SUMMARY_SCHEMA), messages: sourceSummaryMessages(title, text, outlined), ...modelControls(model, 800) }, credential, signal, requestId);
+        const reply = await chatOnce(c.env, { model: model.id, temperature: 0.2, response_format: jsonFormat(model, "source_summary", SOURCE_SUMMARY_SCHEMA), messages: sourceSummaryMessages(title, text, outlined, beginning), ...modelControls(model, 800) }, credential, signal, requestId);
         const parsed = JSON.parse(reply.content.replace(/^```(?:json)?\s*|\s*```$/gu, "")) as { summary?: unknown; topics?: unknown; questions?: unknown; authors?: unknown; year?: unknown; title?: unknown; doi?: unknown };
         details = bibliographic(parsed.authors, parsed.year) ?? details;
         stated = { title: typeof parsed.title === "string" ? statedTitle(parsed.title) : null, doi: typeof parsed.doi === "string" ? cleanDoi(parsed.doi) : null };
@@ -869,9 +875,13 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
       if (stated.title || stated.doi) {
         const known = await viaStore(stub.identity(job.source_id));
         const work = stated.doi && !known.doi && known.title_auto > 0 ? await lookupDoi(stated.doi, { mailto: c.env.CROSSREF_MAILTO, signal }) : null;
-        if (work) await viaStore(stub.identify(job.source_id, { title: work.title, from: TITLE_FROM.crossref, authors: work.authors, year: work.year, doi: work.doi }));
-        else if (stated.title) await viaStore(stub.identify(job.source_id, { title: stated.title, from: TITLE_FROM.document }));
+        if (work) await viaStore(stub.identify(job.source_id, { title: work.title, from: TITLE_FROM.crossref, authors: work.authors, year: bestYear({ crossrefPrint: work.yearPrint, issue: issueYear(known.head), crossrefOther: work.yearOther }), doi: work.doi }));
+        else if (stated.title) await viaStore(stub.identify(job.source_id, { title: stripChapterNumber(stated.title), from: TITLE_FROM.document }));
       }
+      // Last, a file name in Zotero's "Author - YYYY - Title" form fills what is still empty.
+      const named = await viaStore(stub.identity(job.source_id));
+      const fromName = named.file_name ? fileNameDetails(named.file_name) : null;
+      if (fromName && (!named.authors.length || !named.year)) await viaStore(stub.identify(job.source_id, { from: 0, authors: fromName.surnames, year: fromName.year }));
       job = await viaStore(stub.job(jobId));
       await refreshCounts(c, subject, notebook.id, stub);
     }
@@ -1204,13 +1214,13 @@ function wordsAtMost(text: string, max: number): string {
 }
 
 /**
- * Authors and year when well-formed: at most 10 names of 1–100 characters, and a four-digit year or
- * null. Anything else is not stored (null).
+ * Authors and year when well-formed: at most MAX_AUTHORS (50) names of 1–100 characters, and a
+ * four-digit year or null. Anything else is not stored (null).
  */
 export function bibliographic(authors: unknown, year: unknown): { authors: string[]; year: string | null } | null {
   if (authors !== undefined && !Array.isArray(authors)) return null;
   const names = (authors ?? []) as unknown[];
-  if (names.length > 10 || names.some((a) => typeof a !== "string" || !a.trim() || a.trim().length > 100 || /[\u0000-\u001f]/u.test(a))) return null;
+  if (names.length > MAX_AUTHORS || names.some((a) => typeof a !== "string" || !a.trim() || a.trim().length > 100 || /[\u0000-\u001f]/u.test(a))) return null;
   if (year !== undefined && year !== null && (typeof year !== "string" || !/^\d{4}$/u.test(year.trim()))) return null;
   return { authors: (names as string[]).map((a) => a.replace(/\s+/gu, " ").trim()), year: typeof year === "string" ? year.trim() : null };
 }

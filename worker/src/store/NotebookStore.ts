@@ -3,6 +3,7 @@
 // models, and hands this object text, vectors and results.
 import { DurableObject } from "cloudflare:workers";
 import { EVIDENCE_BODY_MAX_BYTES, EVIDENCE_ROWS_PER_AUTHOR, EVIDENCE_ROWS_PER_SOURCE } from "../artifacts/evidence-limits";
+import { TITLE_FROM } from "../crossref";
 import type { Artifact, ArtifactKind, Citation, FindHit, MatrixBody, FindResult, JobState, Message, Note, Section, SourceKind, SourceSummary, TextWindow, Thread } from "../../../shared/types";
 import { OUTLINE_FROM_TOKENS, planSections, SECTION_INPUT_TOKENS } from "./sections";
 import { estimateTokens, normalise, pageAt, splitPassages, type PageRange } from "../passages";
@@ -151,6 +152,9 @@ export interface ThreadViewer {
   owner: boolean;
 }
 
+/** How much of an outlined source's beginning its summary request shows, in characters. */
+export const SUMMARY_BEGINNING_CHARS = 6_000;
+
 export { EVIDENCE_BODY_MAX_BYTES, EVIDENCE_ROWS_PER_AUTHOR, EVIDENCE_ROWS_PER_SOURCE } from "../artifacts/evidence-limits";
 
 export type AuthoredKind = "source" | "note" | "artifact";
@@ -257,9 +261,10 @@ export class NotebookStore extends DurableObject {
       const n = Number(this.meta("next_source_n") ?? "1");
       this.setMeta("next_source_n", String(n + 1));
       this.sql.exec(
-        `INSERT INTO sources (id, n, kind, title, origin, language, page_count, char_count, token_estimate, status, status_detail, pages, included, topics, job_id, created_at, author, title_auto)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'indexing', NULL, ?, 1, '[]', ?, ?, ?, ?)`,
-        id, n, input.kind, input.title, input.origin, input.language, pages.length, text.length, estimateTokens(text), JSON.stringify(pages), jobId, now, viewer ? authorFor(viewer) : null, input.title_auto ?? 0,
+        `INSERT INTO sources (id, n, kind, title, origin, language, page_count, char_count, token_estimate, status, status_detail, pages, included, topics, job_id, created_at, author, title_auto, file_name)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'indexing', NULL, ?, 1, '[]', ?, ?, ?, ?, ?)`,
+        // A title made from the file name keeps that name: it can still fill authors and year last.
+        id, n, input.kind, input.title, input.origin, input.language, pages.length, text.length, estimateTokens(text), JSON.stringify(pages), jobId, now, viewer ? authorFor(viewer) : null, input.title_auto ?? 0, input.title_auto === TITLE_FROM.fileName ? input.title : null,
       );
       for (let at = 0, chunk = 0; at < text.length; at += TEXT_CHUNK, chunk++) {
         this.sql.exec("INSERT INTO source_text (source_id, chunk, text) VALUES (?, ?, ?)", id, chunk, text.slice(at, at + TEXT_CHUNK));
@@ -334,13 +339,29 @@ export class NotebookStore extends DurableObject {
     return this.summary(id, viewer);
   }
 
-  /** What identifying a source starts from: where its title came from, its DOI, and its first two pages' text (at most 8,000 characters). */
-  async identity(id: string): Promise<{ title: string; title_auto: number; doi: string | null; head: string }> {
-    const row = this.sql.exec("SELECT title, title_auto, doi, pages FROM sources WHERE id = ?", id).toArray()[0];
+  /**
+   * What identifying a source starts from: where its title came from, its DOI, the file name its title
+   * was made from, its first two pages' text (`head`, at most 8,000 characters) and, for a source of 40
+   * pages or more, its first 12 pages (`front`, at most 24,000: a book's title and copyright pages).
+   */
+  async identity(id: string): Promise<{ title: string; title_auto: number; doi: string | null; head: string; front: string; file_name: string | null; authors: string[]; year: string | null }> {
+    const row = this.sql.exec("SELECT title, title_auto, doi, pages, file_name, authors, year FROM sources WHERE id = ?", id).toArray()[0];
     if (!row) throw new StoreError("source_not_found");
     const pages = JSON.parse(String(row.pages ?? "[]")) as PageRange[];
+    const text = this.text(id);
     const end = Math.min(8_000, pages.length >= 2 ? (pages[1] as PageRange)[1] : 8_000);
-    return { title: String(row.title), title_auto: Number(row.title_auto ?? 0), doi: row.doi === null ? null : String(row.doi), head: this.text(id).slice(0, end) };
+    const head = text.slice(0, end);
+    const front = pages.length >= 40 ? text.slice(0, Math.min(24_000, (pages[11] as PageRange)[1])) : head;
+    return {
+      title: String(row.title),
+      title_auto: Number(row.title_auto ?? 0),
+      doi: row.doi === null ? null : String(row.doi),
+      head,
+      front,
+      file_name: row.file_name === null || row.file_name === undefined ? null : String(row.file_name),
+      authors: JSON.parse(String(row.authors ?? "[]")) as string[],
+      year: row.year === null || row.year === undefined ? null : String(row.year),
+    };
   }
 
   /**
@@ -597,13 +618,16 @@ export class NotebookStore extends DurableObject {
    * What the summary step reads: for an outlined source, its section titles and summaries; otherwise
    * the first passages, up to a token budget.
    */
-  async summaryInput(jobId: string, budgetTokens: number): Promise<{ title: string; text: string; outlined: boolean }> {
+  async summaryInput(jobId: string, budgetTokens: number): Promise<{ title: string; text: string; outlined: boolean; beginning?: string }> {
     const job = await this.job(jobId);
     const source = this.summary(job.source_id);
     const outline = await this.sections(job.source_id);
     if (outline.some((s) => s.summary)) {
+      // The outline, and the source's first pages too: the title, byline and copyright page are
+      // where its authors and year are printed (BUILD-PLAN-5 phase 2).
+      const beginning = this.text(job.source_id).slice(0, SUMMARY_BEGINNING_CHARS);
       const lines = outline.map((s) => `§${s.idx + 1} ${s.title}${s.summary ? `: ${s.summary}` : ""}`).join("\n");
-      return { title: source.title, text: lines.slice(0, budgetTokens * 4), outlined: true };
+      return { title: source.title, text: lines.slice(0, Math.max(0, budgetTokens * 4 - beginning.length)), outlined: true, beginning };
     }
     const text = this.text(job.source_id);
     let used = 0;

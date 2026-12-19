@@ -86,7 +86,8 @@ export const endpoints = {
     for (const [key, value] of Object.entries(query)) if (value !== undefined) params.set(key, String(value));
     return api.get<TextWindow>(`${nb(id)}/sources/${sid}/text?${params.toString()}`);
   },
-  identify: (id: string, sid: string, metadataTitle: string | null) => api.post<{ source: SourceSummary }>(`${nb(id)}/sources/${encodeURIComponent(sid)}/identify`, { metadata_title: metadataTitle }),
+  identify: (id: string, sid: string, meta: { metadataTitle: string | null; metadataAuthor?: string | null }) =>
+    api.post<{ source: SourceSummary }>(`${nb(id)}/sources/${encodeURIComponent(sid)}/identify`, { metadata_title: meta.metadataTitle, metadata_author: meta.metadataAuthor ?? null }),
   putOriginal: (id: string, sid: string, file: Blob, type: string) =>
     api.raw("PUT", `${nb(id)}/sources/${sid}/original`, { body: file, headers: { "content-type": type } }).then((r) => r.json() as Promise<{ source: SourceSummary }>),
   getOriginal: async (id: string, sid: string, signal?: AbortSignal) => (await api.raw("GET", `${nb(id)}/sources/${sid}/original`, signal ? { signal } : {})).arrayBuffer(),

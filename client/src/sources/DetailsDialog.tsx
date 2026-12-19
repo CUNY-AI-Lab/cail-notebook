@@ -20,7 +20,7 @@ export function DetailsDialog({ notebookId, source, onSaved, onClose }: { notebo
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     setError(null);
-    if (list.length > 10) return setError("Give up to 10 authors.");
+    if (list.length > 50) return setError("Give up to 50 authors.");
     if (year.trim() && !/^\d{4}$/u.test(year.trim())) return setError("Write the year as four digits, such as 1903, or leave it empty.");
     setBusy(true);
     try {

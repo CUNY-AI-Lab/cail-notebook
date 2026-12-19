@@ -230,10 +230,10 @@ export function pdfSource(read: PdfRead): Omit<NewSource, "title" | "language"> 
 
 /**
  * POSTs the source, then uploads its original. A failed upload is a warning, not a failure. With
- * `identify`, a PDF titled from its file name is then identified (its DOI through Crossref, else its
- * metadata title); that is a nicety, and its failure changes nothing.
+ * `identify`, a PDF titled from its file name is then identified (its DOI through Crossref, what its
+ * first pages print, and its metadata title and authors); that is a nicety, and its failure changes nothing.
  */
-export async function submitSource(notebookId: string, source: NewSource, original?: { blob: Blob; type: string }, identify?: { metadataTitle: string | null }): Promise<{ source: SourceSummary; warning?: string }> {
+export async function submitSource(notebookId: string, source: NewSource, original?: { blob: Blob; type: string }, identify?: { metadataTitle: string | null; metadataAuthor?: string | null }): Promise<{ source: SourceSummary; warning?: string }> {
   const created = (await endpoints.addSource(notebookId, source)).source;
   let result: { source: SourceSummary; warning?: string } = { source: created };
   if (original) {
@@ -245,7 +245,7 @@ export async function submitSource(notebookId: string, source: NewSource, origin
   }
   if (identify && source.title_auto) {
     try {
-      const named = (await endpoints.identify(notebookId, created.id, identify.metadataTitle)).source;
+      const named = (await endpoints.identify(notebookId, created.id, identify)).source;
       result = { ...result, source: { ...result.source, title: named.title, authors: named.authors, year: named.year, doi: named.doi } };
     } catch {
       // The file-name title stays.

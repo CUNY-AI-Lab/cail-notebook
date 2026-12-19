@@ -87,7 +87,7 @@ export function AddSourceDialog({ onClose, initialMode = "file" }: { onClose: ()
     setPhase("saving");
     setProgress("Saving the text and the original file…");
     const body = pdfSource(pdf.read);
-    const result = await submitSource(notebookId, { ...body, title: pdf.title, ...(pdf.titleAuto ? { title_auto: true } : {}), ...sourceFields(), ...(pdf.origin ? { origin: pdf.origin } : {}) }, { blob: pdf.blob, type: MIME.pdf }, { metadataTitle: pdf.read.meta.title });
+    const result = await submitSource(notebookId, { ...body, title: pdf.title, ...(pdf.titleAuto ? { title_auto: true } : {}), ...sourceFields(), ...(pdf.origin ? { origin: pdf.origin } : {}) }, { blob: pdf.blob, type: MIME.pdf }, { metadataTitle: pdf.read.meta.title, metadataAuthor: pdf.read.meta.author });
     void pdf.read.doc.loadingTask.destroy();
     pending.current = null;
     finish(result, extra);

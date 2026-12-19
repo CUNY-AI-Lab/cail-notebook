@@ -122,15 +122,20 @@ export function planRequest(conversation: string, question: string, found: strin
   return `${conversation ? `Conversation so far (most recent last):\n${conversation}\n\n` : ""}Question: ${question}\n\nSearches made: ${searched.map((q) => `"${escapeText(q)}"`).join("; ") || "none"}\n\nPassages found so far:\n${found}${outlines ? `\n\nOutlines (not citable):\n${outlines}` : ""}`;
 }
 
-/** Summary and topics of one source at ingest (JSON mode). */
-export function sourceSummaryMessages(title: string, text: string, outlined = false) {
+/** Summary and topics of one source at ingest (JSON mode). An outlined source also shows its beginning, where its byline and copyright page are. */
+export function sourceSummaryMessages(title: string, text: string, outlined = false, beginning = "") {
   return [
     {
       role: "system",
       content:
-        'You describe one source document for a research notebook. Reply with one JSON object only, no prose: {"summary": string, "topics": string[], "questions": string[], "authors": string[], "year": string | null, "title": string | null, "doi": string | null}. The summary is about 150 words, in the language of the document, saying what it is and what it covers. "topics" lists exactly five short topic phrases, in the language of the document. "questions" lists exactly three questions this document can answer, in its language, each under 120 characters. "authors", "year", "title" (the full title of the document, with its subtitle) and "doi": only what the document itself states near its beginning; otherwise an empty list and null. Never guess.',
+        'You describe one source document for a research notebook. Reply with one JSON object only, no prose: {"summary": string, "topics": string[], "questions": string[], "authors": string[], "year": string | null, "title": string | null, "doi": string | null}. The summary is about 150 words, in the language of the document, saying what it is and what it covers. "topics" lists exactly five short topic phrases, in the language of the document. "questions" lists exactly three questions this document can answer, in its language, each under 120 characters. "authors", "year", "title" (the full title of the document, with its subtitle) and "doi": only what the document itself states near its beginning; otherwise an empty list and null. "authors" is every author in the byline, in order. "year" is the publication year printed in the journal\'s issue line or on the copyright page, not a date in the text. The "Title:" line may be a file name: do not take authors or a year from it. Never guess.',
     },
-    { role: "user", content: outlined ? `Title: ${title}\n\nOutline of the document, section by section:\n\n${text}` : `Title: ${title}\n\nBeginning of the document:\n\n${text}` },
+    {
+      role: "user",
+      content: outlined
+        ? `Title: ${title}\n\n${beginning ? `Beginning of the document:\n\n${beginning}\n\n` : ""}Outline of the document, section by section:\n\n${text}`
+        : `Title: ${title}\n\nBeginning of the document:\n\n${text}`,
+    },
   ];
 }
 

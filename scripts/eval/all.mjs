@@ -158,10 +158,12 @@ async function readPdfNode(path) {
     return entries.length ? entries : null;
   })();
   const headings = detectHeadings(lines, outline);
-  let meta = { title: null };
+  let meta = { title: null, author: null };
   try {
     const { info } = await doc.getMetadata();
-    meta = { title: metadataTitle(info?.Title) };
+    // As client/src/ingest/pdf.ts reads them: the title cleaned, the Author field as written.
+    const author = typeof info?.Author === "string" ? info.Author.replace(/\s+/gu, " ").trim().slice(0, 2000) : "";
+    meta = { title: metadataTitle(info?.Title), author: author && /\p{L}{2}/u.test(author) ? author : null };
   } catch {}
   const classes = classifyPages(signals);
   const texts = lines.map((page, i) => linesText(page, headings[i]));
@@ -211,7 +213,7 @@ async function ingestPdf(notebook, rel, ocrStats, base = stressDir) {
   const { text, pages } = buildPageMap(read.texts, read.labels);
   const title = basename(rel).replace(/\.pdf$/iu, "");
   const { created, finish } = await addAndIndex(c, notebook, { kind: "pdf", title, title_auto: true, text, pages });
-  await c.post(`/notebooks/${notebook}/sources/${created.id}/identify`, { metadata_title: read.meta.title }).catch(() => null);
+  await c.post(`/notebooks/${notebook}/sources/${created.id}/identify`, { metadata_title: read.meta.title, metadata_author: read.meta.author ?? null }).catch(() => null);
   const source = await finish();
   return { source, scanned_pages: toRead.length };
 }
