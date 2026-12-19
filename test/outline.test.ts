@@ -44,7 +44,7 @@ function outliningEnv(sectionReply: (body: any) => string = () => JSON.stringify
       const system = String(body.messages[0].content);
       if (system.startsWith("You outline one section")) return { content: sectionReply(body) };
       if (system.startsWith("You describe one source")) return { content: JSON.stringify({ summary: "A long history.", topics: ["harbour"], questions: [], authors: ["Ida B. Wells"], year: "1892" }) };
-      return { content: JSON.stringify({ items: [{ question: "Q", answer: "A", citations: ["S1.1"] }] }) };
+      return { content: JSON.stringify({ items: [{ question: "Q", answer: "A", citations: ["S1.1"] }, { question: "Q2", answer: "A2", citations: ["S1.1"] }] }) };
     },
   });
 }
@@ -142,7 +142,7 @@ describe("outlines", () => {
         if (system.startsWith("You outline one section")) return { content: JSON.stringify({ title: "T", summary: "S." }) };
         if (system.startsWith("You describe one source")) return { content: JSON.stringify({ summary: "A long history.", topics: ["harbour"], questions: [] }) };
         const first = /<passage id="(S\d+\.\d+)"/u.exec(String(body.messages[1].content))?.[1] ?? "S1.1";
-        return { content: JSON.stringify({ items: [{ question: "Q", answer: "A", citations: [first] }] }) };
+        return { content: JSON.stringify({ items: [{ question: "Q", answer: "A", citations: [first] }, { question: "Q2", answer: "A2", citations: [first] }] }) };
       },
     });
     const id = await createNotebook(env);

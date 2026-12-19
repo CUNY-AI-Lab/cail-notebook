@@ -76,6 +76,7 @@ function DrewOn({ artifact }: { artifact: Artifact }) {
       <p>
         Drew on {artifact.sources_used.length} of {plural(artifact.sources_offered, "source")}.
         {artifact.focus ? <> Focus: {artifact.focus}</> : null}
+        {artifact.items_dropped ? <> Left out {plural(artifact.items_dropped, "item")} that cited no passage.</> : null}
       </p>
       {unused.length ? (
         <details>

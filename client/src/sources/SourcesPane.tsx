@@ -344,6 +344,10 @@ function UploadItem({ upload }: { upload: Upload }) {
 
 export function SourcesPane({ collapse }: { collapse?: ReactNode }) {
   const { sources, addSource, uploads, loaded, openViewer, ticks, canAdd, ticksDiffer, resetTicks, showPane } = useNotebook();
+  // Once a big drop's summary shows, it stays until everything in it is saved and ready.
+  const showingSummary = useRef(false);
+  const dropSummary = progressSummary(sources, uploads, showingSummary.current);
+  showingSummary.current = dropSummary !== null;
   useCommands("sources", () =>
     sources
       .filter((s) => s.status === "ready")
@@ -400,7 +404,7 @@ export function SourcesPane({ collapse }: { collapse?: ReactNode }) {
         </p>
       ) : null}
       {loaded && indexing ? <p className="pane-note">Indexing continues while this page is open.</p> : null}
-      {loaded ? <DropProgress text={progressSummary(sources, uploads.length)} /> : null}
+      {loaded ? <DropProgress text={dropSummary} /> : null}
       {loaded && sources.some((s) => s.status === "ready") ? <FindInSources onActive={setFinding} request={findRequest} /> : null}
       {!finding && (sources.length || uploads.length) ? (
         <ul ref={list} className="source-list" aria-labelledby="sources-heading">

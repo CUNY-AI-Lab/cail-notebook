@@ -28,11 +28,16 @@ export function parseAddresses(text: string): ParsedAddresses {
   return { urls: urls.slice(0, MAX_ADDRESSES), invalid, tooMany: urls.length > MAX_ADDRESSES };
 }
 
-/** Text for an "N of M ready" summary of a big drop, or null when three or fewer things are in progress. */
-export function progressSummary(sources: Array<{ status: string }>, uploads: number): string | null {
-  const working = sources.filter((s) => s.status !== "ready" && s.status !== "failed").length + uploads;
-  if (working <= 3) return null;
-  const total = sources.filter((s) => s.status !== "failed").length + uploads;
+/**
+ * Text for an "N of M ready" summary of a big drop. It appears when more than three things are in
+ * progress and, once shown (`showing`), stays until nothing is: files still being read or uploaded in
+ * the page count as in progress until they are saved (BUILD-PLAN-4 phase 2). Failed ones do not count.
+ */
+export function progressSummary(sources: Array<{ status: string }>, uploads: Array<{ state: string }>, showing = false): string | null {
+  const pending = uploads.filter((u) => u.state !== "failed").length;
+  const working = sources.filter((s) => s.status !== "ready" && s.status !== "failed").length + pending;
+  if (working === 0 || (working <= 3 && !showing)) return null;
+  const total = sources.filter((s) => s.status !== "failed").length + pending;
   const ready = sources.filter((s) => s.status === "ready").length;
   return `${ready} of ${total} ready`;
 }

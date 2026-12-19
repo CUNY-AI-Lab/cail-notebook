@@ -134,8 +134,8 @@ async function scripted(request: Request): Promise<Response> {
               ],
             })
           : prompt.includes("open discussion questions")
-            ? JSON.stringify({ groups: [{ heading: "Faction", questions: [{ question: "Is faction a danger to be cured or a condition to be managed?", draws_on: "Madison's two methods of curing faction.", citations: ids.slice(0, 1) }] }] })
-            : JSON.stringify({ items: [{ question: "What is this notebook about?", answer: "Its sources.", citations: ids.slice(0, 1) }] });
+            ? JSON.stringify({ groups: [{ heading: "Faction", questions: [{ question: "Is faction a danger to be cured or a condition to be managed?", draws_on: "Madison's two methods of curing faction.", citations: ids.slice(0, 1) }, { question: "Why might a large republic control faction better than a small one?", draws_on: "The argument for extending the sphere.", citations: ids.slice(0, 1) }] }] })
+            : JSON.stringify({ items: [{ question: "What is this notebook about?", answer: "Its sources.", citations: ids.slice(0, 1) }, { question: "Where does it say so?", answer: "In the passages cited.", citations: ids.slice(0, 1) }] });
       // A study aid takes a moment, as a real one does, so the card being written can be seen.
       if (!prompt.startsWith("You describe one source")) await new Promise((r) => setTimeout(r, 1500));
     } else if (ids.length && LONG.test(lastUserText(body.messages))) {

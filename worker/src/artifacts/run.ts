@@ -12,6 +12,7 @@ import { escapeText, passageBlock, sourceList } from "../prompts/chat";
 import { STUDIO_QUERIES, studioSystemPrompt } from "../prompts/studio";
 import type { ContextPassage, SourceForModel } from "../store/NotebookStore";
 import type { notebookStub } from "../store/address";
+import { readModelJson, closedPrefixes } from "./json";
 import { leaves, SCHEMAS, TITLES } from "./schemas";
 
 const OUTPUT_TOKENS = 6_000;
@@ -48,59 +49,90 @@ export interface StudioInput {
 
 const invalid = (message = "The model returned an output this tool could not use. Try again.") => new AppError("invalid_model_response", message, 502, false);
 
-/** Parses a JSON object from model text, tolerating one surrounding code fence. */
+/** Parses a JSON object from model text, with the repairs in ./json (fences, trailing commas…). */
 export function parseModelJson(content: string): unknown {
-  const trimmed = content.trim();
-  const fenced = /^```(?:json)?\s*([\s\S]*?)\s*```$/u.exec(trimmed);
-  const body = fenced?.[1] ?? trimmed;
-  try {
-    return JSON.parse(body);
-  } catch {
-    const start = body.indexOf("{");
-    const end = body.lastIndexOf("}");
-    if (start >= 0 && end > start) {
-      try {
-        return JSON.parse(body.slice(start, end + 1));
-      } catch {
-        // fall through
-      }
-    }
-    throw invalid();
-  }
+  const value = readModelJson(content);
+  if (value === undefined) throw invalid();
+  return value;
 }
 
 /**
- * Replaces each leaf's passage IDs with chip numbers, dropping IDs not supplied. Rejects the output
- * when more than a third of its items end up with no citation.
+ * The fewest cited items an output of each kind may keep: below this, after uncited items are
+ * dropped (or a cut-off reply is closed at its last complete item), it is refused.
  */
-export function citeOutput(body: unknown, supplied: Map<string, CitationTarget>): { body: unknown; citations: Citation[]; dropped: number } {
-  const citations: Citation[] = [];
-  const byId = new Map<string, number>();
+export const MIN_ITEMS: Record<StudyKind, number> = { summary: 1, study_guide: 3, faq: 2, timeline: 1, quiz: 2, flashcards: 3, discussion: 2 };
+
+/**
+ * Removes leaf items with no citation, then any group left with no items (a summary section, a
+ * discussion theme). The root object stays. Returns how many leaf items went.
+ */
+export function pruneUncited(root: unknown): number {
   let dropped = 0;
-  const items = leaves(body);
-  let uncited = 0;
-  for (const item of items) {
-    const markers: number[] = [];
+  const prune = (node: unknown): boolean => {
+    // true: keep this node
+    if (Array.isArray(node)) {
+      const kept = node.filter(prune);
+      node.splice(0, node.length, ...kept);
+      return true;
+    }
+    if (!node || typeof node !== "object") return true;
+    const record = node as Record<string, unknown>;
+    if (Array.isArray(record.citations)) {
+      if (record.citations.length === 0) {
+        dropped++;
+        return false;
+      }
+      return true;
+    }
+    let hadItems = false;
+    let hasItems = false;
+    for (const value of Object.values(record)) {
+      if (!Array.isArray(value) || !value.some((v) => v && typeof v === "object")) continue;
+      hadItems = true;
+      prune(value);
+      if (value.length) hasItems = true;
+    }
+    return !hadItems || hasItems || node === root;
+  };
+  prune(root);
+  return dropped;
+}
+
+/**
+ * Replaces each leaf's passage IDs with chip numbers, dropping IDs not supplied, then drops the items
+ * left with no citation. Refuses the output when fewer than `min` items remain.
+ */
+export function citeOutput(body: unknown, supplied: Map<string, CitationTarget>, min = 1): { body: unknown; citations: Citation[]; dropped: number; itemsDropped: number } {
+  let dropped = 0;
+  for (const item of leaves(body)) {
+    const kept: string[] = [];
     for (const raw of item.citations) {
       const id = typeof raw === "string" ? raw.trim().replace(/^\[|\]$/gu, "").toUpperCase() : "";
-      const target = supplied.get(id);
-      if (!target) {
-        dropped++;
-        continue;
-      }
+      if (supplied.has(id)) kept.push(id);
+      else dropped++;
+    }
+    item.citations = kept;
+  }
+  const itemsDropped = pruneUncited(body);
+  // Numbered in reading order, after the uncited items are gone.
+  const citations: Citation[] = [];
+  const byId = new Map<string, number>();
+  const items = leaves(body);
+  for (const item of items) {
+    const markers: number[] = [];
+    for (const id of item.citations as string[]) {
       let marker = byId.get(id);
       if (marker === undefined) {
         marker = citations.length + 1;
         byId.set(id, marker);
-        citations.push({ ...target, marker });
+        citations.push({ ...(supplied.get(id) as CitationTarget), marker });
       }
       if (!markers.includes(marker)) markers.push(marker);
     }
     item.citations = markers;
-    if (markers.length === 0) uncited++;
   }
-  if (items.length === 0 || uncited * 3 > items.length) throw invalid("The model's output did not cite the sources well enough. Try again.");
-  return { body, citations, dropped };
+  if (items.length < Math.max(1, min)) throw invalid("The model's output did not cite the sources well enough. Try again.");
+  return { body, citations, dropped, itemsDropped };
 }
 
 /** Up to `max` distinct topics, one from each source in turn (by number), then the next from each. */
@@ -242,12 +274,36 @@ async function attempt(input: StudioInput, sources: SourceForModel[], mode: Arti
     signal,
     requestId,
   );
-  if (reply.finish_reason === "length") throw new AppError("model_output_limit", "The model ran out of room before it finished. Try with fewer sources.", 502);
-  const parsed = SCHEMAS[kind].safeParse(parseModelJson(reply.content));
-  if (!parsed.success) throw invalid();
-  const { body, citations, dropped } = citeOutput(parsed.data, supplied);
-  const title = kind === "summary" ? (parsed.data as { title: string }).title : TITLES[kind];
+  const { value, cut } = readOutput(kind, reply.content, reply.finish_reason === "length");
+  let cited: ReturnType<typeof citeOutput>;
+  try {
+    cited = citeOutput(value, supplied, MIN_ITEMS[kind]);
+  } catch (error) {
+    if (cut) throw outputLimit();
+    throw error;
+  }
+  const { body, citations, dropped, itemsDropped } = cited;
+  const title = kind === "summary" ? (value as { title: string }).title : TITLES[kind];
   const sources_used = [...new Set(citations.map((c) => c.source_n))].sort((a, b) => a - b);
   const sources_unused = sources.map((s) => s.n).filter((n) => !sources_used.includes(n)).sort((a, b) => a - b);
-  return { kind, title, body, citations, model: model.id, mode, dropped, sources_used, sources_offered: sources.length, sources_unused, focus: input.focus ?? null };
+  return { kind, title, body, citations, model: model.id, mode, dropped, items_dropped: itemsDropped, sources_used, sources_offered: sources.length, sources_unused, focus: input.focus ?? null };
+}
+
+const outputLimit = () => new AppError("model_output_limit", "The model ran out of room before it finished. Try with fewer sources.", 502);
+
+/**
+ * The output as the kind's schema accepts it. A reply cut off by the output limit, or one that
+ * cannot be read whole, is closed at its last complete item instead (`cut`); the caller then
+ * checks that enough items survive.
+ */
+export function readOutput(kind: StudyKind, content: string, cutOff: boolean): { value: unknown; cut: boolean } {
+  if (!cutOff) {
+    const whole = SCHEMAS[kind].safeParse(readModelJson(content));
+    if (whole.success) return { value: whole.data, cut: false };
+  }
+  for (const prefix of closedPrefixes(content)) {
+    const parsed = SCHEMAS[kind].safeParse(prefix);
+    if (parsed.success) return { value: parsed.data, cut: true };
+  }
+  throw cutOff ? outputLimit() : invalid();
 }

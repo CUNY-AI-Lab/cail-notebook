@@ -1,16 +1,16 @@
 import { describe, expect, it } from "vitest";
 import { addSource, api, call, chatBodies, createNotebook, json, makeEnv } from "./helpers";
-import { BALANCED_TOKENS, citeOutput, parseModelJson, STUDIO_SEARCH_TOKENS, topicQueries } from "../worker/src/artifacts/run";
+import { BALANCED_TOKENS, citeOutput, parseModelJson, pruneUncited, readOutput, STUDIO_SEARCH_TOKENS, topicQueries } from "../worker/src/artifacts/run";
 import { estimateTokens } from "../worker/src/passages";
 
 const TEXT = `The Constitution was signed on September 17, 1787.\n\nThe Federalist No. 10 appeared on November 22, 1787.\n\nThe Bill of Rights was ratified on December 15, 1791.`;
 
-async function setup(studioReply: (body: any) => string) {
+async function setup(studioReply: (body: any) => string, finish?: string) {
   const env = await makeEnv({}, {
     chat: (body) => {
       const system = String(body.messages[0].content);
       if (system.startsWith("You describe one source")) return { content: JSON.stringify({ summary: "Dates.", topics: ["a", "b", "c", "d", "e"] }) };
-      return { content: studioReply(body) };
+      return { content: studioReply(body), ...(finish ? { finish_reason: finish } : {}) };
     },
   });
   const id = await createNotebook(env);
@@ -69,6 +69,53 @@ describe("studio", () => {
     expect(citations).toHaveLength(1);
   });
 
+  it("a reply cut off mid-item keeps the items that were complete", async () => {
+    const item = (n: number) => `{"question": "Q${n}", "answer": "A${n}", "citations": ["S1.1"]}`;
+    const cut = `{"items": [${item(1)}, ${item(2)}, ${item(3)}, ${item(4)}, {"question": "Q5", "answ`;
+    const { env, id } = await setup(() => cut, "length");
+    const res = await call(api(`/notebooks/${id}/artifacts`), { method: "POST", body: { kind: "faq" }, env });
+    expect(res.status).toBe(201);
+    const { artifact } = await json(res);
+    expect(artifact.body.items.map((i: any) => i.question)).toEqual(["Q1", "Q2", "Q3", "Q4"]);
+    // Too little left before the cut: the honest "ran out of room" error, not a broken output.
+    const short = await setup(() => `{"items": [${item(1)}, {"question": "Q2", "ans`, "length");
+    const r2 = await call(api(`/notebooks/${short.id}/artifacts`), { method: "POST", body: { kind: "faq" }, env: short.env });
+    expect(r2.status).toBe(502);
+    expect((await json(r2)).error.code).toBe("model_output_limit");
+  });
+
+  it("drops uncited items and keeps the rest when enough remain, saying how many went", async () => {
+    const items = [1, 2, 3, 4, 5].map((n) => ({ question: `Q${n}`, answer: `A${n}`, citations: n === 2 ? [] : n === 4 ? ["S9.9"] : ["S1.1"] }));
+    const { env, id } = await setup(() => JSON.stringify({ items }));
+    const res = await call(api(`/notebooks/${id}/artifacts`), { method: "POST", body: { kind: "faq" }, env });
+    expect(res.status).toBe(201);
+    const { artifact } = await json(res);
+    expect(artifact.body.items.map((i: any) => i.question)).toEqual(["Q1", "Q3", "Q5"]);
+    expect(artifact.items_dropped).toBe(2);
+    const listed = (await json(await call(api(`/notebooks/${id}/artifacts`), { env }))).artifacts[0];
+    expect(listed.items_dropped).toBe(2);
+  });
+
+  it("prunes empty groups with their uncited items, never the root", () => {
+    const body = { title: "T", overview: "O", sections: [{ heading: "A", points: [{ text: "x", citations: [] }] }, { heading: "B", points: [{ text: "y", citations: [1] }, { text: "z", citations: [] }] }] };
+    expect(pruneUncited(body)).toBe(2);
+    expect(body.sections).toEqual([{ heading: "B", points: [{ text: "y", citations: [1] }] }]);
+    const empty = { items: [{ citations: [] }] };
+    expect(pruneUncited(empty)).toBe(1);
+    expect(empty).toEqual({ items: [] });
+  });
+
+  it("repairs the usual faults in model JSON", () => {
+    expect(parseModelJson('<think>plan</think>\n{"a": [1, 2,], }')).toEqual({ a: [1, 2] });
+    expect(parseModelJson('Here it is:\n```json\n{"a": "line one\nline two"}\n```\nDone.')).toEqual({ a: "line one\nline two" });
+    expect(parseModelJson('{"a": 1} trailing words')).toEqual({ a: 1 });
+    expect(() => parseModelJson("no json")).toThrow();
+    // A cut-off reply: closed at its last complete item, and only items the schema accepts survive.
+    const out = readOutput("flashcards", '{"cards": [{"front": "F1", "back": "B1", "citations": ["S1.1"]}, {"front": "F2", "back": "B2", "citations": ["S1.1"]}, {"front": "F3", "ba', true);
+    expect(out.cut).toBe(true);
+    expect((out.value as any).cards).toHaveLength(2);
+  });
+
   it("names every kind when the kind is unknown", async () => {
     const { env, id } = await setup(() => "{}");
     const res = await call(api(`/notebooks/${id}/artifacts`), { method: "POST", body: { kind: "podcast" }, env });
@@ -87,7 +134,7 @@ describe("studio coverage and focus", () => {
         const system = String(body.messages[0].content);
         if (system.startsWith("You describe one source")) return { content: JSON.stringify({ summary: "A letter.", topics: ["harbour"] }) };
         const first = supplied(body)[0]?.id ?? "S1.1";
-        return { content: JSON.stringify({ items: [{ question: "Q", answer: "A", citations: [first] }] }) };
+        return { content: JSON.stringify({ items: [{ question: "Q", answer: "A", citations: [first] }, { question: "Q2", answer: "A2", citations: [first] }] }) };
       },
     });
     const id = await createNotebook(env);
@@ -115,7 +162,7 @@ describe("studio coverage and focus", () => {
         studio++;
         const first = supplied(body)[0]?.id ?? "S1.1";
         // The first answer cites passages that were never supplied, as a model lost in a long context does.
-        return { content: JSON.stringify({ items: [{ question: "Q", answer: "A", citations: [studio === 1 ? "S99.1" : first] }] }) };
+        return { content: JSON.stringify({ items: [1, 2].map((k) => ({ question: `Q${k}`, answer: "A", citations: [studio === 1 ? "S99.1" : first] })) }) };
       },
     });
     const id = await createNotebook(env);
@@ -132,7 +179,7 @@ describe("studio coverage and focus", () => {
         const system = String(body.messages[0].content);
         if (system.startsWith("You describe one source")) return { content: JSON.stringify({ summary: "A letter.", topics: ["harbour", "strike"] }) };
         const first = supplied(body)[0]?.id ?? "S1.1";
-        return { content: JSON.stringify({ items: [{ question: "Q", answer: "A", citations: [first] }] }) };
+        return { content: JSON.stringify({ items: [{ question: "Q", answer: "A", citations: [first] }, { question: "Q2", answer: "A2", citations: [first] }] }) };
       },
     });
     const id = await createNotebook(env);
@@ -188,7 +235,7 @@ describe("studio coverage and focus", () => {
   });
 
   it("makes flashcards and discussion questions, and refuses them under-cited", async () => {
-    const cards = (cited: boolean) => JSON.stringify({ cards: [{ front: "Signed?", back: "1787", citations: cited ? ["S1.1"] : [] }, { front: "Federalist 10?", back: "1787", citations: cited ? ["S1.1"] : [] }] });
+    const cards = (cited: boolean) => JSON.stringify({ cards: ["Signed?", "Federalist 10?", "Bill of Rights?"].map((front) => ({ front, back: "1787", citations: cited ? ["S1.1"] : [] })) });
     const good = await setup(() => cards(true));
     const made = await json(await call(api(`/notebooks/${good.id}/artifacts`), { method: "POST", body: { kind: "flashcards" }, env: good.env }));
     expect(made.artifact).toMatchObject({ kind: "flashcards", title: "Flashcards" });
@@ -196,7 +243,7 @@ describe("studio coverage and focus", () => {
     const bad = await setup(() => cards(false));
     expect((await call(api(`/notebooks/${bad.id}/artifacts`), { method: "POST", body: { kind: "flashcards" }, env: bad.env })).status).toBe(502);
 
-    const discussion = (cited: boolean) => JSON.stringify({ groups: [{ heading: "Founding", questions: [{ question: "Why ratify?", draws_on: "The dates of signing.", citations: cited ? ["S1.1"] : [] }] }] });
+    const discussion = (cited: boolean) => JSON.stringify({ groups: [{ heading: "Founding", questions: ["Why ratify?", "Why then?"].map((question) => ({ question, draws_on: "The dates of signing.", citations: cited ? ["S1.1"] : [] })) }] });
     const d = await setup(() => discussion(true));
     const dm = await json(await call(api(`/notebooks/${d.id}/artifacts`), { method: "POST", body: { kind: "discussion" }, env: d.env }));
     expect(dm.artifact).toMatchObject({ kind: "discussion", title: "Discussion questions" });

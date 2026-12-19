@@ -189,6 +189,8 @@ export interface Artifact {
   sources_unused?: number[];
   /** The person's focus for it, if they gave one. */
   focus?: string | null;
+  /** Items the model wrote without a usable citation, left out of the output. */
+  items_dropped?: number;
 }
 
 /** One passage found by "Find in sources": a snippet with the matched words' offsets in it. */

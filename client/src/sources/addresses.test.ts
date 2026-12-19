@@ -16,8 +16,21 @@ describe("several web addresses", () => {
 describe("a big drop's summary", () => {
   it("shows only when more than three things are in progress, counting ready sources against all", () => {
     const s = (status: string) => ({ status });
-    expect(progressSummary([s("ready"), s("indexing")], 2)).toBeNull();
-    expect(progressSummary([s("ready"), s("ready"), s("indexing"), s("failed")], 3)).toBe("2 of 6 ready");
+    const u = (n: number, state = "reading") => Array.from({ length: n }, () => ({ state }));
+    expect(progressSummary([s("ready"), s("indexing")], u(2))).toBeNull();
+    expect(progressSummary([s("ready"), s("ready"), s("indexing"), s("failed")], u(3))).toBe("2 of 6 ready");
+  });
+
+  it("once shown, keeps counting files still waiting in the page until every one is saved", () => {
+    const s = (status: string) => ({ status });
+    const ready = Array.from({ length: 8 }, () => s("ready"));
+    const pending = [{ state: "waiting" }, { state: "reading" }];
+    // Two files not yet uploaded: still "8 of 10", not gone.
+    expect(progressSummary(ready, pending, true)).toBe("8 of 10 ready");
+    expect(progressSummary(ready, pending, false)).toBeNull();
+    // A file that failed is not in progress; when nothing is left, the summary goes.
+    expect(progressSummary(ready, [{ state: "failed" }], true)).toBeNull();
+    expect(progressSummary([...ready, s("indexing")], [{ state: "scanned" }], true)).toBe("8 of 10 ready");
   });
 });
 

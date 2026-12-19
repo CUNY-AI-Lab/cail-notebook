@@ -98,6 +98,7 @@ interface ArtifactMeta {
   sources_offered: number;
   sources_unused?: number[];
   focus: string | null;
+  items_dropped?: number;
 }
 
 export interface SourceForModel {
@@ -1058,7 +1059,7 @@ export class NotebookStore extends DurableObject {
       created_at: Number(row.created_at),
       mine: isMine(row.author ?? null, viewer),
       shared: Number(row.shared) === 1,
-      ...(meta ? { sources_used: meta.sources_used, sources_offered: meta.sources_offered, sources_unused: meta.sources_unused ?? [], focus: meta.focus } : {}),
+      ...(meta ? { sources_used: meta.sources_used, sources_offered: meta.sources_offered, sources_unused: meta.sources_unused ?? [], focus: meta.focus, ...(meta.items_dropped ? { items_dropped: meta.items_dropped } : {}) } : {}),
     };
   }
 
@@ -1078,7 +1079,7 @@ export class NotebookStore extends DurableObject {
         body: artifact.body,
         citations: artifact.citations,
         mode: artifact.mode,
-        ...(artifact.sources_used ? { _meta: { sources_used: artifact.sources_used, sources_offered: artifact.sources_offered ?? 0, sources_unused: artifact.sources_unused ?? [], focus: artifact.focus ?? null } satisfies ArtifactMeta } : {}),
+        ...(artifact.sources_used ? { _meta: { sources_used: artifact.sources_used, sources_offered: artifact.sources_offered ?? 0, sources_unused: artifact.sources_unused ?? [], focus: artifact.focus ?? null, ...(artifact.items_dropped ? { items_dropped: artifact.items_dropped } : {}) } satisfies ArtifactMeta } : {}),
       }),
       artifact.model, Date.now(), authorFor(viewer), viewer.owner ? 1 : 0,
     );
