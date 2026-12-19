@@ -15,7 +15,8 @@ import { MEMBER_VISIBILITY, NotesPanel, Visibility } from "../notes/NotesPanel";
 import { useNotebook } from "../pages/notebookContext";
 import { ArtifactBody } from "./ArtifactView";
 import { artifactToMarkdown, artifactToSpeech } from "./markdown";
-import { brightspaceCsv, hasPairs, pairsCsv } from "./csv";
+import { brightspaceCsv, hasPairs, matrixCsv, pairsCsv } from "./csv";
+import { MatrixDialog, type Column } from "./MatrixView";
 import { Menu, type MenuItem } from "../components/Menu";
 import { ReadAloud } from "../components/ReadAloud";
 import { downloadText, fileSlug } from "../lib/download";
@@ -32,6 +33,7 @@ const KINDS: Array<{ kind: ArtifactKind; label: string; noun: string; hint: stri
   { kind: "quiz", label: "Quiz", noun: "a quiz", hint: "Check what you know" },
   { kind: "flashcards", label: "Flashcards", noun: "flashcards", hint: "Terms to flip through" },
   { kind: "discussion", label: "Discussion", noun: "discussion questions", hint: "Open questions for a seminar" },
+  { kind: "matrix", label: "Table", noun: "a table", hint: "Compare sources side by side" },
 ];
 
 /** The longest focus the Worker accepts. */
@@ -56,6 +58,11 @@ function contents(artifact: Artifact): string {
       return plural(read.flashcards(artifact.body).cards.length, "card");
     case "discussion":
       return plural(read.discussion(artifact.body).groups.reduce((n, g) => n + g.questions.length, 0), "question");
+    case "matrix": {
+      const body = read.matrix(artifact.body);
+      const total = body.rows.length + body.pending.length;
+      return body.pending.length ? `${body.rows.length} of ${plural(total, "source")} read` : `${plural(body.columns.length, "column")}, ${plural(total, "source")}`;
+    }
   }
 }
 
@@ -84,6 +91,14 @@ function DrewOn({ artifact }: { artifact: Artifact }) {
       ) : null}
     </div>
   );
+}
+
+/** A table being filled in, one source at a time. */
+interface MatrixFill {
+  reading: string | null;
+  onContinue: () => void;
+  onPause: () => void;
+  onRetry: (sourceId: string) => void;
 }
 
 interface Making {
@@ -155,6 +170,7 @@ function ArtifactDoc({
   onCite,
   sheet,
   onShare,
+  filling,
 }: {
   artifact: Artifact;
   onClose: () => void;
@@ -164,6 +180,8 @@ function ArtifactDoc({
   sheet: boolean;
   /** Present for the author in a shared notebook: shows it to everyone or makes it private. */
   onShare?: (shared: boolean) => void;
+  /** A table's author drives its rows. */
+  filling?: MatrixFill;
 }) {
   const [copied, setCopied] = useState<string | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -195,12 +213,14 @@ function ArtifactDoc({
     { label: "Markdown (.md)", onSelect: () => downloadText(`${slug}.md`, "text/markdown", artifactToMarkdown(artifact)) },
     ...(hasPairs(artifact) ? [{ label: artifact.kind === "flashcards" ? "Cards as CSV (.csv)" : "Key terms as CSV (.csv)", onSelect: () => downloadText(`${slug}.csv`, "text/csv", pairsCsv(artifact)) }] : []),
     ...(artifact.kind === "quiz" ? [{ label: "Brightspace quiz (.csv)", onSelect: () => downloadText(`${slug}-brightspace.csv`, "text/csv", brightspaceCsv(artifact)) }] : []),
+    ...(artifact.kind === "matrix" ? [{ label: "Table as CSV (.csv)", onSelect: () => downloadText(`${slug}.csv`, "text/csv", matrixCsv(artifact)) }] : []),
   ];
+  const pending = artifact.kind === "matrix" ? read.matrix(artifact.body).pending.length : 0;
   // Read in the language of the first cited source, else the page's.
   const lang = sources.find((s) => s.id === artifact.citations[0]?.source_id)?.language ?? null;
   const print = () =>
     printItem(
-      <article className="print-item">
+      <article className={`print-item${artifact.kind === "matrix" ? " print-matrix" : ""}`}>
         <h1>{artifact.title}</h1>
         <p className="print-date">
           {kindOf(artifact.kind).label} · {formatDate(artifact.created_at)}
@@ -229,10 +249,33 @@ function ArtifactDoc({
             <Visibility shared={artifact.shared} />{" "}
           </>
         ) : null}
-        {kindOf(artifact.kind).label} · {formatDate(artifact.created_at)} · {artifact.mode === "whole" ? "Made from every passage of the ticked sources." : "Made from source summaries and the passages found for it."}
+        {kindOf(artifact.kind).label} · {formatDate(artifact.created_at)} ·{" "}
+        {artifact.kind === "matrix"
+          ? "One row per source, each read on its own."
+          : artifact.mode === "whole"
+            ? "Made from every passage of the ticked sources."
+            : "Made from source summaries and the passages found for it."}
       </p>
       <DrewOn artifact={artifact} />
-      <ArtifactBody artifact={artifact} onCite={onCite} />
+      {filling && (pending > 0 || filling.reading) ? (
+        <div className="matrix-progress">
+          {filling.reading ? (
+            <>
+              <span>
+                Reading the sources: {plural(pending, "source")} left.
+              </span>
+              <button type="button" className="button secondary small" onClick={filling.onPause}>
+                Pause
+              </button>
+            </>
+          ) : (
+            <button type="button" className="button primary small" onClick={filling.onContinue}>
+              Continue ({plural(pending, "source")} left)
+            </button>
+          )}
+        </div>
+      ) : null}
+      <ArtifactBody artifact={artifact} onCite={onCite} {...(filling ? { matrix: { reading: filling.reading, onRetry: filling.onRetry } } : {})} />
       <div className="artifact-actions">
         <button type="button" className="button secondary small" onClick={() => void copy()}>
           Copy as Markdown
@@ -295,7 +338,12 @@ export function StudioPanel({ collapse }: { collapse?: ReactNode }) {
   const [deleting, setDeleting] = useState<Artifact | null>(null);
   const [announce, setAnnounce] = useState("");
   const [tab, setTab] = useState<"aids" | "notes">("aids");
+  const [tabling, setTabling] = useState(false);
+  const [reading, setReading] = useState<{ id: string; source: string } | null>(null);
   const controller = useRef<AbortController | null>(null);
+  const filler = useRef<AbortController | null>(null);
+  const current = useRef<Artifact[] | null>(null);
+  current.current = artifacts;
   const keys = useRef<Map<string, string>>(new Map());
   const flyRect = useRef<DOMRect | null>(null);
   const list = useRef<HTMLUListElement>(null);
@@ -315,7 +363,10 @@ export function StudioPanel({ collapse }: { collapse?: ReactNode }) {
         setError(messageOf(e));
       },
     );
-    return () => controller.current?.abort();
+    return () => {
+      controller.current?.abort();
+      filler.current?.abort();
+    };
   }, [notebookId]);
 
   useEffect(() => {
@@ -376,6 +427,61 @@ export function StudioPanel({ collapse }: { collapse?: ReactNode }) {
     }
   };
 
+  /**
+   * Fills in a table one source at a time, as indexing does: the rows still to do, or only `only`
+   * (Retry). Pausing, closing the page or an error stops it; Continue picks up where it stopped.
+   */
+  const fill = async (id: string, only?: string) => {
+    if (filler.current) return;
+    const abort = (filler.current = new AbortController());
+    let finished = false;
+    try {
+      for (;;) {
+        const table = current.current?.find((a) => a.id === id);
+        const next = table ? (only ?? read.matrix(table.body).pending[0]) : undefined;
+        if (!next) break;
+        setReading({ id, source: next });
+        const { artifact } = await endpoints.matrixRow(notebookId, id, { source_id: next, ...modelParam(model), ...(language ? { language } : {}) }, abort.signal);
+        current.current = (current.current ?? []).map((a) => (a.id === artifact.id ? artifact : a));
+        setArtifacts(current.current);
+        finished = read.matrix(artifact.body).pending.length === 0;
+        if (only) break;
+      }
+      if (finished && !only) setAnnounce("The table is finished.");
+    } catch (e) {
+      if (!isAbort(e)) setError(messageOf(e));
+      setAnnounce(isAbort(e) ? "Paused." : "");
+    } finally {
+      filler.current = null;
+      setReading(null);
+      refreshQuota();
+    }
+  };
+
+  const startTable = async (columns: Column[]) => {
+    setError(null);
+    const { artifact } = await endpoints.createArtifact(notebookId, { kind: "matrix", columns, sourceIds: sourceScope }, new AbortController().signal);
+    current.current = [artifact, ...(current.current ?? [])];
+    setArtifacts(current.current);
+    setTabling(false);
+    setOpenId(artifact.id);
+    touched();
+    void fill(artifact.id);
+  };
+  const ticked = sources.filter((s) => ticks.has(s.id) && s.status === "ready").length;
+  const press = (kind: ArtifactKind, tile: HTMLElement) => (kind === "matrix" ? setTabling(true) : void make(kind, tile));
+  const fillingOf = (artifact: Artifact) =>
+    artifact.kind === "matrix" && artifact.mine
+      ? {
+          filling: {
+            reading: reading?.id === artifact.id ? reading.source : null,
+            onContinue: () => void fill(artifact.id),
+            onPause: () => filler.current?.abort(),
+            onRetry: (source: string) => void fill(artifact.id, source),
+          },
+        }
+      : {};
+
   useCommands("studio", () =>
     ready && !making
       ? KINDS.map((k) => ({
@@ -386,7 +492,7 @@ export function StudioPanel({ collapse }: { collapse?: ReactNode }) {
           run: () => {
             showPane("studio");
             const tile = document.querySelector<HTMLElement>(`.tile.k-${k.kind}`);
-            if (tile) void make(k.kind, tile);
+            if (tile) press(k.kind, tile);
           },
         }))
       : [],
@@ -438,7 +544,7 @@ export function StudioPanel({ collapse }: { collapse?: ReactNode }) {
   if (open && !narrow)
     return (
       <div className="pane-inner studio studio-open">
-        <ArtifactDoc artifact={open} onClose={close} {...actions(open)} onCite={onCite} sheet={false} />
+        <ArtifactDoc artifact={open} onClose={close} {...actions(open)} {...fillingOf(open)} onCite={onCite} sheet={false} />
         <p className="sr-only" aria-live="polite">
           {announce}
         </p>
@@ -472,7 +578,7 @@ export function StudioPanel({ collapse }: { collapse?: ReactNode }) {
       <div role="tabpanel" id={`${tabIds.aids}-panel`} aria-labelledby={tabIds.aids} hidden={tab !== "aids"} className="studio-panel">
         <div className="tiles" role="group" aria-label="Make a study aid" aria-describedby={ready ? undefined : `${languageId}-why`}>
           {KINDS.map((k) => (
-            <button key={k.kind} type="button" className={`tile k-${k.kind}`} onClick={(e) => void make(k.kind, e.currentTarget)} disabled={Boolean(making) || !ready}>
+            <button key={k.kind} type="button" className={`tile k-${k.kind}`} onClick={(e) => press(k.kind, e.currentTarget)} disabled={Boolean(making) || !ready}>
               <Icon name={iconOf(k.kind)} />
               <span className="tile-label">{k.label}</span>
               <span className="tile-hint">{k.hint}</span>
@@ -539,7 +645,8 @@ export function StudioPanel({ collapse }: { collapse?: ReactNode }) {
       <div role="tabpanel" id={`${tabIds.notes}-panel`} aria-labelledby={tabIds.notes} hidden={tab !== "notes"} className="studio-panel">
         <NotesPanel />
       </div>
-      {open && narrow ? <ArtifactDoc artifact={open} onClose={close} {...actions(open)} onCite={onCite} sheet /> : null}
+      {open && narrow ? <ArtifactDoc artifact={open} onClose={close} {...actions(open)} {...fillingOf(open)} onCite={onCite} sheet /> : null}
+      {tabling ? <MatrixDialog sourceCount={ticked} onStart={startTable} onClose={() => setTabling(false)} /> : null}
       {deleting ? <ConfirmDialog title="Delete this output?" message={<p>“{deleting.title}” will be deleted for good.</p>} confirmLabel="Delete" onConfirm={() => remove(deleting)} onClose={() => setDeleting(null)} /> : null}
     </div>
   );

@@ -128,12 +128,12 @@ describe("studio", () => {
     expect(calls.some((c) => c.startsWith("DELETE"))).toBe(false);
   });
 
-  it("seven tiles; the focus is sent; the opened study aid says what it drew on", async () => {
+  it("eight tiles; the focus is sent; the opened study aid says what it drew on", async () => {
     const drew: Artifact = { ...artifact, sources_used: [1], sources_offered: 3, sources_unused: [2, 3], focus: "week 5" };
     mock({ "POST /notebook/api/notebooks/nb-1/artifacts": () => json({ artifact: drew }, 201) });
     render(<NotebookView id="nb-1" />);
     const tiles = await screen.findByRole("group", { name: "Make a study aid" });
-    expect(within(tiles).getAllByRole("button")).toHaveLength(7);
+    expect(within(tiles).getAllByRole("button")).toHaveLength(8);
     expect(within(tiles).getByRole("button", { name: /^Flashcards/u })).toBeTruthy();
     expect(within(tiles).getByRole("button", { name: /^Discussion/u })).toBeTruthy();
     await userEvent.click(screen.getByText("Options"));
@@ -190,5 +190,79 @@ describe("flashcards", () => {
     (within(doc).getByRole("button", { name: "Study one at a time" }) as HTMLElement).focus();
     await userEvent.keyboard("{ArrowRight}");
     expect(within(study).getByText("Card 1 of 3")).toBeTruthy();
+  });
+});
+
+describe("a table across sources", () => {
+  const two: SourceSummary[] = [source, { ...source, id: "src-2", n: 2, title: "Jones 2021", authors: ["Ada Jones"], year: "2021" }];
+  const columns = [{ label: "Method", ask: "How it was done" }];
+  const table = (rows: unknown[], pending: string[], citations: unknown[] = []): Artifact =>
+    ({ id: "tab-1", kind: "matrix", title: "Table", model: null, mode: "whole", created_at: now, mine: true, shared: true, citations, body: { columns, rows, pending } }) as Artifact;
+  const cite = (marker: number, id: string, sid: string, n: number, title: string) => ({ marker, id, source_id: sid, source_n: n, source_title: title, seq: 1, page: null });
+  const routes = (extra: Record<string, (init?: RequestInit) => Response | Promise<Response>>) =>
+    mock({
+      "GET /notebook/api/notebooks/nb-1": () => json({ notebook: { id: "nb-1", title: "N", role: "owner", source_count: 2, passage_count: 0, stored_bytes: 0, created_at: now, last_active_at: now, delete_after: now + 170 * 86_400_000 }, sources: two, threads: [] }),
+      ...extra,
+    });
+
+  it("the column editor starts from a preset, adds and removes columns, and the rows fill in one source at a time", async () => {
+    let rowsAsked = 0;
+    routes({
+      "POST /notebook/api/notebooks/nb-1/artifacts": () => json({ artifact: table([], ["src-1", "src-2"]) }, 201),
+      "POST /notebook/api/notebooks/nb-1/artifacts/tab-1/rows": (init) => {
+        rowsAsked++;
+        const { source_id } = JSON.parse(String(init?.body));
+        const first = { source_id: "src-1", source_n: 1, status: "ok", cells: [{ text: "A survey.", citations: [1] }] };
+        const second = { source_id: "src-2", source_n: 2, status: "ok", cells: [{ text: "Not stated in this source.", citations: [] }] };
+        return json({ artifact: source_id === "src-1" ? table([first], ["src-2"], [cite(1, "S1.1", "src-1", 1, "Smith 2019")]) : table([first, second], [], [cite(1, "S1.1", "src-1", 1, "Smith 2019")]) });
+      },
+    });
+    render(<NotebookView id="nb-1" />);
+    await userEvent.click(await screen.findByRole("button", { name: /^Table/u }));
+    const dialog = await screen.findByRole("dialog", { name: "Make a table" });
+    expect(within(dialog).getByRole("textbox", { name: "Column 1 label" })).toHaveProperty("value", "Research question");
+    expect(within(dialog).getAllByRole("textbox", { name: /label$/u })).toHaveLength(5);
+    await userEvent.selectOptions(within(dialog).getByRole("combobox", { name: "Start from" }), "Blank");
+    await userEvent.type(within(dialog).getByRole("textbox", { name: "Column 1 label" }), "Method");
+    await userEvent.type(within(dialog).getByRole("textbox", { name: "What to look for" }), "How it was done");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Add column" }));
+    expect(within(dialog).getAllByRole("textbox", { name: /label$/u })).toHaveLength(2);
+    await userEvent.click(within(dialog).getByRole("button", { name: "Start the table" }));
+    expect(await within(dialog).findByRole("alert")).toHaveProperty("textContent", "Give every column a label, or remove it.");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Remove column 2" }));
+    await userEvent.click(within(dialog).getByRole("button", { name: "Start the table" }));
+    await waitFor(() => expect(bodies.find((b) => b.key === "POST /notebook/api/notebooks/nb-1/artifacts")?.body).toMatchObject({ kind: "matrix", columns }));
+    const region = await screen.findByRole("region", { name: /^Table of 2 sources by Method/u });
+    expect(region.getAttribute("tabindex")).toBe("0");
+    const grid = within(region).getByRole("table");
+    await waitFor(() => expect(within(grid).getAllByRole("row")).toHaveLength(3));
+    await waitFor(() => expect(within(grid).getByText("Not stated in this source.")).toBeTruthy());
+    expect(within(grid).getByRole("columnheader", { name: /Method/u })).toBeTruthy();
+    expect(within(grid).getByRole("rowheader", { name: "Jones 2021 (S2)" })).toBeTruthy();
+    expect(within(grid).getByRole("button", { name: "Citation 1: S1 Smith 2019" })).toBeTruthy();
+    expect(rowsAsked).toBe(2);
+    expect(await screen.findByText("The table is finished.")).toBeTruthy();
+  });
+
+  it("a failed row offers Retry; an unfinished table offers Continue", async () => {
+    let retried = false;
+    const failed = { source_id: "src-1", source_n: 1, status: "failed", cells: [] };
+    routes({
+      "GET /notebook/api/notebooks/nb-1/artifacts": () => json({ artifacts: [table([failed], ["src-2"])] }),
+      "POST /notebook/api/notebooks/nb-1/artifacts/tab-1/rows": (init) => {
+        const { source_id } = JSON.parse(String(init?.body));
+        if (source_id === "src-1") retried = true;
+        return json({ artifact: source_id === "src-1" ? table([{ ...failed, status: "ok", cells: [{ text: "Fixed.", citations: [] }] }], ["src-2"]) : table([{ ...failed, status: "ok", cells: [{ text: "Fixed.", citations: [] }] }, { source_id: "src-2", source_n: 2, status: "ok", cells: [{ text: "Done.", citations: [] }] }], []) });
+      },
+    });
+    render(<NotebookView id="nb-1" />);
+    await userEvent.click(within(await screen.findByRole("list", { name: "Saved study aids" })).getByRole("button", { name: /^Table/u }));
+    const grid = await screen.findByRole("table");
+    expect(within(grid).getByText(/Could not read this source/u)).toBeTruthy();
+    await userEvent.click(within(grid).getByRole("button", { name: "Retry S1 Smith 2019" }));
+    await waitFor(() => expect(within(grid).getByText("Fixed.")).toBeTruthy());
+    expect(retried).toBe(true);
+    await userEvent.click(screen.getByRole("button", { name: "Continue (1 source left)" }));
+    await waitFor(() => expect(within(grid).getByText("Done.")).toBeTruthy());
   });
 });

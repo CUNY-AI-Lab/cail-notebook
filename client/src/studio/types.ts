@@ -1,6 +1,8 @@
 // Saved studio bodies (worker/src/artifacts/schemas.ts). In a saved artifact every `citations`
 // array holds chip numbers into artifact.citations.
 
+import type { MatrixBody } from "../../../shared/types";
+
 export type Cites = number[];
 
 export interface SummaryBody {
@@ -41,6 +43,19 @@ const cites = (value: unknown): Cites => arr<unknown>(value).filter((n): n is nu
 
 /** Defensive readers: a body that does not match its schema renders what it can. */
 export const read = {
+  matrix: (b: unknown): MatrixBody => {
+    const o = (b ?? {}) as Record<string, unknown>;
+    return {
+      columns: arr<Record<string, unknown>>(o.columns).map((c) => ({ label: str(c.label), ask: str(c.ask) })),
+      rows: arr<Record<string, unknown>>(o.rows).map((r) => ({
+        source_id: str(r.source_id),
+        source_n: typeof r.source_n === "number" ? r.source_n : 0,
+        status: r.status === "failed" ? "failed" : "ok",
+        cells: arr<Record<string, unknown>>(r.cells).map((c) => ({ text: str(c.text), citations: cites(c.citations) })),
+      })),
+      pending: arr<unknown>(o.pending).filter((p): p is string => typeof p === "string"),
+    };
+  },
   summary: (b: unknown): SummaryBody => {
     const o = (b ?? {}) as Record<string, unknown>;
     return {

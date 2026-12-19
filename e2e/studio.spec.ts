@@ -1,7 +1,7 @@
 // Browser-side code below runs in the page; the root tsconfig has no DOM library, so it is typed loosely.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { expect, test } from "@playwright/test";
-import { newNotebook, pasteSource, seriousViolations } from "./helpers";
+import { newNotebook, overflowsSideways, pasteSource, seriousViolations } from "./helpers";
 
 test("a study aid is made from a tile, read wide beside the conversation, and its citations followed", async ({ page }) => {
   await newNotebook(page, `Studio ${Date.now()}`);
@@ -105,4 +105,38 @@ test("a study aid downloads as Markdown and prints alone; a passage ID in a note
   await page.getByText("Reading notes").click();
   await page.getByRole("button", { name: new RegExp(`^Open S1, passage ${id.split(".")[1]}: Madison notes`, "u") }).click();
   await expect(page.getByRole("complementary", { name: "Source reader" }).locator("mark").first()).toBeVisible();
+});
+
+test("a table across two sources fills in row by row; no serious axe violations; at 320px the table scrolls and the page does not", async ({ page }) => {
+  await newNotebook(page, `Table ${Date.now()}`);
+  await pasteSource(page);
+  await page.getByRole("button", { name: "Add source" }).click();
+  const add = page.getByRole("dialog", { name: "Add a source" });
+  await add.getByRole("radio", { name: "Paste text" }).check();
+  await add.getByRole("textbox", { name: "Text" }).fill("The harbour strike of 1912 began on the docks. The committee met each night and kept minutes of every vote.");
+  await add.getByRole("textbox", { name: "Title" }).fill("Strike minutes");
+  await add.getByRole("button", { name: "Add source" }).click();
+  await expect(page.getByText("Ready", { exact: true })).toHaveCount(2, { timeout: 20_000 });
+  await page.getByRole("button", { name: /^Table/u }).click();
+  const dialog = page.getByRole("dialog", { name: "Make a table" });
+  await expect(dialog.getByRole("textbox", { name: "Column 1 label" })).toHaveValue("Research question");
+  await dialog.getByRole("button", { name: "Remove column 5" }).click();
+  await dialog.getByRole("button", { name: "Remove column 4" }).click();
+  await dialog.getByRole("button", { name: "Remove column 3" }).click();
+  await dialog.getByRole("button", { name: "Start the table" }).click();
+  const region = page.getByRole("region", { name: /^Table of 2 sources/u });
+  await expect(region).toBeVisible();
+  await expect(region.getByText("What this source says, scripted (column 1).")).toHaveCount(2, { timeout: 20_000 });
+  await expect(region.getByRole("rowheader")).toHaveCount(2);
+  await expect(page.getByText("The table is finished.")).toBeAttached();
+  expect(await seriousViolations(page)).toEqual([]);
+  // A chip opens the cited passage.
+  await region.getByRole("button", { name: /^Citation 1:/u }).click();
+  await expect(page.getByRole("complementary", { name: "Source reader" }).locator("mark.cited-passage")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.setViewportSize({ width: 320, height: 640 });
+  const narrow = page.getByRole("region", { name: /^Table of 2 sources/u });
+  await expect(narrow).toBeVisible();
+  expect(await narrow.evaluate((el: any) => el.scrollWidth > el.clientWidth)).toBe(true);
+  expect(await overflowsSideways(page)).toBe(false);
 });

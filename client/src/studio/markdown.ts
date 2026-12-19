@@ -1,6 +1,6 @@
 // "Copy as Markdown": a saved studio output as Markdown, chips written as passage IDs ("[S2.14]"),
 // with a list of the cited passages at the end.
-import { sourceRef } from "../lib/citeLabel";
+import { rowLabel, sourceRef } from "../lib/citeLabel";
 import type { Artifact } from "../../../shared/types";
 import { orderedEvents, read, type Cites } from "./types";
 
@@ -77,6 +77,16 @@ export function artifactToMarkdown(artifact: Artifact, options: MarkdownOptions 
       const body = read.flashcards(artifact.body);
       lines.push(`# ${artifact.title}`, "");
       for (const card of body.cards) lines.push(`- **${card.front}**: ${card.back}${refs(card.citations)}`);
+      break;
+    }
+    case "matrix": {
+      const body = read.matrix(artifact.body);
+      const cell = (text: string) => text.replace(/\|/gu, "\\|").replace(/\s*\n\s*/gu, " ");
+      lines.push(`# ${artifact.title}`, "", `| Source | ${body.columns.map((c) => cell(c.label)).join(" | ")} |`, `|${" --- |".repeat(body.columns.length + 1)}`);
+      for (const row of body.rows) {
+        const cells = row.status === "failed" ? body.columns.map(() => "Could not read this source") : row.cells.map((c) => `${cell(c.text)}${refs(c.citations)}`);
+        lines.push(`| ${cell(rowLabel(row.source_id, row.source_n))} | ${cells.join(" | ")} |`);
+      }
       break;
     }
     case "discussion": {

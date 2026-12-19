@@ -147,8 +147,20 @@ export interface Note {
   shared: boolean;
 }
 
-export type ArtifactKind = "summary" | "study_guide" | "faq" | "timeline" | "quiz" | "flashcards" | "discussion";
-export const ARTIFACT_KINDS: readonly ArtifactKind[] = ["summary", "study_guide", "faq", "timeline", "quiz", "flashcards", "discussion"];
+export type ArtifactKind = "summary" | "study_guide" | "faq" | "timeline" | "quiz" | "flashcards" | "discussion" | "matrix";
+export const ARTIFACT_KINDS: readonly ArtifactKind[] = ["summary", "study_guide", "faq", "timeline", "quiz", "flashcards", "discussion", "matrix"];
+/** The study aids made in one model call (a table is filled in row by row). */
+export type StudyKind = Exclude<ArtifactKind, "matrix">;
+
+/** A table across sources: the person's columns, a cited row per source, and the sources still to do. */
+export interface MatrixBody {
+  columns: Array<{ label: string; ask: string }>;
+  rows: Array<{ source_id: string; source_n: number; status: "ok" | "failed"; cells: Array<{ text: string; citations: number[] }> }>;
+  pending: string[];
+}
+
+export const MATRIX_LIMITS = { columns: 6, label: 60, ask: 200, sources: 30 } as const;
+export const NOT_STATED = "Not stated in this source.";
 
 export interface Artifact {
   id: string;

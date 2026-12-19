@@ -72,7 +72,7 @@ describe("studio", () => {
   it("names every kind when the kind is unknown", async () => {
     const { env, id } = await setup(() => "{}");
     const res = await call(api(`/notebooks/${id}/artifacts`), { method: "POST", body: { kind: "podcast" }, env });
-    expect((await json(res)).error.message).toContain("flashcards or discussion questions");
+    expect((await json(res)).error.message).toContain("flashcards, discussion questions or a table");
   });
 });
 

@@ -1,7 +1,7 @@
 // Makes one studio output (plan section 2.7): one buffered Gateway call in JSON mode, validated on
 // the server, citations kept only when they name passages supplied for this output.
 import type { CailCredential } from "@cuny-ai-lab/cail-client";
-import type { Artifact, ArtifactKind, Citation } from "../../../shared/types";
+import type { Artifact, Citation, StudyKind } from "../../../shared/types";
 import type { CitationTarget } from "../citations";
 import type { Env } from "../env";
 import { AppError, errorShape } from "../errors";
@@ -35,7 +35,7 @@ export interface StudioInput {
   env: Env;
   stub: ReturnType<typeof notebookStub>;
   credential: CailCredential;
-  kind: ArtifactKind;
+  kind: StudyKind;
   sourceIds?: string[];
   language: string | null;
   focus?: string | null;

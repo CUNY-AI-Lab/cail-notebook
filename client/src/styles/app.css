@@ -263,6 +263,7 @@ p.uncited { box-shadow: inset 2px 0 0 var(--surface-3); padding-left: var(--s2);
 .k-quiz { background: var(--k-quiz); color: var(--k-quiz-ink); }
 .k-flashcards { background: var(--k-cards); color: var(--k-cards-ink); }
 .k-discussion { background: var(--k-discussion); color: var(--k-discussion-ink); }
+.k-matrix { background: var(--k-matrix); color: var(--k-matrix-ink); }
 .studio-options { font-size: var(--t-sm); color: var(--ink-2); }
 .studio-options > summary { cursor: pointer; width: fit-content; min-height: var(--control-h-sm); display: flex; align-items: center; gap: var(--s2); border-radius: var(--r-control); padding: 0 var(--s2); margin-left: calc(-1 * var(--s2)); list-style: none; }
 .studio-options > summary::-webkit-details-marker { display: none; }
@@ -647,3 +648,25 @@ p.uncited { box-shadow: inset 2px 0 0 var(--surface-3); padding-left: var(--s2);
 .section-picker select { min-height: var(--control-h-sm); font-size: var(--t-sm); max-width: 16rem; }
 .source-cite { font-weight: var(--w-bold); color: var(--ink); }
 .field-year { max-width: 8rem; }
+/* A table across sources: the region scrolls sideways by itself; the page never does. */
+.matrix-scroll { overflow-x: auto; max-width: 100%; border-radius: var(--r-md); background: var(--surface-2); }
+.matrix-scroll:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.matrix { border-collapse: collapse; font-size: var(--t-sm); min-width: 100%; }
+.matrix caption { text-align: start; padding: var(--s2) var(--s3); color: var(--ink-2); }
+.matrix th, .matrix td { text-align: start; vertical-align: top; padding: var(--s2) var(--s3); border-top: 1px solid var(--hairline); min-width: 12rem; max-width: 24rem; }
+.matrix thead th { background: var(--surface-3); font-weight: var(--w-bold); }
+.matrix th[scope="row"] { min-width: 9rem; font-weight: var(--w-bold); }
+.matrix-ask { display: block; font-weight: normal; color: var(--ink-2); }
+.matrix-unstated { color: var(--ink-2); }
+.matrix-failed .button { margin-inline-start: var(--s2); }
+.matrix-pending td { color: var(--ink-2); font-style: italic; }
+.matrix-progress { display: flex; align-items: center; gap: var(--s3); flex-wrap: wrap; font-size: var(--t-sm); }
+.matrix-columns { border: 0; padding: 0; margin: 0; display: grid; gap: var(--s3); }
+.matrix-columns legend { font-weight: var(--w-bold); padding: 0; margin-bottom: var(--s2); }
+.matrix-columns ol { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s3); }
+.matrix-column { display: flex; gap: var(--s3); align-items: flex-end; padding: var(--s3); border-radius: var(--r-md); background: var(--surface-3); }
+.matrix-column-fields { display: grid; gap: var(--s1); flex: 1; min-width: 0; }
+.matrix-column-fields label { font-weight: var(--w-bold); font-size: var(--t-sm); }
+.matrix-columns > .button { justify-self: start; }
+@page table { size: landscape; }
+@media print { .print-matrix { page: table; } }

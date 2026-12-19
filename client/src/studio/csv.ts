@@ -2,7 +2,7 @@
 // quiz in Brightspace's question-library format (plan section 6.1). RFC 4180 quoting, CRLF line
 // ends, UTF-8 with no byte-order mark (one in front of the first NewQuestion may stop Brightspace
 // recognising it).
-import { sourceRef } from "../lib/citeLabel";
+import { rowLabel, sourceRef } from "../lib/citeLabel";
 import type { Artifact } from "../../../shared/types";
 import { read, type Cites } from "./types";
 
@@ -34,6 +34,19 @@ export function plainText(text: string): string {
     .replace(/`([^`]+)`/gu, "$1")
     .replace(/^#{1,6}\s+/gmu, "")
     .trim();
+}
+
+/** A table: the source, each cell's text, then the row's cited passage IDs. */
+export function matrixCsv(artifact: Artifact): string {
+  const body = read.matrix(artifact.body);
+  const byMarker = new Map(artifact.citations.map((c) => [c.marker, c.id]));
+  const lines = [["Source", ...body.columns.map((c) => c.label), "Cited passages"].map(spreadsheetSafe)];
+  for (const row of body.rows) {
+    const cells = row.status === "failed" ? body.columns.map(() => "Could not read this source") : row.cells.map((c) => plainText(c.text));
+    const ids = [...new Set(row.cells.flatMap((c) => c.citations).map((n) => byMarker.get(n)).filter((id): id is string => Boolean(id)))];
+    lines.push([rowLabel(row.source_id, row.source_n), ...cells, ids.join(" ")].map(spreadsheetSafe));
+  }
+  return rows(lines);
 }
 
 /** True when the study aid has front,back pairs to export. */

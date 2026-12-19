@@ -40,6 +40,13 @@ export function authoredLabel(sourceId: string): string | null {
   return source?.authors.length ? citeLabel(source) : null;
 }
 
+/** A table row's source: "Du Bois 1903 (S3)", or "S3 The Souls of Black Folk". */
+export function rowLabel(sourceId: string, n: number): string {
+  const source = known.get(sourceId);
+  if (!source) return `S${n}`;
+  return source.authors.length ? `${citeLabel(source)} (S${n})` : `S${n} ${source.title}`;
+}
+
 /** A cited source in a list: "Du Bois 1903, The Souls of Black Folk (S3)", or "S3 The Souls of Black Folk". */
 export function sourceRef(citation: { source_id: string; source_n: number; source_title: string }): string {
   const label = authoredLabel(citation.source_id);

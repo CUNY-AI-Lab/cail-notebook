@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { Artifact, Citation } from "../../../shared/types";
-import { brightspaceCsv, brightspaceSafe, pairsCsv, plainText, spreadsheetSafe } from "./csv";
+import { brightspaceCsv, brightspaceSafe, matrixCsv, pairsCsv, plainText, spreadsheetSafe } from "./csv";
+import { artifactToMarkdown } from "./markdown";
+import { rememberSources } from "../lib/citeLabel";
 import { fileSlug } from "../lib/download";
 
 const cite: Citation = { marker: 1, id: "S2.14", source_id: "s", source_n: 2, source_title: "Federalist 10", page: "12", seq: 14 };
@@ -86,5 +88,20 @@ describe("CSV", () => {
       "",
     ]);
     expect(csv).not.toContain("'");
+  });
+
+  it("writes a table: the source, each cell's text, then the row's cited passages; Markdown as a table", () => {
+    rememberSources([{ id: "s", title: "Federalist 10", authors: ["James Madison"], year: "1787" }]);
+    const table = artifact("matrix", {
+      columns: [{ label: "Claim", ask: "" }, { label: "=Risk", ask: "" }],
+      rows: [
+        { source_id: "s", source_n: 2, status: "ok", cells: [{ text: "Faction is **sown** in us", citations: [1] }, { text: "Not stated in this source.", citations: [] }] },
+        { source_id: "x", source_n: 3, status: "failed", cells: [] },
+      ],
+      pending: [],
+    });
+    expect(matrixCsv(table)).toBe("Source,Claim,'=Risk,Cited passages\r\nMadison 1787 (S2),Faction is sown in us,Not stated in this source.,S2.14\r\nS3,Could not read this source,Could not read this source,\r\n");
+    expect(artifactToMarkdown(table)).toContain("| Source | Claim | =Risk |\n| --- | --- | --- |\n| Madison 1787 (S2) | Faction is **sown** in us [S2.14] | Not stated in this source. |");
+    rememberSources([]);
   });
 });

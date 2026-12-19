@@ -24,6 +24,7 @@ const PATHS = {
   "k-flashcards": "M7 7h13v12H7zM4 4h13v3M4 4v12h3",
   // Two speech bubbles.
   "k-discussion": "M3 4h12v8H8l-4 3v-3H3zM9 15v2h7l4 3v-3h1V9h-3",
+  "k-matrix": "M3 4h18v16H3zM3 9h18M3 14.5h18M9 4v16M15 4v16",
   chevron: "M6 9l6 6 6-6",
   search: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4",
   plus: "M12 5v14M5 12h14",

@@ -2,7 +2,7 @@
 // built only in store/address.ts. This class makes no network calls: the Worker embeds and calls
 // models, and hands this object text, vectors and results.
 import { DurableObject } from "cloudflare:workers";
-import type { Artifact, ArtifactKind, Citation, FindHit, FindResult, JobState, Message, Note, Section, SourceKind, SourceSummary, TextWindow, Thread } from "../../../shared/types";
+import type { Artifact, ArtifactKind, Citation, FindHit, MatrixBody, FindResult, JobState, Message, Note, Section, SourceKind, SourceSummary, TextWindow, Thread } from "../../../shared/types";
 import { OUTLINE_FROM_TOKENS, planSections, SECTION_INPUT_TOKENS } from "./sections";
 import { estimateTokens, normalise, pageAt, splitPassages, type PageRange } from "../passages";
 import { DIMENSIONS, ftsQuery, fuse, normalised, queryTerms, topRows } from "./search";
@@ -1041,6 +1041,42 @@ export class NotebookStore extends DurableObject {
 
   async deleteArtifact(id: string): Promise<boolean> {
     return this.sql.exec("DELETE FROM artifacts WHERE id = ?", id).rowsWritten > 0;
+  }
+
+  /**
+   * Adds or replaces one source's row of a table (phase 9), numbering its citations after the
+   * table's highest marker (a passage already cited keeps its number), and takes the source off
+   * the list still to do. Runs in one step, so rows made at once cannot take the same numbers.
+   */
+  async appendMatrixRow(id: string, viewer: ThreadViewer, sourceId: string, row: { status: "ok" | "failed"; cells: Array<{ text: string; targets: Array<Omit<Citation, "marker">> }> }): Promise<Artifact> {
+    const found = this.sql.exec("SELECT * FROM artifacts WHERE id = ? AND kind = 'matrix'", id).toArray()[0];
+    if (!found) throw new StoreError("artifact_not_found");
+    const stored = JSON.parse(String(found.body)) as { body: MatrixBody; citations: Citation[]; mode: Artifact["mode"] };
+    const table = stored.body;
+    const known = table.pending.includes(sourceId) || table.rows.some((r) => r.source_id === sourceId);
+    if (!known) throw new StoreError("source_not_found");
+    const n = this.sql.exec("SELECT n FROM sources WHERE id = ?", sourceId).toArray()[0];
+    const byId = new Map(stored.citations.map((c) => [c.id, c.marker]));
+    let next = stored.citations.reduce((m, c) => Math.max(m, c.marker), 0);
+    const cells = row.cells.map((cell) => ({
+      text: cell.text,
+      citations: cell.targets.map((target) => {
+        let marker = byId.get(target.id);
+        if (marker === undefined) {
+          marker = ++next;
+          byId.set(target.id, marker);
+          stored.citations.push({ ...target, marker });
+        }
+        return marker;
+      }),
+    }));
+    const made = { source_id: sourceId, source_n: n ? Number(n.n) : 0, status: row.status, cells };
+    const at = table.rows.findIndex((r) => r.source_id === sourceId);
+    if (at >= 0) table.rows[at] = made;
+    else table.rows.push(made);
+    table.pending = table.pending.filter((p) => p !== sourceId);
+    this.sql.exec("UPDATE artifacts SET body = ? WHERE id = ?", JSON.stringify(stored), id);
+    return this.artifactRow(this.sql.exec("SELECT * FROM artifacts WHERE id = ?", id).one(), viewer);
   }
 
   // ---- Deletion ----

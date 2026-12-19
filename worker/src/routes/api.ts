@@ -3,12 +3,13 @@
 // owner's Durable Object: anyone else gets a 404, never a 403. Conversations are private to the
 // person who started them; renaming, deleting and sharing are the owner's alone.
 import { Hono, type Context } from "hono";
-import { ARTIFACT_KINDS, SOURCE_KINDS, type ArtifactKind, type JobState, type ShareSuggestion, type SourceKind } from "../../../shared/types";
+import { ARTIFACT_KINDS, MATRIX_LIMITS, SOURCE_KINDS, type ArtifactKind, type JobState, type MatrixBody, type ShareSuggestion, type SourceKind, type StudyKind } from "../../../shared/types";
+import { matrixColumns, matrixRow } from "../artifacts/matrix";
 import { makeArtifact } from "../artifacts/run";
 import { FOCUS_MAX } from "../prompts/studio";
 import { eventStream, runTurn, validQuestion } from "../chat";
 import type { Env } from "../env";
-import { AppError } from "../errors";
+import { AppError, errorShape } from "../errors";
 import { fetchSource } from "../fetch-url";
 import { catalog, chatModels, chatOnce, firstAvailable, gatewayClient, modelControls, resolveChatModel } from "../gateway/client";
 import { EMBED_BATCH, embed } from "../gateway/embeddings";
@@ -816,15 +817,26 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
     const { subject, notebook, stub } = access;
     const body = await readJson(c.req.raw, 16 * 1024);
     if (typeof body.kind !== "string" || !ARTIFACT_KINDS.includes(body.kind as ArtifactKind))
-      throw new AppError("invalid_request", "Choose a summary, study guide, FAQ, timeline, quiz, flashcards or discussion questions.", 400);
-    const focus = optionalFocus(body.focus);
+      throw new AppError("invalid_request", "Choose a summary, study guide, FAQ, timeline, quiz, flashcards, discussion questions or a table.", 400);
     const sourceIds = optionalSourceIds(body.sourceIds);
+    // A table starts empty, listing its sources; the page then asks for one row at a time.
+    if (body.kind === "matrix") {
+      const columns = matrixColumns(body.columns);
+      const sources = (await stub.sourcesForModel(sourceIds)).filter((s) => s.status === "ready");
+      if (sources.length === 0) throw new AppError("no_sources", "Add a source, or include one, first.", 409);
+      if (sources.length > MATRIX_LIMITS.sources) throw new AppError("too_many_sources", `Tick ${MATRIX_LIMITS.sources} sources or fewer for a table.`, 400);
+      const table: MatrixBody = { columns, rows: [], pending: sources.map((s) => s.id) };
+      const saved = await viaStore(stub.addArtifact({ kind: "matrix", title: "Table", body: table, citations: [], model: null, mode: "whole" }, access.viewer));
+      await touchNotebook(c.env.DB, subject, notebook.id, l.retentionDays);
+      return json({ artifact: saved }, 201);
+    }
+    const focus = optionalFocus(body.focus);
     const model = await resolveChatModel(c.env, typeof body.model === "string" ? body.model : undefined);
     const made = await makeArtifact({
       env: c.env,
       stub,
       credential: c.get("caller").gatewayCredential,
-      kind: body.kind as ArtifactKind,
+      kind: body.kind as StudyKind,
       ...(sourceIds ? { sourceIds } : {}),
       language: optionalLanguage(body.language),
       focus,
@@ -838,6 +850,53 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
     const saved = await viaStore(stub.addArtifact(artifact, access.viewer));
     await touchNotebook(c.env.DB, subject, notebook.id, l.retentionDays);
     return json({ artifact: saved }, 201);
+  });
+
+  /**
+   * One row of a table: its author asks for each source in turn. An output the model got wrong
+   * becomes a failed row (Retry asks again); anything else (quota, a busy Gateway, a cancel) is an
+   * error and the source stays to do.
+   */
+  api.post("/notebooks/:id/artifacts/:aid/rows", async (c) => {
+    const started = Date.now();
+    const l = limitsOf(c.env);
+    const access = await owned(c);
+    const { subject, notebook, stub } = access;
+    const id = sourceId(c, "aid");
+    const item = await stub.itemAccess("artifact", id, access.viewer);
+    if (!item?.mine) throw notFound();
+    const artifact = (await viaStore(stub.getArtifact(id, access.viewer))) as { kind: ArtifactKind; body: unknown };
+    if (artifact.kind !== "matrix") throw new AppError("invalid_request", "Only a table has rows.", 400);
+    const body = await readJson(c.req.raw, 4096);
+    const table = artifact.body as MatrixBody;
+    const source = typeof body.source_id === "string" && isId(body.source_id) ? body.source_id : null;
+    if (!source || !(table.pending.includes(source) || table.rows.some((r) => r.source_id === source))) throw new AppError("invalid_request", "That source is not in this table.", 400);
+    const model = await resolveChatModel(c.env, typeof body.model === "string" ? body.model : undefined);
+    let row: Parameters<typeof stub.appendMatrixRow>[3];
+    try {
+      row = {
+        status: "ok",
+        ...(await matrixRow({
+          env: c.env,
+          stub,
+          credential: c.get("caller").gatewayCredential,
+          sourceId: source,
+          columns: table.columns,
+          language: optionalLanguage(body.language),
+          model,
+          requestId: c.get("requestId"),
+          signal: c.get("signal"),
+          embeddingModel: (await stub.embeddingModel()) ?? embeddingModelOf(c.env),
+        })),
+      };
+    } catch (error) {
+      if (errorShape(error).code !== "invalid_model_response") throw error;
+      row = { status: "failed", cells: [] };
+    }
+    const saved = await viaStore(stub.appendMatrixRow(id, access.viewer, source, row));
+    await touchNotebook(c.env.DB, subject, notebook.id, l.retentionDays);
+    logger(c.env).emit("notebook.matrix_row", { request_id: c.get("requestId"), duration_ms: Date.now() - started, error_type: row.status === "ok" ? `ok_c${row.cells.length}` : "failed" });
+    return json({ artifact: saved });
   });
 
   /** The author shows a study aid to everyone, or makes it private again. */

@@ -1,6 +1,7 @@
 import { useId, useState, type KeyboardEvent } from "react";
 import type { Artifact, Citation } from "../../../shared/types";
 import { chipLabel } from "../chat/render";
+import { MatrixTable, type MatrixControls } from "./MatrixView";
 import { orderedEvents, read, type Cites } from "./types";
 
 type OnCite = (citation: Citation, chip?: HTMLElement) => void;
@@ -302,8 +303,10 @@ function Discussion({ artifact, onCite }: { artifact: Artifact; onCite: OnCite }
   );
 }
 
-export function ArtifactBody({ artifact, onCite }: { artifact: Artifact; onCite: OnCite }) {
+export function ArtifactBody({ artifact, onCite, matrix }: { artifact: Artifact; onCite: OnCite; matrix?: MatrixControls }) {
   switch (artifact.kind) {
+    case "matrix":
+      return <MatrixTable artifact={artifact} onCite={onCite} {...(matrix ? { controls: matrix } : {})} />;
     case "summary":
       return <Summary artifact={artifact} onCite={onCite} />;
     case "study_guide":

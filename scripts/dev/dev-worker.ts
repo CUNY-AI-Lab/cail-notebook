@@ -97,6 +97,8 @@ async function scripted(request: Request): Promise<Response> {
     if (body.response_format) {
       content = prompt.startsWith("You describe one source")
         ? JSON.stringify({ summary: "A local summary written by the scripted Gateway.", topics: ["one", "two", "three", "four", "five"], questions: ["What does this source argue?", "Which examples does it give?", "What does it leave open?"] })
+        : prompt.startsWith("You fill in one row")
+          ? JSON.stringify({ cells: (/<columns>\n([\s\S]*?)\n<\/columns>/u.exec(prompt)?.[1] ?? "").split("\n").map((_, i) => (i === 1 ? { text: "Not stated in this source.", citations: [] } : { text: `What this source says, scripted (column ${i + 1}).`, citations: ids.slice(0, 1) })) })
         : prompt.includes("flashcards: a term")
           ? JSON.stringify({
               cards: [

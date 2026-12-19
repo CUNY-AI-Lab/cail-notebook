@@ -1,7 +1,7 @@
 // Studio output schemas (plan section 2.7). Every leaf item carries `citations`: the model writes
 // passage IDs; validation keeps only IDs supplied for this output and turns them into chip numbers.
 import { z } from "zod";
-import type { ArtifactKind } from "../../../shared/types";
+import type { StudyKind } from "../../../shared/types";
 
 const text = (max: number) => z.string().trim().min(1).max(max);
 const cites = z.array(z.string().max(40)).max(20).default([]);
@@ -32,9 +32,9 @@ export const SCHEMAS = {
       .min(1)
       .max(12),
   }),
-} as const satisfies Record<ArtifactKind, z.ZodType>;
+} as const satisfies Record<StudyKind, z.ZodType>;
 
-export const TITLES: Record<ArtifactKind, string> = {
+export const TITLES: Record<StudyKind, string> = {
   summary: "Summary",
   study_guide: "Study guide",
   faq: "FAQ",

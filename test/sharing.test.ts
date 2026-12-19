@@ -393,6 +393,17 @@ describe("who sees notes and study aids", () => {
     expect((await call(api(`/notebooks/${id}/notes/${aliceNote.id}`), { method: "PATCH", env, body: { shared: "yes" } })).status).toBe(400);
   });
 
+  it("a member's table is private to them, and only its author adds rows", async () => {
+    const { env, id } = await threePeople();
+    const make = async (as: string) => (await json(await call(api(`/notebooks/${id}/artifacts`), { method: "POST", as, env, body: { kind: "matrix", columns: [{ label: "Who", ask: "Who wrote it" }] } }))).artifact;
+    const bobs = await make(BOB);
+    expect(bobs).toMatchObject({ kind: "matrix", mine: true, shared: false });
+    const alices = await make(ALICE);
+    const source = alices.body.pending[0];
+    expect((await call(api(`/notebooks/${id}/artifacts/${alices.id}/rows`), { method: "POST", as: BOB, env, body: { source_id: source } })).status).toBe(404);
+    expect((await call(api(`/notebooks/${id}/artifacts/${bobs.id}/rows`), { method: "POST", as: ALICE, env, body: { source_id: source } })).status).toBe(404);
+  });
+
   it("study aids follow the same rules", async () => {
     const { env, id, aid, aids } = await threePeople();
     const mine = (await json(await aid(ALICE))).artifact;
