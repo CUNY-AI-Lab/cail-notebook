@@ -358,8 +358,26 @@ export async function recordShareAuthor(db: D1Database, notebookId: string, subj
 }
 
 /**
+ * True when the member is still recorded against a share of this notebook that still exists (a
+ * class share as well as an email share, say). A record left behind by a share that is gone does not count.
+ */
+async function stillShared(db: D1Database, notebookId: string, author: string): Promise<boolean> {
+  const row = await db
+    .prepare(
+      `SELECT 1 FROM share_authors a WHERE a.notebook_id = ?1 AND a.author = ?2
+         AND (EXISTS (SELECT 1 FROM notebook_shares s WHERE s.notebook_id = ?1 AND s.id = a.share_id)
+           OR EXISTS (SELECT 1 FROM notebook_members m WHERE m.notebook_id = ?1 AND (m.id = a.share_id OR m.share_id = a.share_id)))
+       LIMIT 1`,
+    )
+    .bind(notebookId, author)
+    .first();
+  return row !== null;
+}
+
+/**
  * Stops sharing with one person, class or older link member. Returns whether it existed, and the
  * author keys of members whose only recorded access was this share: their private items can go.
+ * Anyone still recorded against another live share of the notebook keeps theirs.
  */
 export async function removeShare(db: D1Database, notebookId: string, shareId: string): Promise<{ removed: boolean; orphaned: string[] }> {
   const linked = await db.prepare("SELECT author FROM share_authors WHERE notebook_id = ? AND share_id = ?").bind(notebookId, shareId).all<{ author: string }>();
@@ -373,10 +391,7 @@ export async function removeShare(db: D1Database, notebookId: string, shareId: s
   if (!removed) return { removed, orphaned: [] };
   await db.prepare("DELETE FROM share_authors WHERE notebook_id = ? AND share_id = ?").bind(notebookId, shareId).run();
   const orphaned: string[] = [];
-  for (const { author } of linked.results) {
-    const other = await db.prepare("SELECT 1 FROM share_authors WHERE notebook_id = ? AND author = ? LIMIT 1").bind(notebookId, author).first();
-    if (!other) orphaned.push(author);
-  }
+  for (const { author } of linked.results) if (!(await stillShared(db, notebookId, author))) orphaned.push(author);
   return { removed, orphaned };
 }
 

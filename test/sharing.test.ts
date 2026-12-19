@@ -596,6 +596,28 @@ describe("members' private items cannot crowd out the notebook", () => {
     expect((await json(await count())).private.notes).toBe(0);
   });
 
+  it("removing the class share keeps the items of someone still shared with by email; removing that too removes them", async () => {
+    const { env, id, note, count } = await notebook();
+    await share(env, id, { emails: ["carol@bmcc.cuny.edu"] });
+    await note(CAROL, "Carol's");
+    const shares = (await json(await call(api(`/notebooks/${id}/sharing`), { env }))).shared_with as Array<{ id: string; label: string }>;
+    const byLabel = (label: string) => shares.find((s) => s.label.includes(label))!.id;
+    expect((await call(api(`/notebooks/${id}/shares/${byLabel("HIST 210")}`), { method: "DELETE", env })).status).toBe(204);
+    expect((await json(await count())).private.notes).toBe(1);
+    expect((await call(api(`/notebooks/${id}/notes`), { as: CAROL, env })).status).toBe(200);
+    await call(api(`/notebooks/${id}/shares/${byLabel("carol@")}`), { method: "DELETE", env });
+    expect((await json(await count())).private.notes).toBe(0);
+  });
+
+  it("a record of a share that no longer exists does not keep a removed member's items", async () => {
+    const { env, id, note, count } = await notebook();
+    await note(BOB, "Bob's");
+    await testEnv.DB.prepare("INSERT INTO share_authors (notebook_id, share_id, author) VALUES (?, ?, ?)").bind(id, "gone-share", await subjectHash(BOB)).run();
+    const shares = (await json(await call(api(`/notebooks/${id}/sharing`), { env }))).shared_with as Array<{ id: string; label: string }>;
+    await call(api(`/notebooks/${id}/shares/${shares.find((s) => s.label.startsWith("bob@"))!.id}`), { method: "DELETE", env });
+    expect((await json(await count())).private.notes).toBe(0);
+  });
+
   it("a member with no recorded share (from before this release) keeps their items until the owner clears them", async () => {
     const { env, id, count, fill } = await notebook();
     await fill("notes", await subjectHash(BOB), 1);
