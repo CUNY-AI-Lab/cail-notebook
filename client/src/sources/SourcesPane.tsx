@@ -68,6 +68,8 @@ export function statusText(source: SourceSummary): string {
       return "Indexing";
     }
     case "ready":
+      // A refresh of a source indexed by an earlier version indexes it again before the summary.
+      if (source.job?.state === "embedding") return `Indexing again ${Math.min(source.job.cursor, source.job.total)} of ${plural(source.job.total, "passage")}`;
       if (source.job?.state === "outlining") return `Outlining ${Math.min(source.job.cursor, source.job.total)} of ${plural(source.job.total, "section")}`;
       return source.job?.state === "summarising" ? "Refreshing the summary" : "Ready";
     case "failed":
@@ -159,7 +161,8 @@ function SourceItem({ source }: { source: SourceSummary }) {
     }
   };
 
-  // Writes the summary, topics and suggested questions again; the job runs like indexing.
+  // Writes the summary, topics and suggested questions again (and first indexes the passages again if
+  // an earlier version indexed them); the job runs like indexing.
   const refresh = async () => {
     setError(null);
     try {

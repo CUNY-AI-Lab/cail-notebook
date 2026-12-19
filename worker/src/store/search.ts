@@ -62,6 +62,11 @@ export function queryTerms(text: string, maxTerms = 32): string[] {
   return terms;
 }
 
+/** A word as the keyword index compares it: lower case, without diacritics (FTS5 remove_diacritics). */
+export function foldTerm(term: string): string {
+  return term.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+}
+
 /**
  * An FTS5 MATCH expression from free text: each word becomes a quoted string term, joined by OR (or
  * AND), so nothing a person types can act as FTS syntax. Null when the text has no words.

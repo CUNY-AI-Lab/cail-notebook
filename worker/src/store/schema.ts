@@ -124,6 +124,10 @@ export const MIGRATIONS: readonly (readonly string[])[] = [
       PRIMARY KEY (source_id, kind, model, prompt_version, focus_hash, language)
     )`,
   ],
+  // v9: what a source's passages are indexed with (BUILD-PLAN-4 phase 4). 1: the passage text
+  // alone; 2: its source's title and its section heading in front, for the embedding and for keyword
+  // search. Older sources stay at 1 until "Refresh" indexes them again.
+  ["ALTER TABLE sources ADD COLUMN index_version INTEGER NOT NULL DEFAULT 1"],
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

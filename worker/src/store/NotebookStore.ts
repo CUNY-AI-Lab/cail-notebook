@@ -5,7 +5,7 @@ import { DurableObject } from "cloudflare:workers";
 import type { Artifact, ArtifactKind, Citation, FindHit, MatrixBody, FindResult, JobState, Message, Note, Section, SourceKind, SourceSummary, TextWindow, Thread } from "../../../shared/types";
 import { OUTLINE_FROM_TOKENS, planSections, SECTION_INPUT_TOKENS } from "./sections";
 import { estimateTokens, normalise, pageAt, splitPassages, type PageRange } from "../passages";
-import { DIMENSIONS, ftsQuery, fuse, normalised, queryTerms, topRows } from "./search";
+import { DIMENSIONS, foldTerm, ftsQuery, fuse, normalised, queryTerms, topRows } from "./search";
 import { snippetFor } from "./find";
 import { MIGRATIONS, SCHEMA_VERSION } from "./schema";
 import { labelSeconds } from "../../../shared/transcribe";
@@ -39,11 +39,26 @@ export interface CopyPart {
     authors: string;
     year: string | null;
     created_at: number;
+    /** What the passages (and so the vectors that come across) were indexed with; absent before v9. */
+    index_version?: number;
     sections: Array<{ idx: number; title: string; from_seq: number; to_seq: number; summary: string | null }>;
   } | null;
   text: string | null;
   passages: Array<{ seq: number; start: number; end: number; page: string | null; heading: string | null; tokens: number; vector: Uint8Array | null }> | null;
 }
+/**
+ * What new passages are indexed with (schema v9): 2, the source's title and the section heading put
+ * in front of the passage text, for its embedding and its keyword-search row (contextual retrieval).
+ * "Find in sources" still matches only words in the passage itself.
+ */
+export const INDEX_VERSION = 2;
+
+/** The text a passage is indexed with at `version`. */
+export function indexedText(version: number, title: string, heading: string | null, text: string): string {
+  if (version < 2) return text;
+  return `${title}\n${heading ? `${heading}\n` : ""}\n${text}`;
+}
+
 /** Sources without a page map are shown in windows of this many characters. */
 const VIRTUAL_PAGE = 20_000;
 const EMBED_BATCH = 96;
@@ -249,9 +264,9 @@ export class NotebookStore extends DurableObject {
       const n = Number(this.meta("next_source_n") ?? "1");
       this.setMeta("next_source_n", String(n + 1));
       this.sql.exec(
-        `INSERT INTO sources (id, n, kind, title, origin, language, page_count, char_count, token_estimate, status, status_detail, pages, included, topics, job_id, created_at, author, title_auto)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'indexing', NULL, ?, 1, '[]', ?, ?, ?, ?)`,
-        id, n, input.kind, input.title, input.origin, input.language, pages.length, text.length, estimateTokens(text), JSON.stringify(pages), jobId, now, viewer ? authorFor(viewer) : null, input.title_auto ?? 0,
+        `INSERT INTO sources (id, n, kind, title, origin, language, page_count, char_count, token_estimate, status, status_detail, pages, included, topics, job_id, created_at, author, title_auto, index_version)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'indexing', NULL, ?, 1, '[]', ?, ?, ?, ?, ?)`,
+        id, n, input.kind, input.title, input.origin, input.language, pages.length, text.length, estimateTokens(text), JSON.stringify(pages), jobId, now, viewer ? authorFor(viewer) : null, input.title_auto ?? 0, INDEX_VERSION,
       );
       for (let at = 0, chunk = 0; at < text.length; at += TEXT_CHUNK, chunk++) {
         this.sql.exec("INSERT INTO source_text (source_id, chunk, text) VALUES (?, ?, ?)", id, chunk, text.slice(at, at + TEXT_CHUNK));
@@ -263,7 +278,7 @@ export class NotebookStore extends DurableObject {
             id, p.seq, p.start, p.end, p.page, p.heading, p.tokens,
           ).one().id,
         );
-        this.sql.exec("INSERT INTO passages_fts (rowid, text) VALUES (?, ?)", passageId, text.slice(p.start, p.end));
+        this.sql.exec("INSERT INTO passages_fts (rowid, text) VALUES (?, ?)", passageId, indexedText(INDEX_VERSION, input.title, p.heading, text.slice(p.start, p.end)));
       }
       this.sql.exec("INSERT INTO jobs (id, source_id, kind, cursor, total, state, updated_at) VALUES (?, ?, 'embed', 0, ?, 'embedding', ?)", jobId, id, passages.length, now);
     });
@@ -483,10 +498,14 @@ export class NotebookStore extends DurableObject {
     const job = await this.job(jobId);
     if (job.state !== "embedding") return { job, passages: [] };
     const text = this.text(job.source_id);
+    const source = this.sql.exec("SELECT title, index_version FROM sources WHERE id = ?", job.source_id).one();
     const passages = this.sql
-      .exec("SELECT id, start_char, end_char FROM passages WHERE source_id = ? AND embedded = 0 ORDER BY seq LIMIT ?", job.source_id, EMBED_BATCH)
+      .exec("SELECT id, start_char, end_char, heading FROM passages WHERE source_id = ? AND embedded = 0 ORDER BY seq LIMIT ?", job.source_id, EMBED_BATCH)
       .toArray()
-      .map((row) => ({ id: Number(row.id), text: text.slice(Number(row.start_char), Number(row.end_char)) }));
+      .map((row) => ({
+        id: Number(row.id),
+        text: indexedText(Number(source.index_version), String(source.title), row.heading === null ? null : String(row.heading), text.slice(Number(row.start_char), Number(row.end_char))),
+      }));
     if (passages.length === 0) {
       this.sql.exec("UPDATE jobs SET state = 'summarising', updated_at = ? WHERE id = ?", Date.now(), jobId);
       return { job: await this.job(jobId), passages: [] };
@@ -617,13 +636,35 @@ export class NotebookStore extends DurableObject {
     if (source.status !== "ready") throw new StoreError("source_not_ready");
     if (source.job) return source;
     const jobId = crypto.randomUUID();
+    const version = Number(this.sql.exec("SELECT index_version FROM sources WHERE id = ?", sourceId).one().index_version);
     this.ctx.storage.transactionSync(() => {
+      if (version < INDEX_VERSION) {
+        // Indexed by an earlier version: index the passages again first (keyword rows now, vectors by
+        // the job's embedding steps). The old vectors stay searchable until each is replaced.
+        this.reindexText(sourceId);
+        this.sql.exec("UPDATE passages SET embedded = 0 WHERE source_id = ?", sourceId);
+        const total = Number(this.sql.exec("SELECT COUNT(*) AS c FROM passages WHERE source_id = ?", sourceId).one().c);
+        this.sql.exec("INSERT INTO jobs (id, source_id, kind, cursor, total, state, updated_at) VALUES (?, ?, 'embed', 0, ?, 'embedding', ?)", jobId, sourceId, total, Date.now());
+        this.sql.exec("UPDATE sources SET job_id = ? WHERE id = ?", jobId, sourceId);
+        return;
+      }
       this.sql.exec("INSERT INTO jobs (id, source_id, kind, cursor, total, state, updated_at) VALUES (?, ?, 'summary', 0, 0, 'summarising', ?)", jobId, sourceId, Date.now());
       this.sql.exec("UPDATE sources SET job_id = ? WHERE id = ?", jobId, sourceId);
       // A long source is outlined (again) first.
       this.afterEmbedding(jobId, sourceId);
     });
     return this.summary(sourceId, viewer);
+  }
+
+  /** Rewrites a source's keyword-search rows at INDEX_VERSION and records that version. Runs inside the caller's transaction. */
+  private reindexText(sourceId: string): void {
+    const text = this.text(sourceId);
+    const title = String(this.sql.exec("SELECT title FROM sources WHERE id = ?", sourceId).one().title);
+    for (const row of this.sql.exec("SELECT id, start_char, end_char, heading FROM passages WHERE source_id = ?", sourceId).toArray()) {
+      this.sql.exec("DELETE FROM passages_fts WHERE rowid = ?", row.id);
+      this.sql.exec("INSERT INTO passages_fts (rowid, text) VALUES (?, ?)", row.id, indexedText(INDEX_VERSION, title, row.heading === null ? null : String(row.heading), text.slice(Number(row.start_char), Number(row.end_char))));
+    }
+    this.sql.exec("UPDATE sources SET index_version = ? WHERE id = ?", INDEX_VERSION, sourceId);
   }
 
   /** Ends a job: stores the summary, topics and questions (when the model gave them) and marks the source ready. */
@@ -654,7 +695,8 @@ export class NotebookStore extends DurableObject {
 
   private loadVectors(): VectorCache {
     if (this.vectors) return this.vectors;
-    const rows = this.sql.exec("SELECT id, source_id, vector FROM passages WHERE embedded = 1 ORDER BY id").toArray();
+    // Every stored vector, including one a refresh has yet to replace (embedded = 0 with a vector).
+    const rows = this.sql.exec("SELECT id, source_id, vector FROM passages WHERE vector IS NOT NULL ORDER BY id").toArray();
     const ids = new Int32Array(rows.length);
     const sources: string[] = [];
     const matrix = new Int8Array(rows.length * DIMENSIONS);
@@ -699,9 +741,17 @@ export class NotebookStore extends DurableObject {
           scope,
         )
         .toArray();
-      if (!rows.length && matched === "all" && terms.length > 1) continue;
-      const hits: FindHit[] = rows.slice(0, limit).map((row) => {
-        const text = this.text(String(row.source_id)).slice(Number(row.start_char), Number(row.end_char));
+      // The keyword index also holds each passage's title and heading; a find counts only passages
+      // whose own text has the words.
+      const wanted = terms.map(foldTerm);
+      const found = rows
+        .map((row) => ({ row, text: this.text(String(row.source_id)).slice(Number(row.start_char), Number(row.end_char)) }))
+        .filter(({ text }) => {
+          const words = new Set(queryTerms(text, Number.MAX_SAFE_INTEGER).map(foldTerm));
+          return matched === "all" ? wanted.every((t) => words.has(t)) : wanted.some((t) => words.has(t));
+        });
+      if (!found.length && matched === "all" && terms.length > 1) continue;
+      const hits: FindHit[] = found.slice(0, limit).map(({ row, text }) => {
         return {
           source_id: String(row.source_id),
           source_n: Number(row.n),
@@ -711,7 +761,7 @@ export class NotebookStore extends DurableObject {
           ...snippetFor(text, terms),
         };
       });
-      return { hits, total: rows.length, matched };
+      return { hits, total: found.length, matched };
     }
     return { hits: [], total: 0, matched: "any" };
   }
@@ -1246,6 +1296,7 @@ export class NotebookStore extends DurableObject {
           authors: String(row.authors ?? "[]"),
           year: row.year === null || row.year === undefined ? null : String(row.year),
           created_at: Number(row.created_at),
+          index_version: Number(row.index_version ?? 1),
           sections: sections.map((x) => ({ idx: Number(x.idx), title: String(x.title), from_seq: Number(x.from_seq), to_seq: Number(x.to_seq), summary: x.summary === null ? null : String(x.summary) })),
         },
       };
@@ -1282,9 +1333,9 @@ export class NotebookStore extends DurableObject {
         const s = part.source;
         id = crypto.randomUUID();
         this.sql.exec(
-          `INSERT INTO sources (id, n, kind, title, origin, language, page_count, char_count, token_estimate, status, status_detail, pages, included, summary, topics, questions, authors, year, job_id, created_at, author)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'indexing', NULL, ?, 1, ?, ?, ?, ?, ?, NULL, ?, NULL)`,
-          id, part.n, s.kind, s.title, s.origin, s.language, s.page_count, s.char_count, s.token_estimate, s.pages, s.summary, s.topics, s.questions, s.authors, s.year, s.created_at,
+          `INSERT INTO sources (id, n, kind, title, origin, language, page_count, char_count, token_estimate, status, status_detail, pages, included, summary, topics, questions, authors, year, job_id, created_at, author, index_version)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'indexing', NULL, ?, 1, ?, ?, ?, ?, ?, NULL, ?, NULL, ?)`,
+          id, part.n, s.kind, s.title, s.origin, s.language, s.page_count, s.char_count, s.token_estimate, s.pages, s.summary, s.topics, s.questions, s.authors, s.year, s.created_at, s.index_version ?? 1,
         );
         for (const x of s.sections) this.sql.exec("INSERT INTO sections (source_id, idx, title, from_seq, to_seq, summary) VALUES (?, ?, ?, ?, ?, ?)", id, x.idx, x.title, x.from_seq, x.to_seq, x.summary);
         const next = Number(this.meta("next_source_n") ?? "1");
@@ -1296,7 +1347,8 @@ export class NotebookStore extends DurableObject {
       }
       if (part.passages) {
         const text = this.text(id);
-        const chars = Number(this.sql.exec("SELECT char_count FROM sources WHERE id = ?", id).one().char_count);
+        const copied = this.sql.exec("SELECT char_count, title, index_version FROM sources WHERE id = ?", id).one();
+        const chars = Number(copied.char_count);
         if (text.length !== chars) throw new StoreError("copy_out_of_order");
         for (const p of part.passages) {
           if (this.sql.exec("SELECT 1 FROM passages WHERE source_id = ? AND seq = ?", id, p.seq).toArray().length) continue;
@@ -1307,7 +1359,8 @@ export class NotebookStore extends DurableObject {
               id, p.seq, p.start, p.end, p.page, p.heading, p.tokens, p.vector ? 1 : 0, p.vector,
             ).one().id,
           );
-          this.sql.exec("INSERT INTO passages_fts (rowid, text) VALUES (?, ?)", passageId, text.slice(p.start, p.end));
+          // Keyword rows match the vectors that came across: indexed the way the original was.
+          this.sql.exec("INSERT INTO passages_fts (rowid, text) VALUES (?, ?)", passageId, indexedText(Number(copied.index_version), String(copied.title), p.heading, text.slice(p.start, p.end)));
         }
         this.vectors = null;
       }
