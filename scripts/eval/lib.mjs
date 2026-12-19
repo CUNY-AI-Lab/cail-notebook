@@ -386,6 +386,6 @@ export function report(r) {
     lines.push("");
   }
   lines.push("## Cost", "", "| Part | Gateway estimate | Minutes | Calls | Errors |", "|---|---|---|---|---|");
-  for (const [part, x] of Object.entries(r.cost)) lines.push(`| ${part} | $${x.gateway_usd.toFixed(3)} | ${x.minutes} | ${x.calls} | ${x.errors} |`);
+  for (const [part, x] of Object.entries(r.cost)) lines.push(`| ${part} | ${x.gateway_usd === null ? "unknown" : `$${x.gateway_usd.toFixed(3)}`} | ${x.minutes} | ${x.calls} | ${x.errors} |`);
   return `${lines.join("\n")}\n`;
 }

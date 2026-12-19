@@ -69,7 +69,17 @@ const saveOcr = () => ocrCachePath && writeFileSync(ocrCachePath, JSON.stringify
 const stack = await startStack({ persist, vars });
 const c = client(stack.base);
 const passageText = passageReader(c);
-const quota = async () => (await c.jsonOf("/quota")).estimated_used;
+// The Gateway's /quota can answer 503 for a while; a lost reading must not lose a part's results.
+const quota = async () => {
+  for (let attempt = 0; attempt < 4; attempt++) {
+    try {
+      return (await c.jsonOf("/quota")).estimated_used;
+    } catch {
+      await new Promise((r) => setTimeout(r, 10_000 * (attempt + 1)));
+    }
+  }
+  return null;
+};
 const catalog = (await (await fetch(`${stack.proxy.url}/v1/catalog`)).json()).data;
 const priceOf = new Map(catalog.map((m) => [m.id, m.pricing]));
 const results = { label, date: new Date().toISOString(), models, judge: judgeModel, vars, ingest: null, chat: {}, studio: {}, cost: {} };
@@ -96,8 +106,8 @@ async function measured(name, fn) {
   const value = await fn();
   await new Promise((r) => setTimeout(r, 15_000)); // the Gateway's estimate lags the last calls a little
   const after = await quota();
-  results.cost[name] = { quota_before: before, quota_after: after, gateway_usd: (after - before) / 1e6, by_model_from_usage: usageCost(from), minutes: Math.round((Date.now() - started) / 600) / 100, calls: stack.calls.length - from, errors: stack.calls.slice(from).filter((x) => x.status >= 400).length };
-  log(`${name}: $${results.cost[name].gateway_usd.toFixed(3)} (Gateway estimate), ${results.cost[name].calls} calls`);
+  results.cost[name] = { quota_before: before, quota_after: after, gateway_usd: before === null || after === null ? null : (after - before) / 1e6, by_model_from_usage: usageCost(from), minutes: Math.round((Date.now() - started) / 600) / 100, calls: stack.calls.length - from, errors: stack.calls.slice(from).filter((x) => x.status >= 400).length };
+  log(`${name}: $${results.cost[name].gateway_usd?.toFixed(3) ?? "unknown"} (Gateway estimate), ${results.cost[name].calls} calls`);
   writeFileSync(join(outDir, `${label}.json`), JSON.stringify(results, null, 2));
   return value;
 }

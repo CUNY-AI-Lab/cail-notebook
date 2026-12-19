@@ -168,3 +168,40 @@ test("a member makes their own copy of a shared notebook and asks a question in 
     await bobContext.close();
   }
 });
+
+test("evidence a member's focused study aid stored is charged to the owner and leaves with the member", async ({ page, browser }, info) => {
+  await newNotebook(page, `Evidence ${Date.now()}`);
+  const url = page.url();
+  const id = new URL(url).pathname.split("/").filter(Boolean).at(-1)!;
+  await pasteSource(page);
+  await page.getByRole("button", { name: "Share" }).click();
+  const dialog = page.getByRole("dialog", { name: /^Share/u });
+  await dialog.getByRole("textbox", { name: "Add people by CUNY email" }).fill("bob@example.cuny.edu");
+  await dialog.getByRole("button", { name: "Share", exact: true }).click();
+  await expect(dialog.getByRole("status")).toContainText("Shared with 1 more person.");
+  await dialog.getByRole("button", { name: "Close" }).click();
+  const storedBytes = async () => {
+    const body = await (await page.request.get("/notebook/api/notebooks")).json();
+    return Number(body.notebooks.find((n: { id: string }) => n.id === id).stored_bytes);
+  };
+  const before = await storedBytes();
+
+  const bobContext = await browser.newContext({ baseURL: info.project.use.baseURL, extraHTTPHeaders: { "x-dev-as": "bob" } });
+  const bob = await bobContext.newPage();
+  try {
+    await bob.goto(url);
+    await bob.getByText("Options").click();
+    await bob.getByLabel(/^Focus/u).fill("how factions are controlled");
+    await bob.getByRole("button", { name: /^FAQ/u }).click();
+    await expect(bob.getByRole("list", { name: "Saved study aids" }).getByRole("button", { name: /FAQ/u }).first()).toBeVisible({ timeout: 20_000 });
+    // The member's focused evidence counts toward the owner's storage…
+    await expect.poll(storedBytes).toBeGreaterThan(before);
+    await bob.getByRole("button", { name: "Leave", exact: true }).click();
+    await bob.getByRole("dialog", { name: "Leave this notebook?" }).getByRole("button", { name: "Leave notebook" }).click();
+    await expect(bob.getByRole("heading", { level: 1, name: /notebooks/iu })).toBeVisible();
+  } finally {
+    await bobContext.close();
+  }
+  // …and leaves with them: no row of it is left, to the byte.
+  await expect.poll(storedBytes).toBe(before);
+});

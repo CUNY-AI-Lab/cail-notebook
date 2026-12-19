@@ -14,6 +14,7 @@
   "durable_objects": { "bindings": [{ "name": "NOTEBOOKS", "class_name": "NotebookStore" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["NotebookStore"] }],
   // MAX_NOTEBOOKS is raised so a local state that several end-to-end runs filled does not hit the
-  // 25-notebook limit; delete scripts/dev/.wrangler/state to start empty.
-  "vars": { "MAX_NOTEBOOKS": "500", "RETENTION_DAYS": "400", "EMBEDDING_MODEL": "bge-m3", "OCR_MODELS": "qwen3-vl-235b-a22b-instruct,gemma-4-26b-a4b-it,dev-model" }
+  // 25-notebook limit; delete scripts/dev/.wrangler/state to start empty. dev-model is the scripted
+  // stand-in, so the picker has a verified model offline too.
+  "vars": { "MAX_NOTEBOOKS": "500", "RETENTION_DAYS": "400", "EMBEDDING_MODEL": "bge-m3", "OCR_MODELS": "qwen3-vl-235b-a22b-instruct,gemma-4-26b-a4b-it,dev-model", "CHAT_MODELS_VERIFIED": "deepseek-v4.1-flash-1214,dev-model" }
 }
