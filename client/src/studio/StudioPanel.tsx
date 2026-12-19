@@ -168,9 +168,9 @@ function Card({ artifact, making, elapsed, onOpen, onCancel, fly, showVisibility
                 </b>
                 <small>Each is read on its own. This uses your allowance: {making.confirm.cost}.</small>
               </span>
-              <button type="button" className="button small" onClick={() => making.confirm?.answer(true)}>
+              <FocusedButton className="button small" onClick={() => making.confirm?.answer(true)}>
                 Read them
-              </button>
+              </FocusedButton>
               <button type="button" className="button secondary small" onClick={() => making.confirm?.answer(false)}>
                 Cancel
               </button>
@@ -709,5 +709,22 @@ export function StudioPanel({ collapse }: { collapse?: ReactNode }) {
       {tabling ? <MatrixDialog sourceCount={ticked} onStart={startTable} onClose={() => setTabling(false)} /> : null}
       {deleting ? <ConfirmDialog title="Delete this output?" message={<p>“{deleting.title}” will be deleted for good.</p>} confirmLabel="Delete" onConfirm={() => remove(deleting)} onClose={() => setDeleting(null)} /> : null}
     </div>
+  );
+}
+
+/**
+ * A button that scrolls into view and takes focus when it appears: the question "Read 50 sources?"
+ * sits below the study-aid buttons and was easy to miss on a short window.
+ */
+function FocusedButton({ className, onClick, children }: { className: string; onClick: () => void; children: ReactNode }) {
+  const ref = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    ref.current?.scrollIntoView?.({ block: "nearest" });
+    ref.current?.focus({ preventScroll: true });
+  }, []);
+  return (
+    <button ref={ref} type="button" className={className} onClick={onClick}>
+      {children}
+    </button>
   );
 }

@@ -172,6 +172,8 @@ describe("study aids over many sources", () => {
     expect(await within(saved).findByText("Read 12 sources for an FAQ?")).toBeTruthy();
     expect(within(saved).getByText(/This uses your allowance: about \$0\.04\./u)).toBeTruthy();
     expect(calls.filter((c) => c.endsWith("/evidence"))).toHaveLength(0);
+    // The question takes focus when it appears, so it is not missed below the fold.
+    expect(document.activeElement).toBe(within(saved).getByRole("button", { name: "Read them" }));
     await userEvent.click(within(saved).getByRole("button", { name: "Read them" }));
     expect(await within(saved).findByRole("button", { name: /Floods in the valley/u })).toBeTruthy();
     expect(calls.filter((c) => c.endsWith("/evidence"))).toHaveLength(12);
