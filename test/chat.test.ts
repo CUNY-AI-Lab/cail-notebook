@@ -3,7 +3,7 @@ import { addSource, api, call, chatBodies, createNotebook, events, fakeVector, j
 import { firstQuery, MAX_PLANS, parsePlan } from "../worker/src/chat";
 import { CATALOG } from "./catalog.fixture";
 import type { Env } from "../worker/src/env";
-import { wholeContextLimit } from "../worker/src/limits";
+import { limits, wholeContextLimit } from "../worker/src/limits";
 
 /** Forces retrieval mode: nothing is small enough to read whole, whatever the model. */
 const RETRIEVAL: Partial<Env> = { WHOLE_CONTEXT_TOKENS: "5", WHOLE_CONTEXT_CAP: "5" };
@@ -228,6 +228,8 @@ describe("chat", () => {
     expect(wholeContextLimit(l, 400_000)).toBe(200_000);
     expect(wholeContextLimit(l, 1_048_576)).toBe(200_000);
     expect(wholeContextLimit({ wholeContextTokens: 60_000, wholeContextCap: 150_000 }, 400_000)).toBe(150_000);
+    // The default, from the release harness: whole reads stop at 60,000 tokens for every model.
+    expect(wholeContextLimit(limits({} as Env), 1_048_576)).toBe(60_000);
   });
 
   it("a model with a large context window reads more sources whole than the floor allows", async () => {

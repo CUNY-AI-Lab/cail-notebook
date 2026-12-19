@@ -13,8 +13,13 @@ export const DEFAULT_LIMITS = {
   retentionWarnDays: 30,
   /** Questions: sources up to this many tokens are read whole (the floor; larger models get more). */
   wholeContextTokens: 60_000,
-  /** The most the whole-read limit rises to for a model with a large context window. */
-  wholeContextCap: 200_000,
+  /**
+   * The most the whole-read limit rises to for a model with a large context window. Set from the
+   * release harness (docs/eval/release-2026-12-19.md): read whole, notebooks of about 100,000 and
+   * 140,000 tokens gave citations 3 to 5 points less often correct than notebooks under 60,000, and
+   * retrieval did as well or better on the same questions at a fraction of the cost.
+   */
+  wholeContextCap: 60_000,
   studioWholeTokens: 150_000,
   pdfBytes: 50 * 1024 * 1024,
   docxBytes: 20 * 1024 * 1024,
