@@ -21,6 +21,8 @@ const catalog = defineEventCatalog({
   "notebook.find": { source: "tenant", severity: "info", required: ["request_id", "error_type"], optional: ["duration_ms"] },
   // One per transcribed part of a recording: "s<seconds of audio>_g<segments>". Never the words.
   "notebook.transcribe": { source: "tenant", severity: "info", required: ["request_id", "error_type"], optional: ["duration_ms"] },
+  // One per source identification: "crossref", "metadata" or "none". Never the title or DOI.
+  "notebook.source.identify": { source: "tenant", severity: "info", required: ["request_id", "error_type"], optional: ["duration_ms"] },
   "notebook.copy": { source: "tenant", severity: "info", required: ["request_id", "error_type"], optional: ["duration_ms"] },
   "notebook.matrix_row": { source: "tenant", severity: "info", required: ["request_id", "error_type"], optional: ["duration_ms"] },
   // Retention sweep: "d<deleted>_f<failed>".

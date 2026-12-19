@@ -4,7 +4,7 @@ import type { SourceSummary } from "../../../shared/types";
 import { isAbort, messageOf } from "../api/client";
 import { endpoints, type NewSource } from "../api/endpoints";
 import { Modal } from "../components/Modal";
-import { ACCEPT, IngestError, LIMITS, MIME, ocrPages, pdfSource, readPdf, submitSource, titleFromName, validLanguage, type PdfRead } from "../ingest/ingest";
+import { ACCEPT, IngestError, LIMITS, MIME, ocrPages, pdfSource, readPdf, scanPrompt, submitSource, titleFromName, validLanguage, type PdfRead } from "../ingest/ingest";
 import { useApp } from "../lib/appContext";
 import { plural } from "../lib/format";
 import { useNotebook, type AddMode } from "../pages/notebookContext";
@@ -16,6 +16,8 @@ interface PendingPdf {
   read: PdfRead;
   blob: Blob;
   title: string;
+  /** The title was made from the address, not typed. */
+  titleAuto: boolean;
   origin?: string;
 }
 
@@ -43,6 +45,7 @@ export function AddSourceDialog({ onClose, initialMode = "file" }: { onClose: ()
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [scannedCount, setScannedCount] = useState(0);
+  const [scanQuestion, setScanQuestion] = useState("");
   const pending = useRef<PendingPdf | null>(null);
   const controller = useRef<AbortController | null>(null);
   const ids = { file: useId(), title: useId(), text: useId(), url: useId(), language: useId(), languageHelp: useId() };
@@ -84,21 +87,22 @@ export function AddSourceDialog({ onClose, initialMode = "file" }: { onClose: ()
     setPhase("saving");
     setProgress("Saving the text and the original file…");
     const body = pdfSource(pdf.read);
-    const result = await submitSource(notebookId, { ...body, title: pdf.title, ...sourceFields(), ...(pdf.origin ? { origin: pdf.origin } : {}) }, { blob: pdf.blob, type: MIME.pdf });
+    const result = await submitSource(notebookId, { ...body, title: pdf.title, ...(pdf.titleAuto ? { title_auto: true } : {}), ...sourceFields(), ...(pdf.origin ? { origin: pdf.origin } : {}) }, { blob: pdf.blob, type: MIME.pdf }, { metadataTitle: pdf.read.meta.title });
     void pdf.read.doc.loadingTask.destroy();
     pending.current = null;
     finish(result, extra);
   };
 
-  const startPdf = async (data: ArrayBuffer, blob: Blob, pdfTitle: string, origin?: string) => {
+  const startPdf = async (data: ArrayBuffer, blob: Blob, pdfTitle: string, titleAuto: boolean, origin?: string) => {
     const signal = (controller.current = new AbortController()).signal;
     setPhase("reading");
     setProgress("Opening the PDF…");
     const read = await readPdf(data, (done, total) => setProgress(`Reading page ${done} of ${total}…`), signal);
-    const pdf: PendingPdf = { read, blob, title: pdfTitle, ...(origin ? { origin } : {}) };
+    const pdf: PendingPdf = { read, blob, title: pdfTitle, titleAuto, ...(origin ? { origin } : {}) };
     pending.current = pdf;
     if (read.scanned.length) {
       setScannedCount(read.scanned.length);
+      setScanQuestion(scanPrompt(read));
       setPhase("ocr-confirm");
       return;
     }
@@ -169,7 +173,7 @@ export function AddSourceDialog({ onClose, initialMode = "file" }: { onClose: ()
           return;
         }
         const name = decodeURIComponent(new URL(result.url).pathname.split("/").pop() || "") || new URL(result.url).hostname;
-        await startPdf(result.pdf, new Blob([result.pdf], { type: MIME.pdf }), title.trim() || titleFromName(name), result.url);
+        await startPdf(result.pdf, new Blob([result.pdf], { type: MIME.pdf }), title.trim() || titleFromName(name), !title.trim(), result.url);
         return;
       }
       throw new IngestError("Choose files to add.");
@@ -201,7 +205,7 @@ export function AddSourceDialog({ onClose, initialMode = "file" }: { onClose: ()
       ) : phase === "ocr-confirm" ? (
         <div>
           <p>
-            <strong>{plural(scannedCount, "page")} {scannedCount === 1 ? "looks" : "look"} scanned</strong> (little or no text). Read {scannedCount === 1 ? "it" : "them"} with a vision model? This uses your allowance.
+            {scanQuestion}
           </p>
           {scannedCount > LIMITS.scannedPages ? (
             <p className="error-text">A source can have up to {LIMITS.scannedPages} scanned pages read this way. Split the PDF into parts, or add it without the scanned pages.</p>

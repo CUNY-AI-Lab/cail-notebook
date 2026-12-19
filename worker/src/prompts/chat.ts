@@ -128,7 +128,7 @@ export function sourceSummaryMessages(title: string, text: string, outlined = fa
     {
       role: "system",
       content:
-        'You describe one source document for a research notebook. Reply with one JSON object only, no prose: {"summary": string, "topics": string[], "questions": string[], "authors": string[], "year": string | null}. The summary is about 150 words, in the language of the document, saying what it is and what it covers. "topics" lists exactly five short topic phrases, in the language of the document. "questions" lists exactly three questions this document can answer, in its language, each under 120 characters. "authors" and "year": only what the document itself states near its beginning; otherwise an empty list and null. Never guess.',
+        'You describe one source document for a research notebook. Reply with one JSON object only, no prose: {"summary": string, "topics": string[], "questions": string[], "authors": string[], "year": string | null, "title": string | null, "doi": string | null}. The summary is about 150 words, in the language of the document, saying what it is and what it covers. "topics" lists exactly five short topic phrases, in the language of the document. "questions" lists exactly three questions this document can answer, in its language, each under 120 characters. "authors", "year", "title" (the full title of the document, with its subtitle) and "doi": only what the document itself states near its beginning; otherwise an empty list and null. Never guess.',
     },
     { role: "user", content: outlined ? `Title: ${title}\n\nOutline of the document, section by section:\n\n${text}` : `Title: ${title}\n\nBeginning of the document:\n\n${text}` },
   ];

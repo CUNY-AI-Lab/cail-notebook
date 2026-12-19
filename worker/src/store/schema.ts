@@ -104,6 +104,10 @@ export const MIGRATIONS: readonly (readonly string[])[] = [
     "ALTER TABLE sources ADD COLUMN authors TEXT NOT NULL DEFAULT '[]'",
     "ALTER TABLE sources ADD COLUMN year TEXT",
   ],
+  // v7: where a source's title came from (0: typed by a person, or older than this; 1: file name;
+  // 2: PDF metadata; 3: the document's own text; 4: Crossref), so only a better automatic title
+  // replaces it, and the DOI it was identified by.
+  ["ALTER TABLE sources ADD COLUMN title_auto INTEGER NOT NULL DEFAULT 0", "ALTER TABLE sources ADD COLUMN doi TEXT"],
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

@@ -6,10 +6,10 @@ import { endpoints, type NewSource } from "../api/endpoints";
 import { isAbort, messageOf } from "../api/client";
 import { readDocx } from "./docx";
 import { readPptx } from "./pptx";
-import { buildPageMap, isScanned } from "./pageMap";
+import { buildPageMap, type PageClass } from "./pageMap";
 import { extractPages, openPdf, pageImage } from "./pdf";
 import { parseMediaToolsJson, parseSrt, parseVtt, transcriptToText } from "./transcripts";
-import { AUDIO_ACCEPT, audioKind } from "./audio";
+import { AUDIO_ACCEPT, audioKind, formatCost } from "./audio";
 
 export const LIMITS = {
   pdfBytes: 50 * 1024 * 1024,
@@ -133,8 +133,10 @@ export interface PdfRead {
   doc: PDFDocumentProxy;
   texts: string[];
   labels: string[] | null;
-  /** 1-based numbers of pages with too little text: probably scans. */
+  /** 1-based numbers of the pages to read with the vision model: scanned, or with a broken text layer. */
   scanned: number[];
+  classes: PageClass[];
+  meta: { title: string | null; author: string | null };
 }
 
 export async function readPdf(data: ArrayBuffer, onProgress: (done: number, total: number) => void, signal?: AbortSignal): Promise<PdfRead> {
@@ -144,9 +146,37 @@ export async function readPdf(data: ArrayBuffer, onProgress: (done: number, tota
     void doc.loadingTask.destroy();
     throw new IngestError(`This PDF has ${doc.numPages} pages; a source can have up to ${LIMITS.pdfPages}. Split it into parts.`);
   }
-  const { texts, labels } = await extractPages(doc, onProgress, signal);
-  const scanned = texts.flatMap((text, i) => (isScanned(text) ? [i + 1] : []));
-  return { doc, texts, labels, scanned };
+  const { texts, labels, classes, meta } = await extractPages(doc, onProgress, signal);
+  const scanned = classes.flatMap((c, i) => (c === "scanned" || c === "broken" ? [i + 1] : []));
+  return { doc, texts, labels, scanned, classes, meta };
+}
+
+/**
+ * What reading one scanned page costs with the default vision model (qwen3-vl-235b-a22b-instruct,
+ * $0.53 in and $2.66 out per million tokens): about 2,600 tokens in for a 1,600-pixel page and
+ * 600 out for a page of print. Checked against the harness run in docs/eval/ingest.md.
+ */
+export const OCR_USD_PER_PAGE = 0.003;
+
+/** Page numbers as short ranges: "1", "2–34", "3, 7 and 9–11"; more than six ranges end with "and others". */
+export function pageList(pages: number[]): string {
+  const ranges: string[] = [];
+  for (let i = 0; i < pages.length; i++) {
+    let j = i;
+    while (j + 1 < pages.length && pages[j + 1] === (pages[j] as number) + 1) j++;
+    ranges.push(i === j ? String(pages[i]) : `${pages[i]}–${pages[j]}`);
+    i = j;
+  }
+  if (ranges.length > 6) return `${ranges.slice(0, 6).join(", ")} and others`;
+  return ranges.length > 1 ? `${ranges.slice(0, -1).join(", ")} and ${ranges.at(-1)}` : (ranges[0] ?? "");
+}
+
+/** The question asked before reading pages with the vision model: which pages, why, and the cost. */
+export function scanPrompt(read: Pick<PdfRead, "scanned" | "classes">): string {
+  const n = read.scanned.length;
+  const broken = read.scanned.filter((p) => read.classes[p - 1] === "broken").length;
+  const what = broken === n ? `${n === 1 ? "has" : "have"} text that cannot be read` : broken ? "look scanned or have text that cannot be read" : n === 1 ? "looks scanned" : "look scanned";
+  return `${n === 1 ? "Page" : "Pages"} ${pageList(read.scanned)} ${what}. Read ${n === 1 ? "it" : "them"} with a vision model? This uses your allowance: ${formatCost(n * OCR_USD_PER_PAGE)}.`;
 }
 
 /** Reads scanned pages with the vision model, three at a time; fills `texts` in place. */
@@ -198,14 +228,28 @@ export function pdfSource(read: PdfRead): Omit<NewSource, "title" | "language"> 
   return { kind: "pdf", text, pages };
 }
 
-/** POSTs the source, then uploads its original. A failed upload is a warning, not a failure. */
-export async function submitSource(notebookId: string, source: NewSource, original?: { blob: Blob; type: string }): Promise<{ source: SourceSummary; warning?: string }> {
+/**
+ * POSTs the source, then uploads its original. A failed upload is a warning, not a failure. With
+ * `identify`, a PDF titled from its file name is then identified (its DOI through Crossref, else its
+ * metadata title); that is a nicety, and its failure changes nothing.
+ */
+export async function submitSource(notebookId: string, source: NewSource, original?: { blob: Blob; type: string }, identify?: { metadataTitle: string | null }): Promise<{ source: SourceSummary; warning?: string }> {
   const created = (await endpoints.addSource(notebookId, source)).source;
-  if (!original) return { source: created };
-  try {
-    const kept = (await endpoints.putOriginal(notebookId, created.id, original.blob, original.type)).source;
-    return { source: kept };
-  } catch (error) {
-    return { source: { ...created }, warning: `The text was added, but the original file was not kept (${messageOf(error)}). "Show original page" will not be available for it.` };
+  let result: { source: SourceSummary; warning?: string } = { source: created };
+  if (original) {
+    try {
+      result = { source: (await endpoints.putOriginal(notebookId, created.id, original.blob, original.type)).source };
+    } catch (error) {
+      result = { source: { ...created }, warning: `The text was added, but the original file was not kept (${messageOf(error)}). "Show original page" will not be available for it.` };
+    }
   }
+  if (identify && source.title_auto) {
+    try {
+      const named = (await endpoints.identify(notebookId, created.id, identify.metadataTitle)).source;
+      result = { ...result, source: { ...result.source, title: named.title, authors: named.authors, year: named.year, doi: named.doi } };
+    } catch {
+      // The file-name title stays.
+    }
+  }
+  return result;
 }

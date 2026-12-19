@@ -1,0 +1,38 @@
+{
+ "status": "ok",
+ "message-type": "work",
+ "message": {
+  "DOI": "10.1215/01636545-2007-024",
+  "title": [
+   "Do You Want Queer Theory (or Do You Want the Truth)? Intersections of Punk and Queer in the 1970s"
+  ],
+  "subtitle": [],
+  "author": [
+   {
+    "given": "Tavia",
+    "family": "Nyong'o"
+   }
+  ],
+  "issued": {
+   "date-parts": [
+    [
+     2008,
+     1,
+     1
+    ]
+   ]
+  },
+  "published-print": {
+   "date-parts": [
+    [
+     2008,
+     1,
+     1
+    ]
+   ]
+  },
+  "container-title": [
+   "Radical History Review"
+  ]
+ }
+}

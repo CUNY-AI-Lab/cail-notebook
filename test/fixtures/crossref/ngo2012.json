@@ -1,0 +1,36 @@
+{
+ "status": "ok",
+ "message-type": "work",
+ "message": {
+  "DOI": "10.1080/0740770x.2012.720826",
+  "title": [
+   "Punk in the Shadow of War"
+  ],
+  "subtitle": [],
+  "author": [
+   {
+    "given": "Fiona I.B.",
+    "family": "Ngô"
+   }
+  ],
+  "issued": {
+   "date-parts": [
+    [
+     2012,
+     7
+    ]
+   ]
+  },
+  "published-print": {
+   "date-parts": [
+    [
+     2012,
+     7
+    ]
+   ]
+  },
+  "container-title": [
+   "Women &amp; Performance: a journal of feminist theory"
+  ]
+ }
+}

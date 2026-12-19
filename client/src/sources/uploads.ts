@@ -8,7 +8,7 @@ import { endpoints } from "../api/endpoints";
 import { AudioError, estimate, formatCost, formatDuration, openRecording, RecordingTranscription, type OpenedRecording } from "../ingest/audio";
 import { scaleImage } from "../ingest/image";
 import { transcriptToText } from "../ingest/transcripts";
-import { checkLength, fileBytes, fileType, IngestError, isLegacyPpt, LIMITS, MIME, ocrPages, pdfSource, readPdf, readTextFile, submitSource, titleFromName, type PdfRead } from "../ingest/ingest";
+import { checkLength, fileBytes, fileType, IngestError, isLegacyPpt, LIMITS, MIME, ocrPages, pdfSource, readPdf, readTextFile, scanPrompt, submitSource, titleFromName, type PdfRead } from "../ingest/ingest";
 import { plural } from "../lib/format";
 
 export type UploadState = "waiting" | "reading" | "scanned" | "ocr" | "transcribing" | "saving" | "failed";
@@ -237,8 +237,7 @@ export class UploadQueue {
       const read = await readPdf(await fileBytes(file), (done, total) => this.set(item, { detail: `Reading page ${done} of ${total}`, progress: done / total }), controller.signal);
       item.read = read;
       if (read.scanned.length) {
-        const n = read.scanned.length;
-        this.set(item, { state: "scanned", detail: `${plural(n, "page")} ${n === 1 ? "looks" : "look"} scanned. Read ${n === 1 ? "it" : "them"} with a vision model? This uses your allowance.`, progress: null });
+        this.set(item, { state: "scanned", detail: scanPrompt(read), progress: null });
         return;
       }
       return this.save(item, false);
@@ -271,7 +270,7 @@ export class UploadQueue {
     }
     const read = await readTextFile(file, type);
     this.set(item, { state: "saving", detail: "Saving", progress: null });
-    const result = await submitSource(this.notebookId, { ...read.source, title: titleFromName(file.name), ...(item.language ? { language: item.language } : {}) }, read.original);
+    const result = await submitSource(this.notebookId, { ...read.source, title: titleFromName(file.name), title_auto: true, ...(item.language ? { language: item.language } : {}) }, read.original);
     this.done(item, { source: result.source, ...(result.warning ? { notice: result.warning } : {}), usedOcr: false });
   }
 
@@ -295,7 +294,7 @@ export class UploadQueue {
     const result = await endpoints.ocr(scaled.base64, item.language, controller.signal);
     if (!result.text.trim()) throw new IngestError("No text was found in this image.");
     this.set(item, { state: "saving", detail: "Saving the text and the image", progress: null });
-    const saved = await submitSource(this.notebookId, { kind: "image", text: result.text, title: titleFromName(item.file?.name ?? item.name), ...(item.language ? { language: item.language } : {}) }, { blob: scaled.blob, type: MIME.jpeg });
+    const saved = await submitSource(this.notebookId, { kind: "image", text: result.text, title: titleFromName(item.file?.name ?? item.name), title_auto: true, ...(item.language ? { language: item.language } : {}) }, { blob: scaled.blob, type: MIME.jpeg });
     item.scaled = undefined;
     const notice = [result.truncated ? "The image had more text than the model could return." : "", saved.warning ?? ""].filter(Boolean).join(" ");
     this.done(item, { source: saved.source, ...(notice ? { notice } : {}), usedOcr: true });
@@ -328,7 +327,7 @@ export class UploadQueue {
     const { text, pages } = transcriptToText(job.cues);
     checkLength(text);
     const language = item.language ?? job.language ?? undefined;
-    const result = await submitSource(this.notebookId, { kind: "transcript", text, pages, title: titleFromName(item.file?.name ?? item.name), ...(language ? { language } : {}) });
+    const result = await submitSource(this.notebookId, { kind: "transcript", text, pages, title: titleFromName(item.file?.name ?? item.name), title_auto: true, ...(language ? { language } : {}) });
     item.opened = item.transcription = undefined;
     this.done(item, { source: result.source, usedOcr: true });
   }
@@ -340,7 +339,7 @@ export class UploadQueue {
     const body = pdfSource(read);
     const file = item.file;
     if (!file) return;
-    const result = await submitSource(this.notebookId, { ...body, title: titleFromName(file.name), ...(item.language ? { language: item.language } : {}), ...(item.origin ? { origin: item.origin } : {}) }, { blob: file, type: MIME.pdf });
+    const result = await submitSource(this.notebookId, { ...body, title: titleFromName(file.name), title_auto: true, ...(item.language ? { language: item.language } : {}), ...(item.origin ? { origin: item.origin } : {}) }, { blob: file, type: MIME.pdf }, { metadataTitle: read.meta.title });
     void read.doc.loadingTask.destroy();
     item.read = undefined;
     const notice = [extra, result.warning].filter(Boolean).join(" ");

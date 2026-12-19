@@ -34,4 +34,6 @@ export interface Env {
   WHOLE_CONTEXT_TOKENS?: string;
   WHOLE_CONTEXT_CAP?: string;
   STUDIO_WHOLE_TOKENS?: string;
+  /** A contact address for Crossref's polite pool (an owner's decision). Unset: the public pool, no address sent. */
+  CROSSREF_MAILTO?: string;
 }

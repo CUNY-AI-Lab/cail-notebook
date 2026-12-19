@@ -3,7 +3,7 @@
 // decoders, fonts and character maps from /notebook/pdfjs/ (copied there by vite.config.ts).
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import { base64Of, blobOf, MAX_OCR_BASE64 } from "./image";
-import { pageTextFromItems } from "./pageMap";
+import { classifyPages, detectHeadings, imageCoverage, linesText, metadataTitle, needsCoverage, pageLines, type CoverageOps, type PageClass, type TextLine } from "./pageMap";
 
 const ASSETS = `${import.meta.env.BASE_URL}pdfjs/`;
 
@@ -38,14 +38,69 @@ export async function openPdf(data: ArrayBuffer): Promise<PDFDocumentProxy> {
   }
 }
 
-/** Each page's text, plus the document's page labels when it has them. */
-export async function extractPages(doc: PDFDocumentProxy, onProgress?: (done: number, total: number) => void, signal?: AbortSignal): Promise<{ texts: string[]; labels: string[] | null }> {
-  const texts: string[] = [];
+/** What reading a PDF's pages gives. */
+export interface PdfPages {
+  /** Each page's text, heading lines marked "# ". */
+  texts: string[];
+  labels: string[] | null;
+  /** Each page's class: text, scanned, blank or broken. */
+  classes: PageClass[];
+  /** The title and author in the PDF's metadata, when they look real. */
+  meta: { title: string | null; author: string | null };
+}
+
+/** The document's outline (bookmarks) as titles with 1-based pages and depth, or null. */
+async function outlineOf(doc: PDFDocumentProxy): Promise<Array<{ title: string; page: number; level: number }> | null> {
+  try {
+    const top = await doc.getOutline();
+    if (!top?.length) return null;
+    const entries: Array<{ title: string; page: number; level: number }> = [];
+    const walk = async (items: typeof top, level: number) => {
+      for (const item of items) {
+        if (entries.length >= 500) return;
+        try {
+          const dest = typeof item.dest === "string" ? await doc.getDestination(item.dest) : item.dest;
+          const ref = dest?.[0];
+          const index = ref && typeof ref === "object" ? await doc.getPageIndex(ref as never) : typeof ref === "number" ? ref : null;
+          if (index !== null && item.title) entries.push({ title: item.title, page: index + 1, level });
+        } catch {
+          // An entry whose destination does not resolve is left out.
+        }
+        if (level < 3 && item.items?.length) await walk(item.items, level + 1);
+      }
+    };
+    await walk(top, 1);
+    return entries.length ? entries : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Each page's text (headings marked), its class, the page labels and the metadata title. Pages with
+ * little text are checked for images (pdf.js's operator list) to tell a scan from a blank page.
+ */
+export async function extractPages(doc: PDFDocumentProxy, onProgress?: (done: number, total: number) => void, signal?: AbortSignal): Promise<PdfPages> {
+  const lib = await pdfjs();
+  const lines: TextLine[][] = [];
+  const signals: Array<{ text: string; coverage: number }> = [];
   for (let n = 1; n <= doc.numPages; n++) {
     signal?.throwIfAborted();
     const page = await doc.getPage(n);
     const content = await page.getTextContent();
-    texts.push(pageTextFromItems(content.items as Array<{ str?: string; hasEOL?: boolean }>));
+    const pageLinesOf = pageLines(content.items as Array<{ str?: string; hasEOL?: boolean; height?: number; transform?: number[] }>);
+    const text = linesText(pageLinesOf);
+    let coverage = 0;
+    if (needsCoverage(text)) {
+      try {
+        const ops = await page.getOperatorList();
+        coverage = imageCoverage(ops.fnArray, ops.argsArray, lib.OPS as unknown as CoverageOps, page.view);
+      } catch {
+        coverage = 0;
+      }
+    }
+    lines.push(pageLinesOf);
+    signals.push({ text, coverage });
     page.cleanup();
     onProgress?.(n, doc.numPages);
   }
@@ -55,7 +110,16 @@ export async function extractPages(doc: PDFDocumentProxy, onProgress?: (done: nu
   } catch {
     labels = null;
   }
-  return { texts, labels };
+  const headings = detectHeadings(lines, await outlineOf(doc));
+  let meta: PdfPages["meta"] = { title: null, author: null };
+  try {
+    const { info } = (await doc.getMetadata()) as { info?: { Title?: unknown; Author?: unknown } };
+    const author = typeof info?.Author === "string" ? info.Author.replace(/\s+/gu, " ").trim().slice(0, 300) : "";
+    meta = { title: metadataTitle(info?.Title), author: author && /\p{L}{2}/u.test(author) ? author : null };
+  } catch {
+    // No metadata.
+  }
+  return { texts: lines.map((page, i) => linesText(page, headings[i])), labels, classes: classifyPages(signals), meta };
 }
 
 /** Renders a page into a canvas, scaled so its long side is about `longSide` CSS pixels. */

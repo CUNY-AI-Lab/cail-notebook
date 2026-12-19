@@ -22,6 +22,7 @@ import { limits as limitsOf, type Limits, DAY_MS, wholeContextLimit } from "../l
 import { logChatTurn, logger } from "../logging";
 import { validPages, type PageRange } from "../passages";
 import { sectionSummaryMessages, sourceSummaryMessages } from "../prompts/chat";
+import { cleanDoi, doiFromName, doiInText, lookupDoi, TITLE_FROM } from "../crossref";
 import { deleteNotebook } from "../retention";
 import { notebookStub, originalKey, subjectHash } from "../store/address";
 import type { AuthoredKind, ThreadViewer } from "../store/NotebookStore";
@@ -578,6 +579,31 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
     return json({ source }, 201);
   });
 
+  // Identifies a source just added: by its DOI (in its file name or first two pages) through Crossref,
+  // else by the title in its PDF metadata. Changes the title only while it is still automatic.
+  api.post("/notebooks/:id/sources/:sid/identify", async (c) => {
+    const access = await owned(c);
+    const { stub } = access;
+    await mayChange(access, "source", sourceId(c));
+    const body = await readJson(c.req.raw, 4 * 1024);
+    const started = Date.now();
+    const known = await viaStore(stub.identity(sourceId(c)));
+    let found = "none";
+    if (known.title_auto > 0 && !known.doi) {
+      const doi = doiFromName(known.title) ?? doiInText(known.head);
+      const work = doi ? await lookupDoi(doi, { mailto: c.env.CROSSREF_MAILTO, signal: c.get("signal") }) : null;
+      if (work) {
+        found = "crossref";
+        await viaStore(stub.identify(sourceId(c), { title: work.title, from: TITLE_FROM.crossref, authors: work.authors, year: work.year, doi: work.doi }));
+      } else if (typeof body.metadata_title === "string" && statedTitle(body.metadata_title)) {
+        found = "metadata";
+        await viaStore(stub.identify(sourceId(c), { title: statedTitle(body.metadata_title), from: TITLE_FROM.metadata }));
+      }
+    }
+    logger(c.env).emit("notebook.source.identify", { request_id: c.get("requestId"), duration_ms: Date.now() - started, error_type: found });
+    return json({ source: await viaStore(stub.getSource(sourceId(c), access.viewer)) });
+  });
+
   api.get("/notebooks/:id/sources/:sid", async (c) => {
     const { stub, viewer } = await owned(c);
     return json({ source: await viaStore(stub.getSource(sourceId(c), viewer)) });
@@ -759,11 +785,13 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
       let topics: string[] = [];
       let questions: string[] = [];
       let details: { authors: string[]; year: string | null } = { authors: [], year: null };
+      let stated: { title: string | null; doi: string | null } = { title: null, doi: null };
       const model = await resolveChatModel(c.env, undefined);
       try {
         const reply = await chatOnce(c.env, { model: model.id, temperature: 0.2, response_format: { type: "json_object" }, messages: sourceSummaryMessages(title, text, outlined), ...modelControls(model, 800) }, credential, signal, requestId);
-        const parsed = JSON.parse(reply.content.replace(/^```(?:json)?\s*|\s*```$/gu, "")) as { summary?: unknown; topics?: unknown; questions?: unknown; authors?: unknown; year?: unknown };
+        const parsed = JSON.parse(reply.content.replace(/^```(?:json)?\s*|\s*```$/gu, "")) as { summary?: unknown; topics?: unknown; questions?: unknown; authors?: unknown; year?: unknown; title?: unknown; doi?: unknown };
         details = bibliographic(parsed.authors, parsed.year) ?? details;
+        stated = { title: typeof parsed.title === "string" ? statedTitle(parsed.title) : null, doi: typeof parsed.doi === "string" ? cleanDoi(parsed.doi) : null };
         if (typeof parsed.summary === "string") summary = parsed.summary.trim().slice(0, 2000) || null;
         if (Array.isArray(parsed.topics)) topics = parsed.topics.filter((t): t is string => typeof t === "string").map((t) => t.trim().slice(0, 80)).filter(Boolean).slice(0, 5);
         if (Array.isArray(parsed.questions)) questions = parsed.questions.filter((q): q is string => typeof q === "string").map((q) => q.replace(/\s+/gu, " ").trim()).filter((q) => q && q.length <= 160).slice(0, 3);
@@ -774,6 +802,13 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
         if (status === 401 || status === 403 || status === 429 || signal.aborted || (error as { code?: string })?.code === "quota_exceeded") throw error;
       }
       await viaStore(stub.finishJob(jobId, summary, topics, questions, details));
+      // The title and DOI the document states: a DOI not yet looked up goes to Crossref; else the stated title.
+      if (stated.title || stated.doi) {
+        const known = await viaStore(stub.identity(job.source_id));
+        const work = stated.doi && !known.doi && known.title_auto > 0 ? await lookupDoi(stated.doi, { mailto: c.env.CROSSREF_MAILTO, signal }) : null;
+        if (work) await viaStore(stub.identify(job.source_id, { title: work.title, from: TITLE_FROM.crossref, authors: work.authors, year: work.year, doi: work.doi }));
+        else if (stated.title) await viaStore(stub.identify(job.source_id, { title: stated.title, from: TITLE_FROM.document }));
+      }
       job = await viaStore(stub.job(jobId));
       await refreshCounts(c, subject, notebook.id, stub);
     }
@@ -1054,7 +1089,16 @@ async function addSourceFrom(c: Ctx, l: Limits, stub: ReturnType<typeof notebook
   if (!validPages(pages, body.text.length)) throw new AppError("invalid_request", "The page map of this source could not be read.", 400);
   const origin = body.origin === undefined || body.origin === null ? null : cleanTitle(body.origin, 500);
   const title = cleanTitle(body.title, 300, origin ?? "Untitled source");
-  return viaStore(stub.addSource({ kind: kind as SourceKind, title, origin, language: optionalLanguage(body.language), text: body.text, pages: pages as PageRange[] }, { sources: l.sources, passages: l.passages, sourceChars: l.sourceChars }, viewer));
+  // A title the page made from the file name may be replaced by a better one (identify, the summary step).
+  const titleAuto = body.title_auto === true ? TITLE_FROM.fileName : TITLE_FROM.person;
+  return viaStore(stub.addSource({ kind: kind as SourceKind, title, origin, language: optionalLanguage(body.language), text: body.text, pages: pages as PageRange[], title_auto: titleAuto }, { sources: l.sources, passages: l.passages, sourceChars: l.sourceChars }, viewer));
+}
+
+/** A title a document or its metadata states, cleaned; null when empty, too long or a file name or DOI. */
+function statedTitle(value: string): string | null {
+  const title = value.replace(/[\u0000-\u001f\u007f]/gu, " ").replace(/\s+/gu, " ").trim();
+  if (title.length < 4 || title.length > 300 || !/\p{L}{2}/u.test(title) || doiFromName(title) || /\.(pdf|docx?)$/iu.test(title)) return null;
+  return title;
 }
 
 /** At most `max` words, whitespace collapsed. */

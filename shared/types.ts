@@ -37,6 +37,8 @@ export interface SourceSummary {
   authors: string[];
   /** A four-digit year, or null. */
   year: string | null;
+  /** The DOI the source was identified by (Crossref), or null. */
+  doi?: string | null;
   /** Sections in the source's outline (0 when it has none: shorter sources). */
   section_count: number;
   job: JobState | null;

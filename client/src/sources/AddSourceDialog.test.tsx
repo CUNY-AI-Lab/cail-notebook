@@ -51,7 +51,7 @@ describe("adding a source", () => {
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Add a source" })).toBeNull());
     expect(await screen.findByText("Ready")).toBeTruthy();
     const post = calls.find((c) => c.key === "POST /notebook/api/notebooks/nb-1/sources")?.body as { kind: string; title: string; text: string; pages: unknown };
-    expect(post).toEqual({ kind: "transcript", title: "interview", text: "[0:01] Hello.\n\n[2:00] Later.", pages: [[0, 13, "0:01"], [15, 28, "2:00"]] });
+    expect(post).toEqual({ kind: "transcript", title: "interview", text: "[0:01] Hello.\n\n[2:00] Later.", pages: [[0, 13, "0:01"], [15, 28, "2:00"]], title_auto: true });
     expect(calls.filter((c) => c.key.endsWith("/step")).map((c) => c.body)).toEqual([{ cursor: 0 }, { cursor: 40 }]);
   });
 

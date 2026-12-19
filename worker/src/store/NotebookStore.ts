@@ -62,6 +62,8 @@ export interface NewSource {
   language: string | null;
   text: string;
   pages: PageRange[];
+  /** Where the title came from (crossref.ts TITLE_FROM); 0 or absent: the person typed it. */
+  title_auto?: number;
 }
 
 export interface StoreLimits {
@@ -235,9 +237,9 @@ export class NotebookStore extends DurableObject {
       const n = Number(this.meta("next_source_n") ?? "1");
       this.setMeta("next_source_n", String(n + 1));
       this.sql.exec(
-        `INSERT INTO sources (id, n, kind, title, origin, language, page_count, char_count, token_estimate, status, status_detail, pages, included, topics, job_id, created_at, author)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'indexing', NULL, ?, 1, '[]', ?, ?, ?)`,
-        id, n, input.kind, input.title, input.origin, input.language, pages.length, text.length, estimateTokens(text), JSON.stringify(pages), jobId, now, viewer ? authorFor(viewer) : null,
+        `INSERT INTO sources (id, n, kind, title, origin, language, page_count, char_count, token_estimate, status, status_detail, pages, included, topics, job_id, created_at, author, title_auto)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'indexing', NULL, ?, 1, '[]', ?, ?, ?, ?)`,
+        id, n, input.kind, input.title, input.origin, input.language, pages.length, text.length, estimateTokens(text), JSON.stringify(pages), jobId, now, viewer ? authorFor(viewer) : null, input.title_auto ?? 0,
       );
       for (let at = 0, chunk = 0; at < text.length; at += TEXT_CHUNK, chunk++) {
         this.sql.exec("INSERT INTO source_text (source_id, chunk, text) VALUES (?, ?, ?)", id, chunk, text.slice(at, at + TEXT_CHUNK));
@@ -279,6 +281,7 @@ export class NotebookStore extends DurableObject {
       questions: JSON.parse(String(row.questions ?? "[]")) as string[],
       authors: JSON.parse(String(row.authors ?? "[]")) as string[],
       year: row.year === null || row.year === undefined ? null : String(row.year),
+      doi: row.doi === null || row.doi === undefined ? null : String(row.doi),
       section_count: Number(this.sql.exec("SELECT COUNT(*) AS c FROM sections WHERE source_id = ?", String(row.id)).one().c),
       job: job && job.state !== "done" ? job : null,
       created_at: Number(row.created_at),
@@ -303,10 +306,38 @@ export class NotebookStore extends DurableObject {
 
   async updateSource(id: string, patch: { title?: string; included?: boolean; authors?: string[]; year?: string | null }, viewer?: ThreadViewer): Promise<SourceSummary> {
     this.summary(id);
-    if (patch.title !== undefined) this.sql.exec("UPDATE sources SET title = ? WHERE id = ?", patch.title, id);
+    // A title the person sets is theirs: no automatic title replaces it.
+    if (patch.title !== undefined) this.sql.exec("UPDATE sources SET title = ?, title_auto = 0 WHERE id = ?", patch.title, id);
     if (patch.authors !== undefined) this.sql.exec("UPDATE sources SET authors = ? WHERE id = ?", JSON.stringify(patch.authors), id);
     if (patch.year !== undefined) this.sql.exec("UPDATE sources SET year = ? WHERE id = ?", patch.year, id);
     if (patch.included !== undefined) this.sql.exec("UPDATE sources SET included = ? WHERE id = ?", patch.included ? 1 : 0, id);
+    return this.summary(id, viewer);
+  }
+
+  /** What identifying a source starts from: where its title came from, its DOI, and its first two pages' text (at most 8,000 characters). */
+  async identity(id: string): Promise<{ title: string; title_auto: number; doi: string | null; head: string }> {
+    const row = this.sql.exec("SELECT title, title_auto, doi, pages FROM sources WHERE id = ?", id).toArray()[0];
+    if (!row) throw new StoreError("source_not_found");
+    const pages = JSON.parse(String(row.pages ?? "[]")) as PageRange[];
+    const end = Math.min(8_000, pages.length >= 2 ? (pages[1] as PageRange)[1] : 8_000);
+    return { title: String(row.title), title_auto: Number(row.title_auto ?? 0), doi: row.doi === null ? null : String(row.doi), head: this.text(id).slice(0, end) };
+  }
+
+  /**
+   * Records what identified a source. Its title changes only when the person has not set it and the
+   * new title comes from a better step (crossref.ts TITLE_FROM); a DOI is kept once found; authors
+   * and year fill only what is empty.
+   */
+  async identify(id: string, found: { title?: string | null; from: number; authors?: string[]; year?: string | null; doi?: string | null }, viewer?: ThreadViewer): Promise<SourceSummary> {
+    const row = this.sql.exec("SELECT title_auto, doi FROM sources WHERE id = ?", id).toArray()[0];
+    if (!row) throw new StoreError("source_not_found");
+    const current = Number(row.title_auto ?? 0);
+    this.ctx.storage.transactionSync(() => {
+      if (found.title && current > 0 && found.from > current) this.sql.exec("UPDATE sources SET title = ?, title_auto = ? WHERE id = ?", found.title, found.from, id);
+      if (found.doi && row.doi === null) this.sql.exec("UPDATE sources SET doi = ? WHERE id = ?", found.doi, id);
+      if (found.authors?.length) this.sql.exec("UPDATE sources SET authors = ? WHERE id = ? AND authors = '[]'", JSON.stringify(found.authors), id);
+      if (found.year) this.sql.exec("UPDATE sources SET year = ? WHERE id = ? AND year IS NULL", found.year, id);
+    });
     return this.summary(id, viewer);
   }
 
