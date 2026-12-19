@@ -106,6 +106,26 @@ describe("studio coverage and focus", () => {
     expect(String(body.messages[0].content)).toContain("The passages come from 15 sources. Spread the items across them");
   }, 120_000);
 
+  it("read whole, an output that loses its citations is tried once more with the balanced plan", async () => {
+    let studio = 0;
+    const env = await makeEnv({}, {
+      chat: (body) => {
+        const system = String(body.messages[0].content);
+        if (system.startsWith("You describe one source")) return { content: JSON.stringify({ summary: "A letter.", topics: ["harbour", "strike"] }) };
+        studio++;
+        const first = supplied(body)[0]?.id ?? "S1.1";
+        // The first answer cites passages that were never supplied, as a model lost in a long context does.
+        return { content: JSON.stringify({ items: [{ question: "Q", answer: "A", citations: [studio === 1 ? "S99.1" : first] }] }) };
+      },
+    });
+    const id = await createNotebook(env);
+    await addSource(env, id, "The dockers met on a Tuesday.\n\nWages were cut in the spring.", { title: "Letter" });
+    const res = await call(api(`/notebooks/${id}/artifacts`), { method: "POST", body: { kind: "faq" }, env });
+    expect(res.status).toBe(201);
+    expect((await json(res)).artifact.mode).toBe("summaries");
+    expect(studio).toBe(2);
+  });
+
   it("over forty sources too long to read whole, every source supplies a passage and the budget holds", async () => {
     const env = await makeEnv({ STUDIO_WHOLE_TOKENS: "5" } as any, {
       chat: (body) => {

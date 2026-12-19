@@ -208,19 +208,27 @@ async function outlinesBlock(stub: StudioInput["stub"], sources: SourceForModel[
 }
 
 export async function makeArtifact(input: StudioInput): Promise<Omit<Artifact, "id" | "created_at" | "mine" | "shared"> & { dropped: number }> {
-  const { stub, env, credential, kind, signal, requestId, model } = input;
-  const sources: SourceForModel[] = await stub.sourcesForModel(input.sourceIds);
+  const sources: SourceForModel[] = await input.stub.sourcesForModel(input.sourceIds);
   if (sources.length === 0) throw new AppError("no_sources", "Add a source, or include one, first.", 409);
   const total = sources.reduce((sum, s) => sum + s.token_estimate, 0);
-  let passages: ContextPassage[];
-  let mode: Artifact["mode"];
-  if (total <= input.wholeTokens && (sources.length <= BALANCED_FROM || total <= BALANCED_TOKENS / 2)) {
-    mode = "whole";
-    passages = await stub.allPassages(sources.map((s) => s.id));
-  } else {
-    mode = "summaries";
-    passages = await searchedPassages(input, sources, total <= input.wholeTokens ? Math.min(BALANCED_TOKENS, input.wholeTokens) : STUDIO_SEARCH_TOKENS);
+  const whole = total <= input.wholeTokens && (sources.length <= BALANCED_FROM || total <= BALANCED_TOKENS / 2);
+  if (!whole) return attempt(input, sources, "summaries", total);
+  try {
+    return await attempt(input, sources, "whole", total);
+  } catch (error) {
+    // Given every passage at once, a model can lose track of passage IDs (December 2026: a quiz over
+    // nine papers, about 140k tokens, was refused three times). Try once more with the balanced plan.
+    if (!(error instanceof AppError) || error.code !== "invalid_model_response") throw error;
+    return attempt(input, sources, "summaries", total);
   }
+}
+
+async function attempt(input: StudioInput, sources: SourceForModel[], mode: Artifact["mode"], total: number): Promise<Omit<Artifact, "id" | "created_at" | "mine" | "shared"> & { dropped: number }> {
+  const { stub, env, credential, kind, signal, requestId, model } = input;
+  const passages: ContextPassage[] =
+    mode === "whole"
+      ? await stub.allPassages(sources.map((s) => s.id))
+      : await searchedPassages(input, sources, total <= input.wholeTokens ? Math.min(BALANCED_TOKENS, input.wholeTokens) : STUDIO_SEARCH_TOKENS);
   const supplied = new Map<string, CitationTarget>();
   for (const target of await stub.resolvePassages(passages.map((p) => p.id))) supplied.set(target.id, target);
   const user =
