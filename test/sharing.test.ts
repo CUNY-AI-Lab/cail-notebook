@@ -48,6 +48,9 @@ function admission(people: Record<string, Person>, taught: Record<string, Taught
       outbox.push(input);
       return { status: "accepted", requestId: input.requestId };
     },
+    async sendRetentionWarning(input) {
+      return { status: "accepted", requestId: input.requestId };
+    },
   };
 }
 

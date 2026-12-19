@@ -50,6 +50,11 @@ const devAdmission: AdmissionSharing = {
     console.log(`[dev] invitation for ${email}: /notebook/join?code=${token}`);
     return { status: "accepted", requestId };
   },
+  // No mail locally: only the fact of a warning is printed (no title, no subject).
+  async sendRetentionWarning({ requestId }) {
+    console.log("[dev] deletion warning accepted");
+    return { status: "accepted", requestId };
+  },
 };
 
 function vector(text: string): number[] {

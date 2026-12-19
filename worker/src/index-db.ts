@@ -145,7 +145,44 @@ export async function setNotebookSettings(db: D1Database, subject: string, id: s
 
 /** Resets the retention clock (any activity, or "Keep"). */
 export async function touchNotebook(db: D1Database, subject: string, id: string, retentionDays: number, now = Date.now()): Promise<void> {
-  await db.prepare("UPDATE notebooks SET last_active_at = ?, delete_after = ? WHERE id = ? AND owner_subject = ?").bind(now, now + retentionDays * DAY_MS, id, subject).run();
+  // A new deletion date: any warning for the old one is forgotten.
+  await db
+    .prepare("UPDATE notebooks SET last_active_at = ?, delete_after = ?, warned_at = NULL, warning_request_id = NULL, warning_retry_at = NULL, warning_stopped_at = NULL WHERE id = ? AND owner_subject = ?")
+    .bind(now, now + retentionDays * DAY_MS, id, subject)
+    .run();
+}
+
+/** Notebooks due a deletion warning: within `warnMs` of deletion, not yet warned, not stopped, not waiting. */
+export async function notebooksToWarn(db: D1Database, now: number, warnMs: number, limit = 100): Promise<Array<{ id: string; owner_subject: string; title: string; delete_after: number; warning_request_id: string | null }>> {
+  const { results } = await db
+    .prepare(
+      `SELECT id, owner_subject, title, delete_after, warning_request_id FROM notebooks
+       WHERE delete_after > ?1 AND delete_after - ?1 <= ?2 AND warned_at IS NULL AND warning_stopped_at IS NULL
+         AND (warning_retry_at IS NULL OR warning_retry_at <= ?1)
+       ORDER BY delete_after LIMIT ?3`,
+    )
+    .bind(now, warnMs, limit)
+    .all<{ id: string; owner_subject: string; title: string; delete_after: number; warning_request_id: string | null }>();
+  return results;
+}
+
+/** Records the warning's state; each write is for the deletion date it was made for, so a Keep in between wins. */
+export async function setWarning(
+  db: D1Database,
+  id: string,
+  deleteAfter: number,
+  change: { requestId?: string; warnedAt?: number; retryAt?: number | null; stoppedAt?: number },
+): Promise<void> {
+  const columns: Array<[string, string | number | null]> = [];
+  if (change.requestId !== undefined) columns.push(["warning_request_id", change.requestId]);
+  if (change.warnedAt !== undefined) columns.push(["warned_at", change.warnedAt]);
+  if (change.retryAt !== undefined) columns.push(["warning_retry_at", change.retryAt]);
+  if (change.stoppedAt !== undefined) columns.push(["warning_stopped_at", change.stoppedAt]);
+  if (!columns.length) return;
+  await db
+    .prepare(`UPDATE notebooks SET ${columns.map(([name]) => `${name} = ?`).join(", ")} WHERE id = ? AND delete_after = ?`)
+    .bind(...columns.map(([, value]) => value), id, deleteAfter)
+    .run();
 }
 
 /** The notebook a copy is being filled from, or null when it is not (or no longer) a copy in progress. */

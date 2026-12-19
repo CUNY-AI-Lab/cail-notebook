@@ -27,6 +27,8 @@ export interface Env {
   MAX_OCR_BYTES?: string;
   RETENTION_DAYS?: string;
   RETENTION_WARN_DAYS?: string;
+  /** "on" sends the deletion warning by email through Admission; anything else (the default "off") does not. */
+  RETENTION_EMAIL?: string;
   WHOLE_CONTEXT_TOKENS?: string;
   WHOLE_CONTEXT_CAP?: string;
   STUDIO_WHOLE_TOKENS?: string;

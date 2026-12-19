@@ -35,6 +35,10 @@ describe("wrangler.jsonc as deployed", () => {
     expect(config.observability?.logs?.invocation_logs ?? config.observability?.invocation_logs).toBe(false);
   });
 
+  it("ships the deletion warning by email switched off", () => {
+    expect(config.vars.RETENTION_EMAIL).toBe("off");
+  });
+
   it("keeps the plan's limits", () => {
     expect(config.vars).toMatchObject({ MAX_NOTEBOOKS: "25", MAX_SOURCES: "50", RETENTION_DAYS: "400", EMBEDDING_MODEL: "bge-m3" });
   });

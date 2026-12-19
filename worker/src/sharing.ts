@@ -26,6 +26,14 @@ export interface AdmissionSharing {
   sharingProfile(input: { subject: string }): Promise<({ ok: true } & SharingProfile) | Failure>;
   sharingTaughtClasses(input: { subject: string }): Promise<{ ok: true; classes: TaughtClass[] } | Failure>;
   sendShareInvitation(input: { sharerSubject: string; email: string; token: string; requestId: string; notebookTitle: string; expiresAt: string }): Promise<InvitationResult>;
+  /**
+   * Emails a notebook's owner that it will be deleted (cail-tools-admission
+   * packages/admission-contract/src/sharing.ts, RetentionWarningInput and RetentionWarningResult):
+   * `subject` the owner's canonical CAIL subject; `notebookTitle` 1-200 characters; `deleteAfter` a
+   * canonical UTC ISO timestamp from now to now + 90 days; `requestId` a UUID v4, the same on every
+   * retry of one warning. Answers in the invitation's shape.
+   */
+  sendRetentionWarning(input: { subject: string; notebookTitle: string; deleteAfter: string; requestId: string }): Promise<InvitationResult>;
 }
 
 export type InvitationResult =

@@ -23,6 +23,7 @@ const catalog = defineEventCatalog({
   "notebook.matrix_row": { source: "tenant", severity: "info", required: ["request_id", "error_type"], optional: ["duration_ms"] },
   // Retention sweep: "d<deleted>_f<failed>".
   "notebook.retention.sweep": { source: "tenant", severity: "info", required: ["error_type"], optional: ["duration_ms"] },
+  "notebook.retention.warn": { source: "tenant", severity: "info", required: ["error_type"], optional: [] },
   "notebook.retention.failed": { source: "tenant", severity: "error", required: ["error_type"], optional: [] },
 });
 

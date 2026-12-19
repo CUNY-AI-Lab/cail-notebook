@@ -47,7 +47,12 @@ Notebooks, the text of their sources, their search index, conversations, notes a
 are stored in the CUNY AI Lab's Cloudflare account (one Durable Object per notebook, with an index in
 D1). Uploaded PDF and Word originals are kept in R2 so the viewer can show the original page. A
 notebook is deleted, with everything in it, 400 days after it was last used; the page warns 30 days
-ahead and offers Keep. Deleting a notebook deletes it at once, after a confirmation. Removing a
+ahead and offers Keep. With `RETENTION_EMAIL` set to `"on"` (it ships `"off"`), the daily sweep also
+asks Admission (`AdmissionSharing.sendRetentionWarning`, which looks up the owner's address itself)
+to email the owner once per deletion date (`migrations/0008_retention_warning.sql`): only an
+accepted warning counts; a refusal or an unknown outcome is never resent; a request to wait, or
+Admission being unreachable, is retried later with the same request ID. Using the notebook or Keep
+forgets the warning. Deleting a notebook deletes it at once, after a confirmation. Removing a
 source or a note takes it off the screen at once with Undo for a few seconds; the delete is sent
 when the Undo bar goes (or, with `keepalive`, when the page is closed).
 
