@@ -133,6 +133,8 @@ export interface Stats {
   source_count: number;
   passage_count: number;
   stored_bytes: number;
+  /** The part of stored_bytes that is study-aid evidence. */
+  evidence_bytes: number;
 }
 
 type Row = Record<string, SqlStorageValue>;
@@ -233,9 +235,9 @@ export class NotebookStore extends DurableObject {
   async stats(): Promise<Stats> {
     // Stored bytes: the originals plus study-aid evidence (BUILD-PLAN-5 phase 1).
     const row = this.sql
-      .exec("SELECT (SELECT COUNT(*) FROM sources) AS s, (SELECT COUNT(*) FROM passages) AS p, (SELECT COALESCE(SUM(original_bytes), 0) FROM sources) + (SELECT COALESCE(SUM(bytes), 0) FROM evidence) AS b")
+      .exec("SELECT (SELECT COUNT(*) FROM sources) AS s, (SELECT COUNT(*) FROM passages) AS p, (SELECT COALESCE(SUM(original_bytes), 0) FROM sources) AS o, (SELECT COALESCE(SUM(bytes), 0) FROM evidence) AS e")
       .one();
-    return { source_count: Number(row.s), passage_count: Number(row.p), stored_bytes: Number(row.b) };
+    return { source_count: Number(row.s), passage_count: Number(row.p), stored_bytes: Number(row.o) + Number(row.e), evidence_bytes: Number(row.e) };
   }
 
   // ---- Sources ----

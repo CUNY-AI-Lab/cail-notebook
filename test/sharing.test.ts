@@ -8,6 +8,7 @@ import type { Env } from "../worker/src/env";
 import { SHARE_LIMITS, type AdmissionSharing, type TaughtClass } from "../worker/src/sharing";
 import { ALICE, BOB, addSource, api, call, createNotebook, json, makeEnv } from "./helpers";
 import { notebookStub, subjectHash } from "../worker/src/store/address";
+import { setCounts, usedBytes } from "../worker/src/index-db";
 import { ITEM_LIMITS, NotebookStore } from "../worker/src/store/NotebookStore";
 
 const CAROL = TEST_SUBJECTS.carol;
@@ -355,8 +356,8 @@ describe("who sees notes and study aids", () => {
   afterEach(async () => {
     for (const { env, id } of made.splice(0)) await call(api(`/notebooks/${id}`), { method: "DELETE", env });
   });
-  async function threePeople() {
-    const env = await makeEnv({ ADMISSION_SHARING: admission(PEOPLE, TAUGHT) } as Partial<Env>, {
+  async function threePeople(vars: Record<string, string> = {}) {
+    const env = await makeEnv({ ADMISSION_SHARING: admission(PEOPLE, TAUGHT), ...vars } as Partial<Env>, {
       chat: async (body) => (body.response_format && String(body.messages[0]?.content).startsWith("You describe one source") ? { content: JSON.stringify({ summary: "Letters.", topics: ["strike"] }) } : body.response_format ? { content: study(body) } : { content: "ok [S1.1]" }),
     });
     const id = await createNotebook(env, ALICE, "Class notebook");
@@ -550,6 +551,43 @@ describe("who sees notes and study aids", () => {
       expect(await storedBytes(id)).toBeLessThan(bytesBefore);
     });
   }
+
+  it("a member's upload frees evidence only in the notebook it goes to; an upload that cannot fit frees nothing", async () => {
+    // Earlier tests leave some of Alice's storage in use: the limit is 200 bytes above it.
+    const before = await usedBytes(testEnv.DB, ALICE, Date.now());
+    const { env, id } = await threePeople({ MAX_STORED_BYTES: String(before + 200) });
+    const own = await createNotebook(env, ALICE, "Alice's own");
+    made.push({ env, id: own });
+    const ownSource = await addSource(env, own, "Her own reading. ".repeat(10), { kind: "pdf", title: "own.pdf" });
+    const key = (model: string) => ({ kind: "summary:5", model, prompt_version: 3, focus_hash: "", language: "" });
+    const owner = { author: "owner-hash", owner: true };
+    const sharedStub = notebookStub(env, ALICE, id);
+    const ownStub = notebookStub(env, ALICE, own);
+    const sharedSource = (await sharedStub.listSources())[0]!;
+    await sharedStub.putEvidence(sharedSource.id, key("m-shared"), "s".repeat(40), owner);
+    await ownStub.putEvidence(ownSource.id, key("m-own"), "o".repeat(120), owner);
+    await setCounts(testEnv.DB, ALICE, id, await sharedStub.stats());
+    await setCounts(testEnv.DB, ALICE, own, await ownStub.stats());
+    const put = (as: string, nb: string, sid: string, n: number) =>
+      call(api(`/notebooks/${nb}/sources/${sid}/original`), { method: "PUT", as, env, body: new TextEncoder().encode(`%PDF-1.7\n${"x".repeat(n - 9)}`), headers: { "content-type": "application/pdf", "content-length": String(n) } });
+    const bobs = async (title: string) => addSource(env, id, "Bob's scan of the minutes. ".repeat(10), { kind: "pdf", title, as: BOB });
+    // 70 bytes need 30 freed: the shared notebook's own 40 give way; Alice's other notebook is untouched.
+    expect((await put(BOB, id, (await bobs("b1.pdf")).id, 70)).status).toBe(201);
+    expect(await sharedStub.evidence(sharedSource.id, key("m-shared"))).toBeNull();
+    expect(await ownStub.evidence(ownSource.id, key("m-own"))).not.toBeNull();
+    // 50 more need 40: this notebook has none left, so Bob is refused and Alice's evidence stays.
+    const refused = await put(BOB, id, (await bobs("b2.pdf")).id, 50);
+    expect(refused.status).toBe(409);
+    expect((await json(refused)).error.code).toBe("limit_reached");
+    expect(await ownStub.evidence(ownSource.id, key("m-own"))).not.toBeNull();
+    // Alice's 140 bytes could not fit even with all evidence gone (70 + 140 > 200): refused, nothing freed.
+    expect((await put(ALICE, own, ownSource.id, 140)).status).toBe(409);
+    expect(await ownStub.evidence(ownSource.id, key("m-own"))).not.toBeNull();
+    // Alice's 50 fit once her other notebook's evidence goes: the owner may free it.
+    const third = await addSource(env, id, "Alice's second letter. ".repeat(10), { kind: "pdf", title: "a2.pdf" });
+    expect((await put(ALICE, id, third.id, 50)).status).toBe(201);
+    expect(await ownStub.evidence(ownSource.id, key("m-own"))).toBeNull();
+  });
 
   it("a member with a second way in keeps their focused evidence, as their notes", async () => {
     const { env, id } = await threePeople();

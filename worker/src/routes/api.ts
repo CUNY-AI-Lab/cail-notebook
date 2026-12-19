@@ -18,7 +18,7 @@ import { EMBED_BATCH, embed } from "../gateway/embeddings";
 import { cleanTitle, json, readJson, viaStore, type JsonObject } from "../http";
 import type { Caller } from "../identity";
 import { isId } from "../ids";
-import { accessibleNotebook, addShares, contacts, copiedFrom, createNotebook, setCopiedFrom, usedBytes, deleteNotebookRow, hasShares, leaveNotebook, listNotebooks, listSharedNotebooks, listSharedWith, rememberContacts, releaseUpload, forgetShareAuthor, recordShareAuthor, removeShare, sharePurgePlan, renameNotebook, setNotebookSettings, sharedWithClasses, type NotebookSettings, INVITE_TOKEN, newInviteToken, personShare, putInvitation, redeemInvitation, setDelivery, tokenHash, reserveUpload, setCounts, setOwnerIdentity, sharersWithMe, touchNotebook } from "../index-db";
+import { accessibleNotebook, addShares, contacts, copiedFrom, createNotebook, setCopiedFrom, usedBytes, originalBytes, evidenceBytes, deleteNotebookRow, hasShares, leaveNotebook, listNotebooks, listSharedNotebooks, listSharedWith, rememberContacts, releaseUpload, forgetShareAuthor, recordShareAuthor, removeShare, sharePurgePlan, renameNotebook, setNotebookSettings, sharedWithClasses, type NotebookSettings, INVITE_TOKEN, newInviteToken, personShare, putInvitation, redeemInvitation, setDelivery, tokenHash, reserveUpload, setCounts, setOwnerIdentity, sharersWithMe, touchNotebook } from "../index-db";
 import { handlesFor, INVITE_DAYS, sendInvitation, SHARE_LIMITS, sharingAvailable, sharingProfile, splitEmails, taughtClasses, type SharingProfile } from "../sharing";
 import { limits as limitsOf, type Limits, DAY_MS, wholeContextLimit } from "../limits";
 import { logChatTurn, logger } from "../logging";
@@ -171,22 +171,27 @@ async function refreshCounts(c: Ctx, subject: string, id: string, stub: ReturnTy
 }
 
 /**
- * Frees study-aid evidence across the owner's notebooks until `need` more bytes fit their limit:
- * members' focused rows everywhere first, then shared rows. Evidence is a cache and counts toward
- * storage, but never keeps an original out; only originals beyond the limit do. Returns whether
- * the bytes fit now.
+ * Frees study-aid evidence until `need` more bytes fit the owner's limit, members' focused rows
+ * before shared ones, least recently used first, and only the bytes needed. Evidence is a cache and
+ * counts toward storage, but never keeps an original out. Nothing is freed when the bytes could not
+ * fit anyway: when the owner's originals alone leave no room, or, with `only` (a member's upload,
+ * which may touch only the notebook it goes to), when that notebook's evidence is too little.
+ * Returns whether the bytes fit now.
  */
-async function makeRoom(c: Ctx, subject: string, need: number, limit: number): Promise<boolean> {
-  let short = (await usedBytes(c.env.DB, subject, Date.now())) + need - limit;
+async function makeRoom(c: Ctx, subject: string, need: number, limit: number, only?: string): Promise<boolean> {
+  const now = Date.now();
+  let short = (await usedBytes(c.env.DB, subject, now)) + need - limit;
   if (short <= 0) return true;
-  const notebooks = await listNotebooks(c.env.DB, subject);
+  if ((await originalBytes(c.env.DB, subject, now)) + need > limit) return false;
+  if (only !== undefined && (await evidenceBytes(c.env.DB, subject, only)) < short) return false;
+  const ids = only !== undefined ? [only] : (await listNotebooks(c.env.DB, subject)).map((nb) => nb.id);
   for (const membersOnly of [true, false]) {
-    for (const nb of notebooks) {
+    for (const id of ids) {
       if (short <= 0) return true;
-      const stub = notebookStub(c.env, subject, nb.id);
+      const stub = notebookStub(c.env, subject, id);
       const freed = await viaStore(stub.trimEvidence(short, membersOnly));
       if (freed > 0) {
-        await refreshCounts(c, subject, nb.id, stub);
+        await refreshCounts(c, subject, id, stub);
         short -= freed;
       }
     }
@@ -753,7 +758,8 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
     const reservation = crypto.randomUUID();
     let reserved = await reserveUpload(c.env.DB, { id: reservation, subject, notebookId: notebook.id, bytes: length, limit: l.storedBytes, now: Date.now() });
     // Short of room: evidence gives way, and the upload is refused only if originals alone fill it.
-    if (!reserved && (await makeRoom(c, subject, length, l.storedBytes))) reserved = await reserveUpload(c.env.DB, { id: reservation, subject, notebookId: notebook.id, bytes: length, limit: l.storedBytes, now: Date.now() });
+    // The owner may free evidence in any notebook of theirs; a member only in this one.
+    if (!reserved && (await makeRoom(c, subject, length, l.storedBytes, role === "owner" ? undefined : notebook.id))) reserved = await reserveUpload(c.env.DB, { id: reservation, subject, notebookId: notebook.id, bytes: length, limit: l.storedBytes, now: Date.now() });
     if (!reserved) throw new AppError("limit_reached", role === "owner" ? "Your stored files have reached 500 MB. Delete a notebook or source to make room." : "The notebook owner's stored files have reached 500 MB, so nothing more can be added.", 409);
     const key = await originalKey(subject, notebook.id, sid);
     let source: Awaited<ReturnType<typeof stub.setOriginal>>;

@@ -204,10 +204,28 @@ export async function usedBytes(db: D1Database, subject: string, now: number): P
   return row?.b ?? 0;
 }
 
-export async function setCounts(db: D1Database, subject: string, id: string, counts: { source_count: number; passage_count: number; stored_bytes: number }): Promise<void> {
+/**
+ * The person's bytes that evidence cannot give back: stored bytes less evidence, with live upload
+ * reservations. An upload that does not fit even so is refused before any evidence is freed.
+ */
+export async function originalBytes(db: D1Database, subject: string, now: number): Promise<number> {
+  const row = await db
+    .prepare("SELECT (SELECT COALESCE(SUM(stored_bytes - evidence_bytes), 0) FROM notebooks WHERE owner_subject = ?1) + (SELECT COALESCE(SUM(bytes), 0) FROM upload_reservations WHERE owner_subject = ?1 AND expires_at > ?2) AS b")
+    .bind(subject, now)
+    .first<{ b: number }>();
+  return row?.b ?? 0;
+}
+
+/** Evidence bytes one notebook holds, as last counted. */
+export async function evidenceBytes(db: D1Database, subject: string, id: string): Promise<number> {
+  const row = await db.prepare("SELECT evidence_bytes FROM notebooks WHERE id = ? AND owner_subject = ?").bind(id, subject).first<{ evidence_bytes: number }>();
+  return row?.evidence_bytes ?? 0;
+}
+
+export async function setCounts(db: D1Database, subject: string, id: string, counts: { source_count: number; passage_count: number; stored_bytes: number; evidence_bytes?: number }): Promise<void> {
   await db
-    .prepare("UPDATE notebooks SET source_count = ?, passage_count = ?, stored_bytes = ? WHERE id = ? AND owner_subject = ?")
-    .bind(counts.source_count, counts.passage_count, counts.stored_bytes, id, subject)
+    .prepare("UPDATE notebooks SET source_count = ?, passage_count = ?, stored_bytes = ?, evidence_bytes = ? WHERE id = ? AND owner_subject = ?")
+    .bind(counts.source_count, counts.passage_count, counts.stored_bytes, counts.evidence_bytes ?? 0, id, subject)
     .run();
 }
 
