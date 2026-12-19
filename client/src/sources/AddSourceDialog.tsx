@@ -266,7 +266,7 @@ export function AddSourceDialog({ onClose, initialMode = "file" }: { onClose: ()
                     onClose();
                   }}
                 />
-                <p className="help">Choose one or several. PDF (up to 50 MB; scanned pages can be read by a vision model), Word .docx (20 MB), PowerPoint .pptx (50 MB; the text and speaker notes), an image (JPEG, PNG or WebP, read by a vision model), TXT or Markdown, SRT or VTT captions, or a Media Tools transcript (.json). You can also drop files anywhere on the notebook.</p>
+                <p className="help">Choose one or several. PDF (up to 50 MB; scanned pages can be read by a vision model), Word .docx (20 MB), PowerPoint .pptx (50 MB; the text and speaker notes), an image (JPEG, PNG or WebP, read by a vision model), TXT or Markdown, SRT or VTT captions, a Media Tools transcript (.json), or a recording to transcribe with a speech model (MP3 or WAV up to 4 hours; M4A, MP4, MOV, WebM, Ogg or FLAC up to 20 minutes, since those are read whole in your browser; the recording itself is not kept). You can also drop files anywhere on the notebook.</p>
               </div>
             </>
           ) : null}

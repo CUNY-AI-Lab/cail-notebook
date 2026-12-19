@@ -5,11 +5,13 @@
 import type { SourceSummary } from "../../../shared/types";
 import { isAbort, messageOf } from "../api/client";
 import { endpoints } from "../api/endpoints";
+import { estimate, formatCost, formatDuration, openRecording, RecordingTranscription, type OpenedRecording } from "../ingest/audio";
 import { scaleImage } from "../ingest/image";
-import { fileBytes, fileType, IngestError, isLegacyPpt, LIMITS, MIME, ocrPages, pdfSource, readPdf, readTextFile, submitSource, titleFromName, type PdfRead } from "../ingest/ingest";
+import { transcriptToText } from "../ingest/transcripts";
+import { checkLength, fileBytes, fileType, IngestError, isLegacyPpt, LIMITS, MIME, ocrPages, pdfSource, readPdf, readTextFile, submitSource, titleFromName, type PdfRead } from "../ingest/ingest";
 import { plural } from "../lib/format";
 
-export type UploadState = "waiting" | "reading" | "scanned" | "ocr" | "saving" | "failed";
+export type UploadState = "waiting" | "reading" | "scanned" | "ocr" | "transcribing" | "saving" | "failed";
 
 export interface Upload {
   id: string;
@@ -23,13 +25,15 @@ export interface Upload {
   retry: boolean;
   /** An image waiting for the person to agree to read it with the vision model. */
   image?: boolean;
+  /** A recording waiting for the person to agree to transcribe it. */
+  recording?: boolean;
 }
 
 export interface Saved {
   source: SourceSummary;
   /** Things the person should know: pages that could not be read, an original not kept. */
   notice?: string;
-  /** The vision model was used, so the allowance changed. */
+  /** A vision or speech model was used, so the allowance changed. */
   usedOcr: boolean;
   /** "Fetch again": the source this one is a newer copy of. */
   replaces?: string;
@@ -47,10 +51,14 @@ interface Item extends Upload {
   read?: PdfRead;
   /** A dropped image, scaled, waiting to be read. */
   scaled?: { blob: Blob; base64: string };
+  /** A recording, opened; its transcription once started (kept, so Retry carries on). */
+  opened?: OpenedRecording;
+  transcription?: RecordingTranscription;
   controller?: AbortController;
 }
 
-export const UNSUPPORTED = "This kind of file cannot be added. Use a PDF, a Word file (.docx), slides (.pptx), an image (JPEG, PNG or WebP), plain text or Markdown, SRT or VTT captions, or a Media Tools transcript (.json).";
+export const UNSUPPORTED = "This kind of file cannot be added. Use a PDF, a Word file (.docx), slides (.pptx), an image (JPEG, PNG or WebP), plain text or Markdown, SRT or VTT captions, a Media Tools transcript (.json), or a recording (MP3, WAV, M4A, MP4, MOV, WebM, Ogg or FLAC).";
+export const RECORDING_WARNING = "Do not add recordings of students or of research participants.";
 export const LEGACY_PPT = "Older PowerPoint files (.ppt) cannot be read. Save it as .pptx first.";
 
 let counter = 0;
@@ -68,7 +76,7 @@ export class UploadQueue {
   ) {}
 
   get uploads(): Upload[] {
-    return this.items.map(({ id, name, state, detail, progress, retry, image }) => ({ id, name, state, detail, progress, retry, ...(image ? { image } : {}) }));
+    return this.items.map(({ id, name, state, detail, progress, retry, image, recording }) => ({ id, name, state, detail, progress, retry, ...(image ? { image } : {}), ...(recording ? { recording } : {}) }));
   }
 
   /** Adds files: every one gets a row now; the readable ones are queued. */
@@ -105,13 +113,20 @@ export class UploadQueue {
     const item = this.find(id);
     if (!item || item.state !== "failed" || !item.retry) return;
     this.set(item, { state: "waiting", detail: "Waiting", progress: null });
-    this.queue(id, () => this.read(item));
+    // A recording whose transcription stopped carries on from the part that failed.
+    this.queue(id, () => (item.transcription ? this.transcribe(item) : this.read(item)));
     void this.pump();
   }
 
   /** Reads the scanned pages of a waiting PDF (or a waiting image) with the vision model, then saves it. */
   readScanned(id: string): void {
     const item = this.find(id);
+    if (item?.opened && item.state === "scanned") {
+      this.set(item, { state: "waiting", recording: false, detail: "Waiting to transcribe" });
+      this.queue(id, () => this.transcribe(item));
+      void this.pump();
+      return;
+    }
     if (item?.scaled && item.state === "scanned") {
       this.set(item, { state: "waiting", detail: "Waiting to read the image" });
       this.queue(id, () => this.readImage(item));
@@ -139,6 +154,7 @@ export class UploadQueue {
     if (!item) return;
     item.controller?.abort();
     void item.read?.doc.loadingTask.destroy();
+    item.opened = item.transcription = undefined;
     this.tasks = this.tasks.filter((t) => t.id !== id);
     this.items = this.items.filter((i) => i.id !== id);
     this.emit();
@@ -233,6 +249,19 @@ export class UploadQueue {
       this.set(item, { state: "scanned", image: true, detail: "Read this image with a vision model? This uses your allowance.", progress: null });
       return;
     }
+    if (type === "audio") {
+      this.set(item, { detail: "Reading the recording" });
+      const opened = await openRecording(file, { signal: controller.signal, onDecoding: () => this.set(item, { detail: "Decoding the recording" }) });
+      item.opened = opened;
+      const { parts, dollars, minutes } = estimate(opened.seconds);
+      this.set(item, {
+        state: "scanned",
+        recording: true,
+        progress: null,
+        detail: `A recording of ${opened.kind === "mp3" ? "about " : ""}${formatDuration(opened.seconds)}. Transcribe it with a speech model? This uses your allowance: ${formatCost(dollars)} (${plural(parts, "part")}, about ${plural(minutes, "minute")}).`,
+      });
+      return;
+    }
     const read = await readTextFile(file, type);
     this.set(item, { state: "saving", detail: "Saving", progress: null });
     const result = await submitSource(this.notebookId, { ...read.source, title: titleFromName(file.name), ...(item.language ? { language: item.language } : {}) }, read.original);
@@ -263,6 +292,38 @@ export class UploadQueue {
     item.scaled = undefined;
     const notice = [result.truncated ? "The image had more text than the model could return." : "", saved.warning ?? ""].filter(Boolean).join(" ");
     this.done(item, { source: saved.source, ...(notice ? { notice } : {}), usedOcr: true });
+  }
+
+  /**
+   * Transcribes a recording part by part, one call each, then saves the transcript. A failure keeps
+   * the parts done so far: Retry sends the failed part again and goes on.
+   */
+  private async transcribe(item: Item): Promise<void> {
+    const opened = item.opened;
+    if (!opened) return;
+    const controller = (item.controller = new AbortController());
+    const job = (item.transcription ??= new RecordingTranscription(opened.source));
+    const total = estimate(opened.seconds).parts;
+    // The part count is an estimate (parts are cut at pauses), so the last ones are not numbered past it.
+    const show = (done: number) => this.set(item, { state: "transcribing", detail: done + 1 < total ? `Transcribing part ${done + 1} of about ${total}` : "Transcribing the last parts", progress: Math.min(1, done / total) });
+    show(job.done);
+    try {
+      await job.run((wav, signal) => endpoints.transcribe(wav, item.language, signal), show, controller.signal);
+    } catch (error) {
+      if (isAbort(error) || controller.signal.aborted) throw error;
+      throw new IngestError(`Stopped at part ${job.done + 1}: ${messageOf(error)}${job.done ? ` Retry carries on from part ${job.done + 1}; the parts already done are kept.` : ""}`);
+    }
+    if (!job.cues.length) {
+      item.opened = item.transcription = undefined;
+      return this.fail(item, "No speech was found in this recording.", false);
+    }
+    this.set(item, { state: "saving", detail: "Saving the transcript", progress: null });
+    const { text, pages } = transcriptToText(job.cues);
+    checkLength(text);
+    const language = item.language ?? job.language ?? undefined;
+    const result = await submitSource(this.notebookId, { kind: "transcript", text, pages, title: titleFromName(item.file?.name ?? item.name), ...(language ? { language } : {}) });
+    item.opened = item.transcription = undefined;
+    this.done(item, { source: result.source, usedOcr: true });
   }
 
   private async save(item: Item, usedOcr: boolean, extra?: string): Promise<void> {

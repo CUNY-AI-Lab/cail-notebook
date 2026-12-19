@@ -1,6 +1,6 @@
 // Transcript files (SRT, WebVTT, Media Tools JSON) to text and a page map (pure). Cues are grouped
 // into blocks of about a minute (a new block also starts when the speaker changes); each block is a
-// paragraph "[hh:mm:ss] Speaker: text" and a "page" labelled with its start time, so citations
+// paragraph "[12:34] Speaker: text" (hours only past the first) and a "page" labelled with its start time, so citations
 // show where in the recording a passage is.
 import type { PageRange } from "./pageMap";
 
@@ -13,12 +13,13 @@ export interface Cue {
 
 const BLOCK_SECONDS = 60;
 
+/** A time as a transcript shows it: "0:05", "12:34", "1:02:03". */
 export function timestamp(seconds: number): string {
   const s = Math.max(0, Math.floor(seconds));
-  const hh = String(Math.floor(s / 3600)).padStart(2, "0");
-  const mm = String(Math.floor((s % 3600) / 60)).padStart(2, "0");
+  const h = Math.floor(s / 3600);
+  const mm = Math.floor((s % 3600) / 60);
   const ss = String(s % 60).padStart(2, "0");
-  return `${hh}:${mm}:${ss}`;
+  return h ? `${h}:${String(mm).padStart(2, "0")}:${ss}` : `${mm}:${ss}`;
 }
 
 /** "01:02:03,500", "01:02:03.500", "02:03.5" or a number of seconds → seconds. */

@@ -1,5 +1,6 @@
 // Typed wrappers for the routes in worker/src/routes/api.ts.
 import type { Artifact, ArtifactKind, FindResult, JobState, Message, ModelsResponse, Note, NotebookSettings, NotebookSummary, ShareableClass, SharedWith, ShareSuggestion, SourceKind, SourceSummary, TextWindow, Thread } from "../../../shared/types";
+import type { TranscribeResult } from "../../../shared/transcribe";
 import { api } from "./client";
 
 export interface Limits {
@@ -69,7 +70,7 @@ export const endpoints = {
   resummarise: (id: string, sid: string) => api.post<{ source: SourceSummary }>(`${nb(id)}/sources/${sid}/resummarise`, {}),
   /** The same delete, sent as the page goes away (it outlives the page; its answer is not read). */
   deleteSourceOnLeave: (id: string, sid: string) => void api.raw("DELETE", `${nb(id)}/sources/${sid}`, { keepalive: true }).catch(() => undefined),
-  sourceText: (id: string, sid: string, query: { around?: number; from?: number; to?: number }) => {
+  sourceText: (id: string, sid: string, query: { around?: number; from?: number; to?: number; at?: number }) => {
     const params = new URLSearchParams();
     for (const [key, value] of Object.entries(query)) if (value !== undefined) params.set(key, String(value));
     return api.get<TextWindow>(`${nb(id)}/sources/${sid}/text?${params.toString()}`);
@@ -89,6 +90,9 @@ export const endpoints = {
     api.post<{ job: JobState; source: SourceSummary }>(`${nb(id)}/jobs/${jobId}/step`, { cursor }, signal ? { signal } : {}),
   ocr: (image: string, languageHint: string | undefined, signal?: AbortSignal) =>
     api.post<{ text: string; truncated: boolean; model: string }>("/ocr", { image, ...(languageHint ? { language_hint: languageHint } : {}) }, signal ? { signal } : {}),
+  /** One part of a recording (16 kHz mono WAV) to timed segments, on the caller's allowance. */
+  transcribe: async (part: Blob, languageHint: string | undefined, signal?: AbortSignal) =>
+    (await (await api.raw("POST", `/transcribe${languageHint ? `?language=${encodeURIComponent(languageHint)}` : ""}`, { body: part, headers: { "content-type": "audio/wav" }, ...(signal ? { signal } : {}) })).json()) as TranscribeResult,
 
   listThreads: (id: string) => api.get<{ threads: Thread[] }>(`${nb(id)}/threads`),
   createThread: (id: string, title?: string) => api.post<{ thread: Thread }>(`${nb(id)}/threads`, title ? { title } : {}),

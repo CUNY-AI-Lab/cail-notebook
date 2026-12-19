@@ -9,6 +9,7 @@ import { readPptx } from "./pptx";
 import { buildPageMap, isScanned } from "./pageMap";
 import { extractPages, openPdf, pageImage } from "./pdf";
 import { parseMediaToolsJson, parseSrt, parseVtt, transcriptToText } from "./transcripts";
+import { AUDIO_ACCEPT, audioKind } from "./audio";
 
 export const LIMITS = {
   pdfBytes: 50 * 1024 * 1024,
@@ -29,9 +30,9 @@ export const MIME = {
   jpeg: "image/jpeg",
 } as const;
 
-export type FileType = "pdf" | "docx" | "pptx" | "image" | "text" | "srt" | "vtt" | "json";
+export type FileType = "pdf" | "docx" | "pptx" | "image" | "text" | "srt" | "vtt" | "json" | "audio";
 
-export const ACCEPT = ".pdf,.docx,.pptx,.jpg,.jpeg,.png,.webp,.txt,.md,.markdown,.srt,.vtt,.json,application/pdf,image/jpeg,image/png,image/webp,text/plain,text/markdown";
+export const ACCEPT = `.pdf,.docx,.pptx,.jpg,.jpeg,.png,.webp,.txt,.md,.markdown,.srt,.vtt,.json,application/pdf,image/jpeg,image/png,image/webp,text/plain,text/markdown,${AUDIO_ACCEPT}`;
 
 /** A legacy PowerPoint file, which cannot be read here. */
 export const isLegacyPpt = (file: { name: string; type: string }) => /\.ppt$/iu.test(file.name) || file.type === "application/vnd.ms-powerpoint";
@@ -46,6 +47,7 @@ export function fileType(file: { name: string; type: string }): FileType | null 
   if (ext === "vtt" || file.type === "text/vtt") return "vtt";
   if (ext === "json" || file.type === "application/json") return "json";
   if (ext === "txt" || ext === "md" || ext === "markdown" || file.type.startsWith("text/")) return "text";
+  if (audioKind(file)) return "audio";
   return null;
 }
 
@@ -76,13 +78,13 @@ export async function fileText(file: Blob): Promise<string> {
   return new TextDecoder().decode(await fileBytes(file));
 }
 
-function checkLength(text: string): void {
+export function checkLength(text: string): void {
   if (!text.trim()) throw new IngestError("This source has no text to read.");
   if (text.length > LIMITS.chars) throw new IngestError("This source is longer than the 1.5 million characters one source can hold. Split it into parts.");
 }
 
 /** A text-like file (TXT/MD, SRT, VTT, Media Tools JSON, DOCX, PPTX) read into a new source. */
-export async function readTextFile(file: File, type: Exclude<FileType, "pdf" | "image">): Promise<{ source: Omit<NewSource, "title" | "language">; original?: { blob: Blob; type: string } }> {
+export async function readTextFile(file: File, type: Exclude<FileType, "pdf" | "image" | "audio">): Promise<{ source: Omit<NewSource, "title" | "language">; original?: { blob: Blob; type: string } }> {
   if (type === "pptx") {
     if (file.size > LIMITS.pptxBytes) throw new IngestError("Slide decks can be up to 50 MB.");
     let slides: Awaited<ReturnType<typeof readPptx>>;

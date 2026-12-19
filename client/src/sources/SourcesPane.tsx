@@ -7,7 +7,7 @@ import { plural } from "../lib/format";
 import { animate, EASE_IN, pulse } from "../lib/motion";
 import { useFlipList } from "../lib/useFlipList";
 import { useNotebook } from "../pages/notebookContext";
-import type { Upload } from "./uploads";
+import { RECORDING_WARNING, type Upload } from "./uploads";
 import { useCommands, useQueryCommands } from "../lib/commands";
 import { FindInSources } from "./FindInSources";
 import { DetailsDialog } from "./DetailsDialog";
@@ -284,7 +284,7 @@ function SourceItem({ source }: { source: SourceSummary }) {
   );
 }
 
-const UPLOAD_LABEL: Record<Upload["state"], string> = { waiting: "Waiting", reading: "Reading", scanned: "Needs a choice", ocr: "Reading scanned pages", saving: "Saving", failed: "Not added" };
+const UPLOAD_LABEL: Record<Upload["state"], string> = { waiting: "Waiting", reading: "Reading", scanned: "Needs a choice", ocr: "Reading scanned pages", transcribing: "Transcribing", saving: "Saving", failed: "Not added" };
 
 function UploadItem({ upload }: { upload: Upload }) {
   const { uploadAction } = useNotebook();
@@ -301,9 +301,18 @@ function UploadItem({ upload }: { upload: Upload }) {
         <span className={`status-pill status-pill-${failed ? "failed" : "indexing"}`}>{UPLOAD_LABEL[upload.state]}</span>
         {upload.detail !== UPLOAD_LABEL[upload.state] ? <span>{upload.detail}</span> : null}
       </p>
-      {upload.progress !== null ? <progress className="source-progress" max={1} value={upload.progress} aria-label={`Reading ${upload.name}`} /> : null}
+      {upload.state === "scanned" && upload.recording ? (
+        <p className="upload-warning">
+          <strong>{RECORDING_WARNING}</strong>
+        </p>
+      ) : null}
+      {upload.progress !== null ? <progress className="source-progress" max={1} value={upload.progress} aria-label={`${upload.state === "transcribing" ? "Transcribing" : "Reading"} ${upload.name}`} /> : null}
       <div className="upload-actions">
-        {upload.state === "scanned" && upload.image ? (
+        {upload.state === "scanned" && upload.recording ? (
+          <button type="button" className="button primary small" onClick={act("read-scanned")}>
+            Transcribe
+          </button>
+        ) : upload.state === "scanned" && upload.image ? (
           <button type="button" className="button primary small" onClick={act("read-scanned")}>
             Read the image
           </button>

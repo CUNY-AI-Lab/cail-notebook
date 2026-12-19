@@ -134,6 +134,7 @@ main:has(> .workspace-page) { display: flex; flex-direction: column; min-height:
 .upload-detail { display: flex; flex-wrap: wrap; gap: var(--s1) var(--s2); align-items: center; padding-left: 26px; font-size: var(--t-sm); }
 .upload-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); padding-left: 26px; }
 .upload-actions:empty { display: none; }
+.upload-warning { margin: 0; padding-left: 26px; font-size: var(--t-sm); color: var(--ink); }
 
 /* Menus ("⋯"): a popover in the top layer that grows from its button */
 .menu { position: fixed; inset: auto; margin: 0; min-width: 200px; padding: var(--s1); border: 0; border-radius: var(--r-md); background: var(--surface-2); color: var(--ink); box-shadow: var(--lift-2); display: grid; gap: 2px; }
