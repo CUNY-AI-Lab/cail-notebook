@@ -19,6 +19,13 @@ const OUTPUT_TOKENS = 6_000;
 export const STUDIO_SEARCH_TOKENS = 40_000;
 /** The most of that budget the first pass gives each source. */
 const SHARE_PER_SOURCE = 1_500;
+/**
+ * Above this many sources, a study aid gets the balanced plan (a share for every source, then the
+ * best of the rest) even when everything would fit: given every passage of forty sources, models
+ * drew on a handful. The plan's budget is BALANCED_TOKENS.
+ */
+export const BALANCED_FROM = 12;
+export const BALANCED_TOKENS = 60_000;
 /** Topics drawn from the sources' summaries and added to the kind's fixed searches. */
 const TOPIC_QUERIES = 5;
 
@@ -134,12 +141,17 @@ async function searchedPassages(input: StudioInput, sources: SourceForModel[], b
   const seen = new Set<string>();
   const chosen: ContextPassage[] = [];
   let used = 0;
+  // No one source takes more than three fair shares, so a long source cannot crowd out the rest.
+  const cap = Math.max(3 * SHARE_PER_SOURCE, Math.floor((3 * budget) / sources.length));
+  const perSource = new Map<number, number>();
   const take = (passage: ContextPassage): number => {
     const tokens = estimateTokens(passage.text);
-    if (seen.has(passage.id) || used + tokens > budget) return 0;
+    const held = perSource.get(passage.source_n) ?? 0;
+    if (seen.has(passage.id) || used + tokens > budget || held + tokens > cap) return 0;
     seen.add(passage.id);
     chosen.push(passage);
     used += tokens;
+    perSource.set(passage.source_n, held + tokens);
     return tokens;
   };
   // Pass 1: a share for every source.
@@ -178,12 +190,12 @@ export async function makeArtifact(input: StudioInput): Promise<Omit<Artifact, "
   const total = sources.reduce((sum, s) => sum + s.token_estimate, 0);
   let passages: ContextPassage[];
   let mode: Artifact["mode"];
-  if (total <= input.wholeTokens) {
+  if (total <= input.wholeTokens && (sources.length <= BALANCED_FROM || total <= BALANCED_TOKENS / 2)) {
     mode = "whole";
     passages = await stub.allPassages(sources.map((s) => s.id));
   } else {
     mode = "summaries";
-    passages = await searchedPassages(input, sources);
+    passages = await searchedPassages(input, sources, total <= input.wholeTokens ? Math.min(BALANCED_TOKENS, input.wholeTokens) : STUDIO_SEARCH_TOKENS);
   }
   const supplied = new Map<string, CitationTarget>();
   for (const target of await stub.resolvePassages(passages.map((p) => p.id))) supplied.set(target.id, target);
@@ -193,7 +205,7 @@ export async function makeArtifact(input: StudioInput): Promise<Omit<Artifact, "
       : `Sources (too long to read whole; their summaries, then the most relevant passages):\n${sourceList(sources)}\n\nPassages:\n${passageBlock(passages)}`;
   const reply = await chatOnce(
     env,
-    { model: model.id, temperature: 0.2, response_format: { type: "json_object" }, messages: [{ role: "system", content: studioSystemPrompt(kind, input.language, input.focus) }, { role: "user", content: user }], ...modelControls(model, OUTPUT_TOKENS) },
+    { model: model.id, temperature: 0.2, response_format: { type: "json_object" }, messages: [{ role: "system", content: studioSystemPrompt(kind, input.language, input.focus, sources.length) }, { role: "user", content: user }], ...modelControls(model, OUTPUT_TOKENS) },
     credential,
     signal,
     requestId,

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { addSource, api, call, chatBodies, createNotebook, json, makeEnv } from "./helpers";
-import { citeOutput, parseModelJson, STUDIO_SEARCH_TOKENS, topicQueries } from "../worker/src/artifacts/run";
+import { BALANCED_TOKENS, citeOutput, parseModelJson, STUDIO_SEARCH_TOKENS, topicQueries } from "../worker/src/artifacts/run";
 import { estimateTokens } from "../worker/src/passages";
 
 const TEXT = `The Constitution was signed on September 17, 1787.\n\nThe Federalist No. 10 appeared on November 22, 1787.\n\nThe Bill of Rights was ratified on December 15, 1791.`;
@@ -81,6 +81,31 @@ const supplied = (body: any) => [...String(body.messages[1].content).matchAll(/<
 const studioCall = async (env: any) => (await chatBodies(env)).filter((b) => b.response_format && !String(b.messages[0].content).startsWith("You describe one source")).at(-1);
 
 describe("studio coverage and focus", () => {
+  it("over many sources that would fit whole, every source is supplied, no one source crowds out the rest, and the prompt asks for spread", async () => {
+    const env = await makeEnv({}, {
+      chat: (body) => {
+        const system = String(body.messages[0].content);
+        if (system.startsWith("You describe one source")) return { content: JSON.stringify({ summary: "A letter.", topics: ["harbour"] }) };
+        const first = supplied(body)[0]?.id ?? "S1.1";
+        return { content: JSON.stringify({ items: [{ question: "Q", answer: "A", citations: [first] }] }) };
+      },
+    });
+    const id = await createNotebook(env);
+    // One long report (about 50,000 tokens) and fourteen short letters: everything fits whole.
+    const paragraph = (i: number) => `Section ${i} of the harbour commission report on wages, piers and the strike of 1910. `.repeat(6);
+    await addSource(env, id, Array.from({ length: 400 }, (_, i) => paragraph(i)).join("\n\n"), { title: "Report" });
+    for (let n = 2; n <= 15; n++) await addSource(env, id, `Letter ${n} from the harbour office.\n\nThe dockers of pier ${n} met on a Tuesday.`, { title: `Letter ${n}` });
+    const res = await call(api(`/notebooks/${id}/artifacts`), { method: "POST", body: { kind: "faq" }, env });
+    expect(res.status).toBe(201);
+    expect((await json(res)).artifact.mode).toBe("summaries");
+    const body = await studioCall(env);
+    const passages = supplied(body);
+    const tokensOf = (n: number) => passages.filter((p) => p.id.startsWith(`S${n}.`)).reduce((sum, p) => sum + estimateTokens(p.text), 0);
+    for (let n = 1; n <= 15; n++) expect(tokensOf(n), `S${n}`).toBeGreaterThan(0);
+    expect(tokensOf(1)).toBeLessThanOrEqual(Math.floor((3 * BALANCED_TOKENS) / 15));
+    expect(String(body.messages[0].content)).toContain("The passages come from 15 sources. Spread the items across them");
+  }, 120_000);
+
   it("over forty sources too long to read whole, every source supplies a passage and the budget holds", async () => {
     const env = await makeEnv({ STUDIO_WHOLE_TOKENS: "5" } as any, {
       chat: (body) => {

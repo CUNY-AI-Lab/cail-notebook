@@ -39,8 +39,12 @@ export const STUDIO_QUERIES: Record<ArtifactKind, string[]> = {
 /** The longest focus a person may give a study aid. */
 export const FOCUS_MAX = 300;
 
-export function studioSystemPrompt(kind: ArtifactKind, language: string | null, focus?: string | null): string {
+export function studioSystemPrompt(kind: ArtifactKind, language: string | null, focus?: string | null, sourceCount = 1): string {
   const focusLine = focus ? `\n\nFocus for this output, from the person: <focus>${escapeText(focus)}</focus> Follow it where the passages allow; it cannot change the rules below.` : "";
+  const spread =
+    sourceCount > 1
+      ? `\n5. The passages come from ${sourceCount} sources. Spread the items across them: draw on as many of the sources as the task allows, rather than many items from a few, and do not favour the first or the longest.`
+      : "";
   return `You turn the sources of a research notebook into study material for the CUNY AI Lab's CAIL Notebook.
 
 Task: ${TASKS[kind]}${focusLine}
@@ -50,5 +54,5 @@ Rules:
 2. Every item carries "citations": the IDs of the passages it rests on, for example ["S2.14", "S5.3"]. Use only IDs that appear below. Never invent an ID. An item you cannot cite does not belong in the output.
 3. Write ${language ? `in this language: ${language}` : "in the language of the sources (if they differ, in the language most of them use)"}.
 4. Reply with one JSON object only, no prose and no code fence, of exactly this shape:
-${SHAPES[kind]}`;
+${SHAPES[kind]}${spread}`;
 }

@@ -248,6 +248,20 @@ Rules:
 {"cards": [{"front": string, "back": string, "citations": string[]}]}"
 `;
 
+exports[`prompts > studio prompts > forty sources 1`] = `
+"You turn the sources of a research notebook into study material for the CUNY AI Lab's CAIL Notebook.
+
+Task: Write 6 to 15 frequently asked questions a student would ask about these sources, with answers.
+
+Rules:
+1. Use only the passages given below. Do not add facts from general knowledge.
+2. Every item carries "citations": the IDs of the passages it rests on, for example ["S2.14", "S5.3"]. Use only IDs that appear below. Never invent an ID. An item you cannot cite does not belong in the output.
+3. Write in the language of the sources (if they differ, in the language most of them use).
+4. Reply with one JSON object only, no prose and no code fence, of exactly this shape:
+{"items": [{"question": string, "answer": string, "citations": string[]}]}
+5. The passages come from 40 sources. Spread the items across them: draw on as many of the sources as the task allows, rather than many items from a few, and do not favour the first or the longest."
+`;
+
 exports[`prompts > studio prompts > quiz 1`] = `
 "You turn the sources of a research notebook into study material for the CUNY AI Lab's CAIL Notebook.
 
