@@ -13,6 +13,22 @@ import { chipsToIds } from "./render";
 import { runTurn } from "./turn";
 import { useStreamBuffer } from "./useStreamBuffer";
 import { useCommands } from "../lib/commands";
+import { ReadAloud } from "../components/ReadAloud";
+import { downloadText, fileSlug } from "../lib/download";
+import { speechText } from "../studio/markdown";
+import { CHIP, NO_SOURCE } from "../../../shared/citations";
+import type { SourceSummary } from "../../../shared/types";
+
+/** What Read aloud says for an answer: its words, without chips, marks or the list of passages. */
+function answerSpeech(message: Message): string {
+  return speechText(message.content.replace(new RegExp(CHIP.source, "gu"), "").split(NO_SOURCE).join(""));
+}
+
+/** An answer is read in the language of its first cited source, else the page's. */
+function answerLang(message: Message, sources: SourceSummary[]): string | null {
+  const first = message.citations[0];
+  return (first && sources.find((s) => s.id === first.source_id)?.language) || null;
+}
 
 const MAX_QUESTION = 8000;
 const STARTERS = ["What are the main arguments?", "Where do these sources disagree?", "What should I read first, and why?"];
@@ -73,6 +89,16 @@ function CopyAnswer({ message }: { message: Message }) {
   );
 }
 
+/** The answer as a Markdown file: the question as a heading, the answer with passage IDs, the passages. */
+function DownloadAnswer({ message, question }: { message: Message; question: string | undefined }) {
+  const title = (question ?? "Answer").replace(/\s+/gu, " ").trim() || "Answer";
+  return (
+    <button type="button" className="text-button" onClick={() => downloadText(`${fileSlug(title)}.md`, "text/markdown", `# ${title}\n\n${answerText(message).trim()}\n`)}>
+      Download
+    </button>
+  );
+}
+
 function Question({ text }: { text: string }) {
   return (
     <li className="message message-user">
@@ -105,6 +131,7 @@ function Answer({
   message?: Message;
   question?: string;
 }) {
+  const { sources } = useNotebook();
   return (
     <li className="message message-assistant" aria-busy={streaming || undefined}>
       <h3 className="sr-only">{streaming ? "Answer, in progress" : "Answer"}</h3>
@@ -126,7 +153,9 @@ function Answer({
           {message.sources_used ? <p className="sources-read">{message.sources_used}</p> : null}
           <div className="answer-actions">
             <CopyAnswer message={message} />
+            <DownloadAnswer message={message} question={question} />
             <SaveToNotes message={message} question={question} />
+            <ReadAloud text={() => answerSpeech(message)} lang={answerLang(message, sources)} what="this answer" />
           </div>
         </div>
       ) : null}

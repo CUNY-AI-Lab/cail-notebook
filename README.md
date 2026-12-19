@@ -18,6 +18,11 @@ It is an unlisted beta for CUNY AI Lab members, behind CUNY Login, at
 - **Studio**: the tiles make a summary, a study guide, an FAQ, a timeline, a quiz, flashcards or
   discussion questions from the ticked sources, with an optional focus ("week 5 readings"). An
   opened study aid says how many of the sources it drew on. Notes sit beside them.
+- **Getting work out**, all in the browser: a study aid downloads as Markdown, flashcards and key
+  terms as CSV, and a quiz as a Brightspace question-library CSV (not yet tried in a real course);
+  answers and notes download as Markdown; a study aid or a note prints alone. Passage IDs in a note
+  (`[S3.41]`) open the reader. **Read aloud** on answers, study aids and notes uses your device's
+  own voice (the Web Speech API); quality varies by browser, and no hosted voice is involved.
 - **Go to… (Ctrl K, or ⌘K on a Mac)** finds a notebook, a source or an action by typing. The same
   button is in the top bar.
 - On a phone the three panes are tabs (Sources, Chat, Studio) that can also be swiped.

@@ -1,3 +1,5 @@
+// Browser-side code below runs in the page; the root tsconfig has no DOM library, so it is typed loosely.
+/* eslint-disable @typescript-eslint/no-explicit-any */
 import { expect, test } from "@playwright/test";
 import { newNotebook, pasteSource, seriousViolations } from "./helpers";
 
@@ -61,4 +63,46 @@ test("flashcards are made, flipped by keyboard and studied one at a time @theme"
   await page.keyboard.press("ArrowRight");
   await expect(study.getByText("Card 2 of 3")).toBeVisible();
   expect(await seriousViolations(page)).toEqual([]);
+});
+
+test("a study aid downloads as Markdown and prints alone; a passage ID in a note opens the reader", async ({ page }) => {
+  await newNotebook(page, `Export ${Date.now()}`);
+  await pasteSource(page);
+  await page.getByRole("button", { name: /^FAQ/u }).click();
+  const card = page.getByRole("list", { name: "Saved study aids" }).getByRole("button", { name: /FAQ/u }).first();
+  await expect(card).toBeVisible({ timeout: 20_000 });
+  await card.click();
+  const doc = page.getByRole("article");
+
+  await doc.getByRole("button", { name: "Download" }).click();
+  const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("menuitem", { name: "Markdown (.md)" }).click()]);
+  expect(download.suggestedFilename()).toBe("faq.md");
+  const text = await (await import("node:fs/promises")).readFile((await download.path())!, "utf8");
+  expect(text).toContain("# FAQ");
+  expect(text).toMatch(/\[S1\.\d+\]/u);
+
+  // Print shows only the study aid (window.print is stubbed so the dialog does not block the test).
+  await page.evaluate(() => {
+    (globalThis as any).print = () => undefined;
+  });
+  await doc.getByRole("button", { name: "Print" }).click();
+  await page.emulateMedia({ media: "print" });
+  await expect(page.locator(".print-sheet")).toBeVisible();
+  await expect(page.locator(".print-sheet")).toContainText("Sources cited");
+  await expect(page.getByRole("region", { name: "Conversation" })).toBeHidden();
+  await page.evaluate(() => (globalThis as any).dispatchEvent(new Event("afterprint")));
+  await page.emulateMedia({ media: "screen" });
+  await expect(page.locator(".print-sheet")).toHaveCount(0);
+  await doc.getByRole("button", { name: "Back to the studio" }).click();
+
+  // A note with a passage ID: the chip opens the reader at that passage.
+  const id = /\[(S1\.\d+)\]/u.exec(text)![1]!;
+  await page.getByRole("tab", { name: /^Notes/u }).click();
+  await page.getByRole("button", { name: "New note" }).click();
+  await page.getByRole("textbox", { name: "Title" }).fill("Reading notes");
+  await page.getByRole("textbox", { name: "Note (Markdown)" }).fill(`Madison on faction [${id}].`);
+  await page.getByRole("button", { name: "Add note" }).click();
+  await page.getByText("Reading notes").click();
+  await page.getByRole("button", { name: new RegExp(`^Open S1, passage ${id.split(".")[1]}: Madison notes`, "u") }).click();
+  await expect(page.getByRole("complementary", { name: "Source reader" }).locator("mark").first()).toBeVisible();
 });

@@ -13,7 +13,13 @@ import { useNarrow } from "../lib/useNarrow";
 import { MEMBER_VISIBILITY, NotesPanel, Visibility } from "../notes/NotesPanel";
 import { useNotebook } from "../pages/notebookContext";
 import { ArtifactBody } from "./ArtifactView";
-import { artifactToMarkdown } from "./markdown";
+import { artifactToMarkdown, artifactToSpeech } from "./markdown";
+import { brightspaceCsv, hasPairs, pairsCsv } from "./csv";
+import { Menu, type MenuItem } from "../components/Menu";
+import { ReadAloud } from "../components/ReadAloud";
+import { downloadText, fileSlug } from "../lib/download";
+import { printItem } from "../lib/print";
+import { renderMarkdown } from "../chat/render";
 import { read } from "./types";
 import { useCommands } from "../lib/commands";
 
@@ -182,6 +188,38 @@ function ArtifactDoc({
       setCopied("Copying was blocked by the browser.");
     }
   };
+  const { sources } = useNotebook();
+  const slug = fileSlug(artifact.title);
+  const downloads: MenuItem[] = [
+    { label: "Markdown (.md)", onSelect: () => downloadText(`${slug}.md`, "text/markdown", artifactToMarkdown(artifact)) },
+    ...(hasPairs(artifact) ? [{ label: artifact.kind === "flashcards" ? "Cards as CSV (.csv)" : "Key terms as CSV (.csv)", onSelect: () => downloadText(`${slug}.csv`, "text/csv", pairsCsv(artifact)) }] : []),
+    ...(artifact.kind === "quiz" ? [{ label: "Brightspace quiz (.csv)", onSelect: () => downloadText(`${slug}-brightspace.csv`, "text/csv", brightspaceCsv(artifact)) }] : []),
+  ];
+  // Read in the language of the first cited source, else the page's.
+  const lang = sources.find((s) => s.id === artifact.citations[0]?.source_id)?.language ?? null;
+  const print = () =>
+    printItem(
+      <article className="print-item">
+        <h1>{artifact.title}</h1>
+        <p className="print-date">
+          {kindOf(artifact.kind).label} · {formatDate(artifact.created_at)}
+        </p>
+        <div className="prose" dangerouslySetInnerHTML={{ __html: renderMarkdown(artifactToMarkdown(artifact, { print: true })) }} />
+        {artifact.citations.length ? (
+          <section>
+            <h2>Sources cited</h2>
+            <ol>
+              {artifact.citations.map((c) => (
+                <li key={c.marker} value={c.marker}>
+                  S{c.source_n} {c.source_title}
+                  {c.page ? `, page ${c.page}` : ""}
+                </li>
+              ))}
+            </ol>
+          </section>
+        ) : null}
+      </article>,
+    );
   const body = (
     <>
       <p className="artifact-mode">
@@ -198,6 +236,11 @@ function ArtifactDoc({
         <button type="button" className="button secondary small" onClick={() => void copy()}>
           Copy as Markdown
         </button>
+        <Menu label="Download" text="Download" items={downloads} />
+        <button type="button" className="button secondary small" onClick={print}>
+          Print
+        </button>
+        <ReadAloud text={() => artifactToSpeech(artifact)} lang={lang} what={artifact.title} />
         {onShare ? (
           <button type="button" className="button secondary small" onClick={() => onShare(!artifact.shared)}>
             {artifact.shared ? "Make private to me" : "Show to everyone in this notebook"}
@@ -212,6 +255,7 @@ function ArtifactDoc({
           {copied}
         </span>
       </div>
+      {artifact.kind === "quiz" ? <p className="help">To use the Brightspace file: in Brightspace, Quizzes → Question Library → Import → Upload a file.</p> : null}
     </>
   );
   if (sheet)

@@ -13,7 +13,8 @@ export interface MenuItem {
 
 const canPopover = () => typeof HTMLElement !== "undefined" && typeof HTMLElement.prototype.showPopover === "function";
 
-export function Menu({ label, items, icon = "⋯", className }: { label: string; items: MenuItem[]; icon?: string; className?: string }) {
+/** `text`: a visible label on a small secondary button instead of the "⋯" icon button. */
+export function Menu({ label, items, icon = "⋯", className, text }: { label: string; items: MenuItem[]; icon?: string; className?: string; text?: string }) {
   const [open, setOpen] = useState<false | "first" | "last">(false);
   const button = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
@@ -109,15 +110,15 @@ export function Menu({ label, items, icon = "⋯", className }: { label: string;
       <button
         ref={button}
         type="button"
-        className={`icon-button menu-button ${className ?? ""}`}
-        aria-label={label}
+        className={text ? `button secondary small menu-text-button ${className ?? ""}` : `icon-button menu-button ${className ?? ""}`}
+        aria-label={text ? undefined : label}
         aria-haspopup="menu"
         aria-expanded={Boolean(open)}
         aria-controls={id}
         onClick={() => (open ? close(false) : setOpen("first"))}
         onKeyDown={onButtonKey}
       >
-        <span aria-hidden="true">{icon}</span>
+        {text ?? <span aria-hidden="true">{icon}</span>}
       </button>
       <div
         ref={menu}

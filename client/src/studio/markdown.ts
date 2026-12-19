@@ -5,9 +5,16 @@ import { orderedEvents, read, type Cites } from "./types";
 
 const LETTERS = ["A", "B", "C", "D"];
 
-export function artifactToMarkdown(artifact: Artifact): string {
+export interface MarkdownOptions {
+  /** For printing: chips as their numbers ("[3]"), no title line, no list of passages (the page adds
+   * one), and a quiz's answers in a key at the end. */
+  print?: boolean;
+}
+
+export function artifactToMarkdown(artifact: Artifact, options: MarkdownOptions = {}): string {
   const byMarker = new Map(artifact.citations.map((c) => [c.marker, c]));
   const refs = (cites: Cites) => {
+    if (options.print) return cites.length ? ` ${cites.map((n) => `[${n}]`).join("")}` : "";
     const ids = cites.map((n) => byMarker.get(n)?.id).filter((id): id is string => Boolean(id));
     return ids.length ? ` ${ids.map((id) => `[${id}]`).join("")}` : "";
   };
@@ -57,8 +64,12 @@ export function artifactToMarkdown(artifact: Artifact): string {
       body.questions.forEach((q, i) => {
         lines.push("", `${i + 1}. ${q.question}`, "");
         q.choices.forEach((choice, c) => lines.push(`   ${LETTERS[c] ?? c + 1}. ${choice}`));
-        lines.push("", `   Answer: ${LETTERS[q.correct_index] ?? "?"}. ${q.explanation}${refs(q.citations)}`);
+        if (!options.print) lines.push("", `   Answer: ${LETTERS[q.correct_index] ?? "?"}. ${q.explanation}${refs(q.citations)}`);
       });
+      if (options.print) {
+        lines.push("", "## Answer key", "");
+        body.questions.forEach((q, i) => lines.push(`${i + 1}. ${LETTERS[q.correct_index] ?? "?"}. ${q.explanation}${refs(q.citations)}`));
+      }
       break;
     }
     case "flashcards": {
@@ -78,9 +89,33 @@ export function artifactToMarkdown(artifact: Artifact): string {
       break;
     }
   }
+  if (options.print) return `${lines.join("\n").replace(/^# .*\n/u, "").trim()}\n`;
   if (artifact.citations.length) {
     lines.push("", "---", "", "Sources cited:", "");
     for (const c of artifact.citations) lines.push(`- [${c.id}] S${c.source_n} ${c.source_title}${c.page ? `, page ${c.page}` : ""}`);
   }
   return `${lines.join("\n").trim()}\n`;
+}
+
+/** What Read aloud says for a study aid: its text without chips; a quiz's questions and choices, not its answers. */
+export function artifactToSpeech(artifact: Artifact): string {
+  if (artifact.kind === "quiz") {
+    return read
+      .quiz(artifact.body)
+      .questions.map((q, i) => [`Question ${i + 1}. ${q.question}`, ...q.choices.map((c, j) => `${LETTERS[j] ?? j + 1}. ${c}`)].join("\n"))
+      .join("\n");
+  }
+  return speechText(artifactToMarkdown(artifact, { print: true }).replace(/ ?\[\d+\]/gu, ""));
+}
+
+/** Markdown as words to be spoken: no markup symbols, no passage IDs. */
+export function speechText(markdown: string): string {
+  return markdown
+    .replace(/ ?\[S\d+\.\d+\]/gu, "")
+    .replace(/\[([^\]]+)\]\((?:[^)]+)\)/gu, "$1")
+    .replace(/^#{1,6}\s+/gmu, "")
+    .replace(/^\s*(?:[-*+]|\d+\.)\s+/gmu, "")
+    .replace(/[*_`>]/gu, "")
+    .replace(/\n{2,}/gu, "\n")
+    .trim();
 }

@@ -556,9 +556,13 @@ describe("sharing", () => {
       expect(screen.getByRole("menuitem", { name: "Remove" })).toBeTruthy();
       await userEvent.keyboard("{Escape}");
       await userEvent.click(screen.getByRole("tab", { name: /Notes/u }));
-      // The owner's note has no actions for a member; their own note can be shown to everyone.
+      // A member can download or print the owner's note, not change it; their own note can be shown to everyone.
       expect(await screen.findByText("Owner's reading list")).toBeTruthy();
-      expect(screen.queryByRole("button", { name: "Actions for note Owner's reading list" })).toBeNull();
+      await userEvent.click(screen.getByRole("button", { name: "Actions for note Owner's reading list" }));
+      expect(screen.getByRole("menuitem", { name: "Download as Markdown" })).toBeTruthy();
+      expect(screen.queryByRole("menuitem", { name: "Edit" })).toBeNull();
+      expect(screen.queryByRole("menuitem", { name: "Remove" })).toBeNull();
+      await userEvent.keyboard("{Escape}");
       await userEvent.click(screen.getByRole("button", { name: "Actions for note My thoughts" }));
       expect(screen.getByRole("menuitem", { name: "Show to everyone in this notebook" })).toBeTruthy();
       expect(screen.getAllByText("Only you").length).toBeGreaterThan(0);

@@ -1,0 +1,52 @@
+import { describe, expect, it } from "vitest";
+import type { Artifact, Citation } from "../../../shared/types";
+import { brightspaceCsv, pairsCsv, plainText } from "./csv";
+import { fileSlug } from "../lib/download";
+
+const cite: Citation = { marker: 1, id: "S2.14", source_id: "s", source_n: 2, source_title: "Federalist 10", page: "12", seq: 14 };
+const artifact = (kind: Artifact["kind"], body: unknown): Artifact => ({ id: "a", kind, title: "T", body, citations: [cite], model: "m", mode: "whole", created_at: 0, mine: true, shared: true });
+
+describe("CSV", () => {
+  it("writes flashcards as front,back with RFC 4180 quoting", () => {
+    const csv = pairsCsv(artifact("flashcards", { cards: [{ front: "Faction, defined", back: 'He said "a number of citizens"\nunited', citations: [1] }, { front: "Città", back: "**Città** è bella", citations: [] }] }));
+    expect(csv).toBe('"Faction, defined","He said ""a number of citizens""\nunited"\r\nCittà,Città è bella\r\n');
+  });
+
+  it("writes a study guide's key terms", () => {
+    expect(pairsCsv(artifact("study_guide", { key_terms: [{ term: "Republic", definition: "Representation", citations: [] }], concepts: [], review_questions: [] }))).toBe("Republic,Representation\r\n");
+  });
+
+  it("writes a quiz for Brightspace: no byte-order mark, CRLF, the correct choice at 100", () => {
+    const csv = brightspaceCsv(
+      artifact("quiz", {
+        questions: [{ question: "What cures *faction*?", choices: ["Removing liberty", "Controlling effects", "A, B", "None"], correct_index: 1, explanation: "Madison prefers **control**.", citations: [1] }],
+      }),
+    );
+    expect(csv.charCodeAt(0)).not.toBe(0xfeff);
+    expect(csv.startsWith("NewQuestion,MC\r\n")).toBe(true);
+    expect(csv.split("\r\n")).toEqual([
+      "NewQuestion,MC",
+      "Title,Q1: What cures faction?",
+      "QuestionText,What cures faction?",
+      "Points,1",
+      "Option,0,Removing liberty",
+      "Option,100,Controlling effects",
+      'Option,0,"A, B"',
+      "Option,0,None",
+      'Feedback,"Madison prefers control. Sources: S2.14 (S2 Federalist 10, page 12)"',
+      "",
+    ]);
+    expect(csv).not.toMatch(/[^\r]\n/u);
+  });
+
+  it("strips Markdown to plain text", () => {
+    expect(plainText("## A [link](https://x.y) and `code` and _it_")).toBe("A link and code and it");
+  });
+
+  it("makes file names from titles", () => {
+    expect(fileSlug("Week 5: Faction & the Republic!")).toBe("week-5-faction-the-republic");
+    expect(fileSlug("Città dell’uomo")).toBe("città-dell-uomo");
+    expect(fileSlug("x".repeat(80))).toHaveLength(60);
+    expect(fileSlug("???")).toBe("notebook");
+  });
+});

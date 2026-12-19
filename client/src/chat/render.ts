@@ -121,8 +121,47 @@ function answerMarkdown(): MarkdownItInstance {
   return md;
 }
 
+interface NoteEnv {
+  /** Source titles by number: an ID becomes a chip only when its source is in the notebook. */
+  sources?: Map<number, string>;
+}
+
+/** "[S3.41]" in a note: a chip that opens the reader at that passage, when S3 exists. */
+function noteCiteRule(state: StateInline, silent: boolean): boolean {
+  const { src, pos } = state;
+  if (src.charCodeAt(pos) !== 0x5b) return false;
+  const match = /^\[S(\d{1,4})\.(\d{1,7})\]/u.exec(src.slice(pos, pos + 16));
+  if (!match?.[1] || !match[2]) return false;
+  const n = Number(match[1]);
+  if (!(state.env as NoteEnv).sources?.has(n)) return false;
+  if (!silent) {
+    const token = state.push("note_chip", "", 0);
+    token.meta = { n, seq: Number(match[2]) };
+  }
+  state.pos += match[0].length;
+  return true;
+}
+
+function noteMarkdown(): MarkdownItInstance {
+  const md = createMarkdown();
+  md.inline.ruler.before("link", "note_chip", noteCiteRule);
+  md.renderer.rules.note_chip = (tokens, idx, _options, env) => {
+    const { n, seq } = tokens[idx]?.meta as { n: number; seq: number };
+    const title = (env as NoteEnv).sources?.get(n) ?? "";
+    const label = escapeHtml(`Open S${n}, passage ${seq}: ${title}`);
+    return `<button type="button" class="chip note-chip" data-source-n="${n}" data-seq="${seq}" aria-label="${label}" title="${label}">S${n}.${seq}</button>`;
+  };
+  return md;
+}
+
 const plain = createMarkdown();
 const answers = answerMarkdown();
+const notes = noteMarkdown();
+
+/** Renders a note: passage IDs of sources in the notebook become chips that open the reader. */
+export function renderNote(text: string, sources: Array<{ n: number; title: string }>): string {
+  return notes.render(text, { sources: new Map(sources.map((s) => [s.n, s.title])) } satisfies NoteEnv);
+}
 
 /** Line ranges [start, end) of the blank-line-separated paragraphs of `content`. */
 export function paragraphLines(content: string): Array<[number, number]> {

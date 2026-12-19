@@ -20,6 +20,7 @@ import { ShareDialog } from "../sharing/ShareDialog";
 import { useNarrow } from "../lib/useNarrow";
 import { SourcesPane } from "../sources/SourcesPane";
 import { StudioPanel } from "../studio/StudioPanel";
+import { PrintHost } from "../lib/print";
 import { DockedReader, ReaderSheet } from "../viewer/SourceViewer";
 import { AddSourceDialog } from "../sources/AddSourceDialog";
 import { UploadQueue, type Upload } from "../sources/uploads";
@@ -714,6 +715,7 @@ export function NotebookView({ id }: { id: string }) {
         {announce}
       </p>
       {viewer && narrow ? <ReaderSheet target={viewer} onClose={() => setViewer(null)} /> : null}
+      <PrintHost />
     </NotebookContext.Provider>
   );
 }

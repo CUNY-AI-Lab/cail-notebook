@@ -590,3 +590,19 @@ p.uncited { box-shadow: inset 2px 0 0 var(--surface-3); padding-left: var(--s2);
 @media (prefers-reduced-motion: reduce) { .tile-skeleton .skeleton { animation: none; } }
 .skeleton-shapes > .skeleton { animation-name: shimmer, rise; animation-duration: 1.4s, var(--d-base); animation-timing-function: linear, var(--ease-out); animation-iteration-count: infinite, 1; }
 @media (prefers-reduced-motion: reduce) { .skeleton-shapes > .skeleton { animation: none; } }
+
+/* ---- Printing one study aid or note (lib/print.tsx) ---- */
+.print-sheet { display: none; }
+@media print {
+  body.printing > :not(.print-sheet) { display: none !important; }
+  body.printing .print-sheet { display: block; color: #000; background: #fff; font-size: 11pt; }
+  .print-item { display: grid; gap: 8pt; }
+  .print-item h1 { font-size: 18pt; line-height: 1.2; }
+  .print-item h2 { font-size: 14pt; margin-top: 8pt; break-after: avoid; }
+  .print-item h3 { font-size: 12pt; break-after: avoid; }
+  .print-item .print-date { color: #333; }
+  .print-item ol, .print-item ul { padding-left: 1.4em; }
+  .print-item li { break-inside: avoid; }
+  .print-item a { color: #000; }
+}
+.note-actions { display: flex; gap: var(--s2); margin-top: var(--s2); }

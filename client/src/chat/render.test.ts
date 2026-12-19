@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Citation } from "../../../shared/types";
 import { chipsToIds, paragraphLines, patchAppend, renderAnswer, renderBlocks, renderMarkdown, splitBlocks } from "./render";
+import { renderNote } from "./render";
 
 const citation = (marker: number, id: string, page: string | null = "7"): Citation => ({ marker, id, source_id: "s", source_n: Number(id.slice(1).split(".")[0]), source_title: "Smith 2019", page, seq: Number(id.split(".")[1]) });
 
@@ -164,5 +165,12 @@ describe("patchAppend", () => {
     patchAppend(el, "<p>Word</p>");
     expect(patchAppend(el, "<p>Other</p>")).toBe("replaced");
     expect(el.textContent).toBe("Other");
+  });
+
+  it("a note's passage ID becomes a chip only when its source is in the notebook", () => {
+    const html = renderNote("See [S2.5] and [S9.1].", [{ n: 2, title: "Federalist <10>" }]);
+    expect(html).toContain('<button type="button" class="chip note-chip" data-source-n="2" data-seq="5" aria-label="Open S2, passage 5: Federalist &lt;10&gt;"');
+    expect(html).toContain("[S9.1]");
+    expect(html.match(/note-chip/gu)).toHaveLength(1);
   });
 });

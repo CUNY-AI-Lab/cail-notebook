@@ -1,8 +1,12 @@
-import { useId, useMemo, useRef, useState, type FormEvent } from "react";
+import { useId, useMemo, useRef, useState, type FormEvent, type MouseEvent } from "react";
 import type { Note } from "../../../shared/types";
 import { messageOf } from "../api/client";
 import { endpoints } from "../api/endpoints";
-import { renderMarkdown } from "../chat/render";
+import { renderMarkdown, renderNote } from "../chat/render";
+import { ReadAloud } from "../components/ReadAloud";
+import { downloadText, fileSlug } from "../lib/download";
+import { printItem } from "../lib/print";
+import { speechText } from "../studio/markdown";
 import { Menu, type MenuItem } from "../components/Menu";
 import { animate, EASE_IN } from "../lib/motion";
 import { useFlipList } from "../lib/useFlipList";
@@ -62,11 +66,26 @@ export function Visibility({ shared }: { shared: boolean }) {
 export const MEMBER_VISIBILITY = "Notes and study aids you make are visible only to you unless you choose to show them.";
 
 function NoteItem({ note }: { note: Note }) {
-  const { notebookId, setNotes, offerUndo, role, shared: sharedNotebook } = useNotebook();
+  const { notebookId, setNotes, offerUndo, role, shared: sharedNotebook, sources, openViewer } = useNotebook();
   const [editing, setEditing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const row = useRef<HTMLLIElement>(null);
-  const html = useMemo(() => renderMarkdown(note.body), [note.body]);
+  const html = useMemo(() => renderNote(note.body, sources), [note.body, sources]);
+  // A passage ID in the note opens the reader at that passage.
+  const onBodyClick = (event: MouseEvent<HTMLDivElement>) => {
+    const chip = (event.target as HTMLElement).closest<HTMLButtonElement>(".note-chip");
+    if (!chip) return;
+    const source = sources.find((s) => s.n === Number(chip.dataset.sourceN));
+    if (source) openViewer({ sourceId: source.id, seq: Number(chip.dataset.seq), opener: chip });
+  };
+  const print = () =>
+    printItem(
+      <article className="print-item">
+        <h1>{note.title}</h1>
+        <p className="print-date">{formatDate(note.updated_at)}</p>
+        <div className="prose" dangerouslySetInnerHTML={{ __html: renderMarkdown(note.body) }} />
+      </article>,
+    );
 
   // Removed at once, with Undo; the delete is sent when the bar goes.
   const remove = () => {
@@ -113,6 +132,8 @@ function NoteItem({ note }: { note: Note }) {
   const items: MenuItem[] = [
     ...(note.mine ? [{ label: "Edit", onSelect: () => setEditing(true) }] : []),
     ...(note.mine && sharedNotebook ? [{ label: note.shared ? "Make private to me" : "Show to everyone in this notebook", onSelect: () => void setShared(!note.shared) }] : []),
+    { label: "Download as Markdown", onSelect: () => downloadText(`${fileSlug(note.title)}.md`, "text/markdown", `# ${note.title}\n\n${note.body.trim()}\n`) },
+    { label: "Print", onSelect: print },
     ...(note.mine || (role === "owner" && note.shared) ? [{ label: "Remove", onSelect: remove, danger: true }] : []),
   ];
 
@@ -147,7 +168,11 @@ function NoteItem({ note }: { note: Note }) {
               {formatDate(note.updated_at)}
             </span>
           </summary>
-          <div className="prose note-body" dangerouslySetInnerHTML={{ __html: html }} />
+          {/* Clicks reach the chips inside; each chip is a real button, so the keyboard works too. */}
+          <div className="prose note-body" onClick={onBodyClick} dangerouslySetInnerHTML={{ __html: html }} />
+          <div className="note-actions">
+            <ReadAloud text={() => speechText(note.body)} what={note.title} />
+          </div>
         </details>
         {items.length ? <Menu label={`Actions for note ${note.title}`} items={items} /> : null}
       </div>
