@@ -4,6 +4,7 @@
 import { CailError, createCailClient, createTopModelPicker, type CailClient, type CailCredential, type CailModelCatalogEntry } from "@cuny-ai-lab/cail-client";
 import type { Env } from "../env";
 import { AppError } from "../errors";
+import { hasToolMarkup, markupToolCalls, withoutToolMarkup } from "./tool-markup";
 
 export const APP = "notebook";
 const CATALOG_CACHE_MS = 10 * 60 * 1000;
@@ -166,11 +167,17 @@ export async function chatOnce(env: Env, payload: Record<string, unknown>, crede
   const data = (await boundedJson(response)) as { choices?: Array<{ finish_reason?: string; message?: { content?: unknown; tool_calls?: unknown } }>; usage?: ModelReply["usage"] } | null;
   const choice = data?.choices?.[0];
   const message = choice?.message ?? {};
-  const content = typeof message.content === "string" ? message.content : "";
-  const calls = (Array.isArray(message.tool_calls) ? message.tool_calls : [])
+  let content = typeof message.content === "string" ? message.content : "";
+  let calls = (Array.isArray(message.tool_calls) ? message.tool_calls : [])
     .filter((call): call is ToolCall => typeof call?.function?.name === "string" && typeof call.function.arguments === "string")
     .slice(0, 8)
     .map((call, at) => ({ id: typeof call.id === "string" && call.id.length <= 120 ? call.id : `call_${at + 1}`, type: "function" as const, function: { name: call.function.name.slice(0, 64), arguments: call.function.arguments.slice(0, 20_000) } }));
+  if (hasToolMarkup(content)) {
+    // A call written as text (DSML) is a call when tools were offered; it is never part of an answer.
+    const offered = Array.isArray(payload.tools) && payload.tool_choice !== "none";
+    if (offered && calls.length === 0) calls = markupToolCalls(content);
+    content = withoutToolMarkup(content);
+  }
   const finish = choice?.finish_reason ?? null;
   if (!content.trim() && calls.length === 0) {
     if (finish === "length") throw new AppError("model_output_limit", "The model ran out of room before it answered. Try a narrower question.", 502);

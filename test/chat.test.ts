@@ -95,6 +95,57 @@ describe("chat", () => {
     expect(evs.some((e) => e.event === "status" && /Searching/u.test(e.data.text))).toBe(true);
   });
 
+  it("retrieval: a tool call written as DSML text is run as a search, never shown as the answer", async () => {
+    const dsml = '\n\n<\uFF5CDSML\uFF5C calls>\n<\uFF5CDSML\uFF5C invoke name="search">\n<\uFF5CDSML\uFF5C parameter name="query" string="true">latent causes</\uFF5CDSML\uFF5C parameter>\n</\uFF5CDSML\uFF5C invoke>\n</\uFF5CDSML\uFF5C calls>';
+    let rounds = 0;
+    const { env, id, thread, ask } = await setup(
+      { chat: (body) => (body.stream ? { chunks: ["Its causes are sown in ", "human nature [S1.3]."] } : ++rounds === 1 ? { content: dsml } : { content: "Sown in human nature [S1.3]." }) },
+      RETRIEVAL,
+    );
+    const evs = await events(await ask("Where do factions come from?"));
+    expect(evs.at(-1)!.event).toBe("done");
+    const text = evs.filter((e) => e.event === "delta").map((e) => e.data.text).join("");
+    expect(text).not.toMatch(/DSML|invoke/u);
+    expect(evs.filter((e) => e.event === "status").some((e) => /Searching/u.test(e.data.text))).toBe(true);
+    // The DSML call became a real search: its query went into the next request as a tool result.
+    const bodies = await answerBodies(env);
+    expect(bodies[1].messages.some((m: any) => m.role === "tool" && m.tool_call_id === "markup_1")).toBe(true);
+    const stored = await json(await call(api(`/notebooks/${id}/threads/${thread.id}/messages`), { env }));
+    expect(stored.messages[1].content).not.toMatch(/DSML/u);
+  });
+
+  it("final answer: DSML instead of an answer is asked again without tools; DSML after prose is dropped", async () => {
+    const dsml = '<\uFF5CDSML\uFF5C calls><\uFF5CDSML\uFF5C invoke name="search"><\uFF5CDSML\uFF5C parameter name="query" string="true">more</\uFF5CDSML\uFF5C parameter></\uFF5CDSML\uFF5C invoke></\uFF5CDSML\uFF5C calls>';
+    const only = await setup(
+      { chat: (body) => (body.stream ? { chunks: ["\n\n<", "\uFF5CDS", dsml.slice(4)] } : body.tools ? { tool_calls: [{ id: `c${body.messages.length}`, name: "search", arguments: JSON.stringify({ query: "causes" }) }] } : { content: "From passion and interest [S1.3]." }) },
+      RETRIEVAL,
+    );
+    const evs = await events(await only.ask("Where do factions come from?"));
+    expect(evs.at(-1)!.event).toBe("done");
+    const text = evs.filter((e) => e.event === "delta").map((e) => e.data.text).join("");
+    expect(text).not.toMatch(/DSML|\uFF5C/u);
+    const retry = (await answerBodies(only.env)).at(-1);
+    expect(retry.tools).toBeUndefined();
+    expect(retry.stream).toBeFalsy();
+    expect(retry.messages.at(-1).content).toContain("You cannot search any more");
+    expect(retry.messages.some((m: any) => m.role === "tool")).toBe(false);
+
+    const tail = await setup({ chat: (body) => (body.stream ? { chunks: ["Sown in human nature [S1.3]. ", dsml] } : { tool_calls: [{ id: `c${body.messages.length}`, name: "search", arguments: JSON.stringify({ query: "causes" }) }] }) }, RETRIEVAL);
+    const out = await events(await tail.ask("Where do factions come from?"));
+    const said = out.filter((e) => e.event === "delta").map((e) => e.data.text).join("");
+    expect(said).toContain("human nature");
+    expect(said).not.toMatch(/DSML/u);
+    expect((await answerBodies(tail.env)).at(-1).stream).toBe(true);
+  });
+
+  it("final answer: nothing but DSML twice is an honest error, not markup", async () => {
+    const dsml = '<\uFF5CDSML\uFF5C calls><\uFF5CDSML\uFF5C invoke name="search"></\uFF5CDSML\uFF5C invoke></\uFF5CDSML\uFF5C calls>';
+    const { ask } = await setup({ chat: (body) => (body.stream ? { chunks: [dsml] } : body.tools ? { tool_calls: [{ id: `c${body.messages.length}`, name: "search", arguments: JSON.stringify({ query: "causes" }) }] } : { content: dsml }) }, RETRIEVAL);
+    const evs = await events(await ask("Where do factions come from?"));
+    expect(evs.at(-1)!.event).toBe("error");
+    expect(JSON.stringify(evs)).not.toMatch(/DSML/u);
+  });
+
   it("retrieval: the question is searched first, so the first model request already holds passages", async () => {
     const { env, ask } = await setup({ chat: (body) => {
       const found = /<passage id="(S1\.\d+)"/u.exec(body.messages.map((m: any) => String(m.content ?? "")).join("\n"))?.[1];

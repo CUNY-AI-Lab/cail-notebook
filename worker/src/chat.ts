@@ -7,6 +7,7 @@ import { chipsToIds, CitationRewriter, type CitationTarget } from "./citations";
 import type { Env } from "./env";
 import { AppError, errorBody, errorShape } from "./errors";
 import { chatOnce, chatStream, modelControls, type CatalogRow, type ToolCall } from "./gateway/client";
+import { MarkupGuard } from "./gateway/tool-markup";
 import { embed } from "./gateway/embeddings";
 import { estimateTokens } from "./passages";
 import { escapeText, outlineBlock, passageBlock, retrievalPrompt, sourceList, TOOLS, wholeContextPrompt, type AnswerStyle } from "./prompts/chat";
@@ -20,6 +21,17 @@ const HISTORY_MESSAGES = 8;
 const EARLIER_PASSAGES = 24;
 const ANSWER_TOKENS = 2_500;
 const MAX_QUESTION_CHARS = 8_000;
+/** Asked once when a model answers the final round with a tool call written as text and nothing else. */
+const ANSWER_NOW = "You cannot search any more. Answer the question now, in prose, from the passages above, citing them by their IDs. If they do not answer it, say so.";
+
+/** The conversation without tool calls, for a final request that offers no tools. */
+function withoutTools(messages: Array<Record<string, unknown>>): Array<Record<string, unknown>> {
+  return messages.map((m) => {
+    if (m.role === "tool") return { role: "user", content: `Search results:\n${String(m.content ?? "")}` };
+    if (m.role === "assistant" && Array.isArray(m.tool_calls)) return { role: "assistant", content: String(m.content || "I searched the sources.") };
+    return m;
+  });
+}
 
 type Stub = ReturnType<typeof notebookStub>;
 
@@ -207,6 +219,7 @@ export async function runTurn(input: TurnInput, send: Send): Promise<TurnOutcome
     }
 
     const rewriter = new CitationRewriter(supplied);
+    const guard = new MarkupGuard();
     let content = "";
     const emit = async (text: string) => {
       if (!text) return;
@@ -223,8 +236,17 @@ export async function runTurn(input: TurnInput, send: Send): Promise<TurnOutcome
       const response = await chatStream(env, finalPayload, credential, signal, requestId, input.threadId);
       let finish: string | null = null;
       for await (const delta of streamDeltas(response, signal)) {
-        if (delta.content) await emit(rewriter.push(delta.content));
+        if (delta.content) await emit(rewriter.push(guard.push(delta.content)));
         if (delta.finish) finish = delta.finish;
+      }
+      await emit(rewriter.push(guard.flush()));
+      if (guard.tripped && !content.trim()) {
+        // It asked for another search instead of answering: ask once more, offering no tools.
+        const retry = await chatOnce(env, { model: model.id, messages: [...withoutTools(finalPayload.messages as Array<Record<string, unknown>>), { role: "user", content: ANSWER_NOW }], ...controls }, credential, signal, requestId, input.threadId);
+        const again = new MarkupGuard();
+        const text = again.push(retry.content) + again.flush();
+        for (let at = 0; at < text.length; at += 60) await emit(rewriter.push(text.slice(at, at + 60)));
+        if (!content.trim()) throw new AppError("invalid_model_response", "The model asked to search again instead of answering. Try again, or choose another model.", 502);
       }
       if (!content.trim() && !rewriter.citations.length && finish === "length") throw new AppError("model_output_limit", "The model ran out of room before it answered. Try a narrower question.", 502);
     }
