@@ -36,7 +36,7 @@ function mockApi(routes: Record<string, (init?: RequestInit) => Response>) {
 
 const base = {
   "GET /notebook/api/quota": () => json({ limit: 10_000_000, estimated_used: 6_580_000, estimated_remaining: 3_420_000, used_percent: 65.8, remaining_percent: 34.2, window_seconds: 30 * 86_400, calculated_at: now }),
-  "GET /notebook/api/models": () => json({ models: [{ id: "m-1", name: "Model One", recommended: true, context_length: 1000 }], default: "m-1" }),
+  "GET /notebook/api/models": () => json({ models: [{ id: "m-1", name: "Model One", recommended: true, context_length: 1000 }, { id: "m-2", name: "Model Two", recommended: false, context_length: 1000 }], default: "m-1" }),
   "GET /notebook/api/notebooks": () => json({ notebooks: [notebook()], limits: { notebooks: 25, sources: 50, retention_days: 400, retention_warn_days: 30, stored_bytes: 0 } }),
 };
 
@@ -103,6 +103,13 @@ describe("shell and notebook list", () => {
     await userEvent.click(keep);
     await waitFor(() => expect(screen.queryByText(/Will be deleted on/u)).toBeNull());
     expect(calls.some((c) => c.method === "POST" && c.url.endsWith("/keep"))).toBe(true);
+  });
+
+  it("with one model offered, names it instead of showing a picker", async () => {
+    mockApi({ ...base, "GET /notebook/api/models": () => json({ models: [{ id: "m-1", name: "Model One", recommended: true, context_length: 1000 }], default: "m-1" }) });
+    render(<App />);
+    expect(await screen.findByText("Model One")).toBeTruthy();
+    expect(screen.queryByRole("combobox", { name: "Model" })).toBeNull();
   });
 
   it("remembers the model choice", async () => {

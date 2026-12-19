@@ -12,7 +12,7 @@ import { eventStream, runTurn, validQuestion } from "../chat";
 import type { Env } from "../env";
 import { AppError, errorShape } from "../errors";
 import { fetchSource } from "../fetch-url";
-import { boundedJson, catalog, chatModels, chatOnce, correlation, firstAvailable, gatewayClient, modelControls, resolveChatModel } from "../gateway/client";
+import { boundedJson, catalog, chatModels, chatOnce, correlation, DEFAULT_VERIFIED_MODELS, firstAvailable, gatewayClient, modelControls, modelList, resolveChatModel } from "../gateway/client";
 import { jsonFormat, SECTION_SUMMARY_SCHEMA, SOURCE_SUMMARY_SCHEMA } from "../gateway/formats";
 import { EMBED_BATCH, embed } from "../gateway/embeddings";
 import { cleanTitle, json, readJson, viaStore, type JsonObject } from "../http";
@@ -274,7 +274,7 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
 
   api.get("/models", async (c) => {
     const { rows } = await catalog(c.env);
-    const models = chatModels(rows).map((row) => ({ id: row.id, name: row.name, recommended: row.recommended, context_length: row.context_length ?? null }));
+    const models = chatModels(rows, modelList(c.env.CHAT_MODELS_VERIFIED, DEFAULT_VERIFIED_MODELS)).map((row) => ({ id: row.id, name: row.name, recommended: row.recommended, context_length: row.context_length ?? null }));
     let fallback: string | null = null;
     try {
       fallback = (await resolveChatModel(c.env, undefined)).id;

@@ -8,12 +8,12 @@ import type { Env } from "./env";
 import { AppError, errorBody, errorShape } from "./errors";
 import { z } from "zod";
 import { readModelJson } from "./artifacts/json";
-import { chatOnce, chatStream, modelControls, type CatalogRow } from "./gateway/client";
+import { chatOnce, chatStream, DEFAULT_REMINDER_MODELS, modelControls, modelList, type CatalogRow } from "./gateway/client";
 import { jsonFormat, PLAN_SCHEMA } from "./gateway/formats";
 import { MarkupGuard } from "./gateway/tool-markup";
 import { embed } from "./gateway/embeddings";
 import { estimateTokens } from "./passages";
-import { escapeText, outlineBlock, passageBlock, PLAN_LIMITS, planPrompt, planRequest, retrievalPrompt, retrievalQuestion, wholeContextPrompt, type AnswerStyle } from "./prompts/chat";
+import { citingReminder, escapeText, outlineBlock, passageBlock, PLAN_LIMITS, planPrompt, planRequest, retrievalPrompt, retrievalQuestion, wholeContextPrompt, type AnswerStyle } from "./prompts/chat";
 import type { ContextPassage, Hit, SourceForModel } from "./store/NotebookStore";
 import type { notebookStub } from "./store/address";
 
@@ -168,13 +168,16 @@ export async function runTurn(input: TurnInput, send: Send): Promise<TurnOutcome
 
     let finalPayload: Record<string, unknown>;
     const controls = modelControls(model, ANSWER_TOKENS);
+    // Empty for the default model, whose request stays byte-for-byte as before.
+    const reminder = citingReminder(model.id, modelList(env.CITING_REMINDER_MODELS, DEFAULT_REMINDER_MODELS));
+    const last = (content: string) => (reminder ? `${content}\n\n${reminder}` : content);
 
     if (totalTokens <= input.wholeContextTokens) {
       outcome.whole = true;
       await send("status", { text: sources.length === 1 ? "Reading the source" : `Reading ${sources.length} sources` });
       const passages: ContextPassage[] = await stub.allPassages(sources.map((s: SourceForModel) => s.id));
       await register(passages);
-      finalPayload = { model: model.id, messages: [{ role: "system", content: wholeContextPrompt(sources, passages, input.style) }, ...historyMessages, { role: "user", content: input.content }], ...controls };
+      finalPayload = { model: model.id, messages: [{ role: "system", content: wholeContextPrompt(sources, passages, input.style) }, ...historyMessages, { role: "user", content: last(input.content) }], ...controls };
     } else {
       // A follow-up often builds on passages cited before. They go back in with their text, and count
       // as supplied this turn, so the model can cite them again without a fresh search.
@@ -186,7 +189,7 @@ export async function runTurn(input: TurnInput, send: Send): Promise<TurnOutcome
       // The answer request offers no tools and holds no tool messages: the passages arrive with the question.
       finalPayload = {
         model: model.id,
-        messages: [{ role: "system", content: retrievalPrompt(sources, earlier, input.style) }, ...historyMessages, { role: "user", content: retrievalQuestion(found.block, input.content) }],
+        messages: [{ role: "system", content: retrievalPrompt(sources, earlier, input.style) }, ...historyMessages, { role: "user", content: last(retrievalQuestion(found.block, input.content)) }],
         ...controls,
       };
     }

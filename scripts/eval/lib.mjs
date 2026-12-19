@@ -340,17 +340,25 @@ export function report(r) {
     lines.push(`## Chat, \`${model}\``, "", "| Gate | Value |", "|---|---|");
     const n = m.counts ?? {};
     const answered = m.answers - m.turn_failures;
-    lines.push(`| Answered turns (≥200) | ${gate(answered, (v) => v >= 200, (v) => `${v} of ${m.answers}`)} |`);
-    lines.push(`| Markup leaks (0) | ${gate(m.markup_leaks, (v) => v === 0, String)} |`);
-    lines.push(`| Answered and cited (≥95%) | ${gate(m.answered_and_cited, (v) => v >= 0.95, pct)}${interval(n.answered_and_cited)} |`);
-    lines.push(`| Key-passage recall (≥90%) | ${gate(m.key_passage_recall, (v) => v >= 0.9, pct)}${interval(n.key_passage_recall)} |`);
-    lines.push(`| Citation precision (≥90%), full or partial support | ${gate(m.citation_precision, (v) => v >= 0.9, pct)}${interval(n.citation_precision)} of ${m.citations}; full support only: ${pct(m.citation_precision_strict)}; ALCE (full, or partial in a supported sentence): ${pct(m.citation_precision_alce)} |`);
-    lines.push(`| Citation recall (≥90%) | ${gate(m.citation_recall, (v) => v >= 0.9, pct)}${interval(n.citation_recall)} of ${m.factual_sentences} sentences |`);
-    lines.push(`| Faithfulness (≥0.92) | ${gate(m.faithfulness, (v) => v >= 0.92, (v) => v.toFixed(3))}${interval(n.faithfulness)} |`);
-    lines.push(`| Unanswerable with [no-source] (≥90%) | ${gate(m.unanswerable_handled, (v) => v >= 0.9, pct)}${interval(n.unanswerable_handled)} (uncited: ${pct(m.unanswerable_uncited)}) |`);
-    lines.push(`| Wrong [no-source] on answerable (≤5%) | ${gate(m.wrong_no_source, (v) => v <= 0.05, pct)}${interval(n.wrong_no_source)} |`);
-    lines.push(`| Invented IDs reaching the page (0) | ${gate(m.invented_ids, (v) => v === 0, String)} |`);
-    lines.push(`| Turn failures (≤1 in 200) | ${gate(m.turn_failures, (v) => v / Math.max(1, m.answers) <= 0.005, (v) => `${v}/${m.answers}`)} |`);
+    // A model that passes every chat gate of this run gets the machine-readable line that
+    // scripts/verify-release.mjs looks for before CHAT_MODELS_VERIFIED may list it.
+    let failed = false;
+    const g = (value, test, text) => {
+      if (value === null || value === undefined || !test(value)) failed = true;
+      return gate(value, test, text);
+    };
+    lines.push(`| Answered turns (≥200) | ${g(answered, (v) => v >= 200, (v) => `${v} of ${m.answers}`)} |`);
+    lines.push(`| Markup leaks (0) | ${g(m.markup_leaks, (v) => v === 0, String)} |`);
+    lines.push(`| Answered and cited (≥95%) | ${g(m.answered_and_cited, (v) => v >= 0.95, pct)}${interval(n.answered_and_cited)} |`);
+    lines.push(`| Key-passage recall (≥90%) | ${g(m.key_passage_recall, (v) => v >= 0.9, pct)}${interval(n.key_passage_recall)} |`);
+    lines.push(`| Citation precision (≥90%), full or partial support | ${g(m.citation_precision, (v) => v >= 0.9, pct)}${interval(n.citation_precision)} of ${m.citations}; full support only: ${pct(m.citation_precision_strict)}; ALCE (full, or partial in a supported sentence): ${pct(m.citation_precision_alce)} |`);
+    lines.push(`| Citation recall (≥90%) | ${g(m.citation_recall, (v) => v >= 0.9, pct)}${interval(n.citation_recall)} of ${m.factual_sentences} sentences |`);
+    lines.push(`| Faithfulness (≥0.92) | ${g(m.faithfulness, (v) => v >= 0.92, (v) => v.toFixed(3))}${interval(n.faithfulness)} |`);
+    lines.push(`| Unanswerable with [no-source] (≥90%) | ${g(m.unanswerable_handled, (v) => v >= 0.9, pct)}${interval(n.unanswerable_handled)} (uncited: ${pct(m.unanswerable_uncited)}) |`);
+    lines.push(`| Wrong [no-source] on answerable (≤5%) | ${g(m.wrong_no_source, (v) => v <= 0.05, pct)}${interval(n.wrong_no_source)} |`);
+    lines.push(`| Invented IDs reaching the page (0) | ${g(m.invented_ids, (v) => v === 0, String)} |`);
+    lines.push(`| Turn failures (≤1 in 200) | ${g(m.turn_failures, (v) => v / Math.max(1, m.answers) <= 0.005, (v) => `${v}/${m.answers}`)} |`);
+    if (!failed) lines.push("", `<!-- verified-models: ${model}@${new Date().toISOString().slice(0, 10)} -->`);
     lines.push("", "| Set | Answers | Cited | Key recall | Precision | Recall | Faithful | Unanswerable | Whole |", "|---|---|---|---|---|---|---|---|---|");
     for (const [set, s] of Object.entries(chat.metrics)) if (!["all"].includes(set)) lines.push(`| ${set === "v1" ? "v1 subset (release 2026-12-19's questions)" : set} | ${s.answers} | ${pct(s.answered_and_cited)} | ${pct(s.key_passage_recall)} | ${pct(s.citation_precision)} | ${pct(s.citation_recall)} | ${pct(s.faithfulness)} | ${pct(s.unanswerable_handled)} | ${s.whole_answers} |`);
     if (chat.sets) {

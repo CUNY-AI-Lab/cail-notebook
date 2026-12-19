@@ -2,7 +2,9 @@
 import { describe, expect, it } from "vitest";
 import raw from "../wrangler.jsonc?raw";
 // @ts-expect-error -- plain ESM script without types
-import { verifyConfig, verifyDeployed } from "../scripts/verify-release.mjs";
+import { verifyConfig, verifyDeployed, verifyModels } from "../scripts/verify-release.mjs";
+
+const RELEASES = Object.entries(import.meta.glob("../docs/eval/release-*.md", { query: "?raw", import: "default", eager: true }) as Record<string, string>).map(([path, text]) => ({ name: path.split("/").at(-1)!, text }));
 
 const mutate = (from: string, to: string) => {
   expect(raw).toContain(from);
@@ -12,6 +14,17 @@ const mutate = (from: string, to: string) => {
 describe("release check", () => {
   it("passes the committed config", () => {
     expect(verifyConfig(raw)).toEqual([]);
+    expect(verifyModels(raw, RELEASES)).toEqual([]);
+  });
+
+  it("fails a verified model with no passing chat table in the newest release report", () => {
+    const two = mutate('"CHAT_MODELS_VERIFIED": "deepseek-v4.1-flash-1214"', '"CHAT_MODELS_VERIFIED": "deepseek-v4.1-flash-1214,gpt-oss-120b"');
+    const older = { name: "release-2026-01-01.md", text: "<!-- verified-models: deepseek-v4.1-flash-1214@2026-01-01, gpt-oss-120b@2026-01-01 -->" };
+    const newer = { name: "release-2026-02-01.md", text: "## Chat\n<!-- verified-models: deepseek-v4.1-flash-1214@2026-02-01 -->" };
+    expect(verifyModels(two, [older, newer])).toEqual(["gpt-oss-120b is in CHAT_MODELS_VERIFIED but has no passing chat table (verified-models line) in release-2026-02-01.md"]);
+    expect(verifyModels(two, [older])).toEqual([]);
+    expect(verifyModels(raw, [])).not.toEqual([]);
+    expect(verifyModels(mutate('"CHAT_MODELS_VERIFIED": "deepseek-v4.1-flash-1214"', '"CHAT_MODELS_VERIFIED": ""'), [newer])).not.toEqual([]);
   });
 
   it("fails each unsafe change", () => {

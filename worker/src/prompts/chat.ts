@@ -159,3 +159,12 @@ export function outlineBlock(n: number, sections: Array<{ idx: number; title: st
     ...sections.map((s) => `S${n} §${s.idx + 1} "${escapeText(s.title)}" (passages ${s.from_seq}–${s.to_seq})${s.summary ? `: ${escapeText(s.summary)}` : ""}`),
   ].join("\n");
 }
+
+/** BUILD-PLAN-5 phase 3: one wording, tried once on gpt-oss-120b; the default model never sees it. */
+export const CITING_REMINDER =
+  "Reminder: end each sentence and each list item that states something from the sources with its own passage ID. A citation at the end of a paragraph does not cover the sentences before it.";
+
+/** The reminder that ends the last user message for a model on CITING_REMINDER_MODELS; for any other model, nothing. */
+export function citingReminder(model: string, listed: string[]): string {
+  return listed.includes(model) ? CITING_REMINDER : "";
+}

@@ -67,6 +67,26 @@ describe("gateway binding and readiness", () => {
   });
 });
 
+describe("only verified models are offered", () => {
+  it("/api/models lists only verified IDs the catalog offers, by default the DeepSeek model alone", async () => {
+    const ids = async (env: Awaited<ReturnType<typeof makeEnv>>) => (await json(await call(api("/models"), { env }))).models.map((m: { id: string }) => m.id);
+    expect(await ids(await makeEnv())).toEqual(["deepseek-v4.1-flash-1214"]);
+    expect(await ids(await makeEnv({ CHAT_MODELS_VERIFIED: "glm-5.3, deepseek-v4.1-flash-1214,retired-model" }))).toEqual(["glm-5.3", "deepseek-v4.1-flash-1214"]);
+  });
+
+  it("with no verified model active, the Gateway's top pick answers and the event is logged without content", async () => {
+    const lines: string[] = [];
+    for (const level of ["log", "info", "warn", "error", "debug"] as const) vi.spyOn(console, level).mockImplementation((...args: unknown[]) => void lines.push(args.map((a) => (typeof a === "string" ? a : JSON.stringify(a))).join(" ")));
+    const env = await makeEnv({ CHAT_MODELS_VERIFIED: "retired-model" });
+    const body = await json(await call(api("/models"), { env }));
+    expect(body.models).toEqual([]);
+    expect(body.default).toBe("deepseek-v4.1-flash-1214");
+    const logged = lines.join("\n");
+    expect(logged).toMatch(/notebook\.model\.unverified_default/u);
+    expect(logged).not.toContain("retired-model");
+  });
+});
+
 describe("the reply format follows the catalog row", () => {
   it("jsonFormat: the schema for a model that offers structured output, JSON mode otherwise", () => {
     expect(jsonFormat({ capabilities: ["text-generation", "structured-output"] }, "plan", PLAN_SCHEMA)).toEqual({ type: "json_schema", json_schema: { name: "plan", strict: false, schema: PLAN_SCHEMA } });
@@ -81,7 +101,7 @@ describe("the reply format follows the catalog row", () => {
     // The catalog's default stays JSON mode; a second model offers structured output.
     const structured = { ...CATALOG.data.find((r) => r.id === "deepseek-v4.1-flash-1214")!, id: "gpt-oss-120b", recommended: false, tier: "advanced", capabilities: ["text-generation", "function-calling", "structured-output"] };
     const catalog = { ...CATALOG, data: [...CATALOG.data, structured] };
-    const env = await makeEnv({}, {
+    const env = await makeEnv({ CHAT_MODELS_VERIFIED: "deepseek-v4.1-flash-1214,gpt-oss-120b" }, {
       catalog: () => Response.json(catalog),
       chat: (body) => {
         const system = String(body.messages[0].content);

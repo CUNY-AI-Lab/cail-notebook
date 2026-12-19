@@ -12,7 +12,7 @@
 .quota-chip { font-size: var(--t-sm); color: var(--ink-2); border-radius: var(--r-pill); padding: 0 var(--s3); line-height: var(--control-h-sm); white-space: nowrap; }
 .quota-chip.quota-low { background: var(--warn-soft); color: var(--warn-ink); }
 .model-picker { display: flex; align-items: center; gap: var(--s2); }
-.model-picker label { color: var(--ink-2); }
+.model-picker label, .model-picker > span:first-child { color: var(--ink-2); }
 .model-picker select { min-height: var(--control-h-sm); font-size: var(--t-sm); max-width: 16rem; field-sizing: content; background-color: var(--field-bg); }
 .model-toggle {
   display: inline-flex; align-items: center; gap: var(--s1); min-height: var(--control-h-sm); padding: 0 var(--s2) 0 var(--s3);

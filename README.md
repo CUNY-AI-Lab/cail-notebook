@@ -64,7 +64,9 @@ source or a note takes it off the screen at once with Undo for a few seconds; th
 when the Undo bar goes (or, with `keepalive`, when the page is closed).
 
 Questions and passages are sent through the CUNY AI Lab Gateway to the model the person picks; the
-person's own Gateway allowance pays for every call. Operational logs carry request IDs, route
+person's own Gateway allowance pays for every call. Only models that passed every chat gate of a
+release run can be picked (`CHAT_MODELS_VERIFIED`, checked against the newest
+`docs/eval/release-*.md` by `scripts/verify-release.mjs`); with one, the header names it. Operational logs carry request IDs, route
 templates, status codes, durations and counts only: never a question, a title, source text, a web
 address or the person's identity.
 

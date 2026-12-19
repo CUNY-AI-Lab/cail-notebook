@@ -18,6 +18,10 @@ export interface Env {
   CAIL_LOG_ENV?: string;
   EMBEDDING_MODEL?: string;
   OCR_MODELS?: string;
+  /** Chat models a person may pick: those that passed every chat gate of a release run (comma list; default the DeepSeek model). */
+  CHAT_MODELS_VERIFIED?: string;
+  /** Chat models whose last user message ends with the citing reminder (comma list; default gpt-oss-120b). */
+  CITING_REMINDER_MODELS?: string;
   /** Speech-to-text models to try, in order (default whisper-large-v3-turbo). */
   TRANSCRIBE_MODELS?: string;
   MAX_NOTEBOOKS?: string;

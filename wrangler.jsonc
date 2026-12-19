@@ -51,6 +51,10 @@
     "CAIL_LOG_ENV": "production",
     "EMBEDDING_MODEL": "bge-m3",
     "OCR_MODELS": "qwen3-vl-235b-a22b-instruct,gemma-4-26b-a4b-it",
+    // Chat models a person may pick: each must have passed every chat gate in the newest
+    // docs/eval/release-*.md (scripts/verify-release.mjs checks its verified-models line).
+    "CHAT_MODELS_VERIFIED": "deepseek-v4.1-flash-1214",
+    "CITING_REMINDER_MODELS": "gpt-oss-120b",
     // Limits (worker/src/limits.ts builds the same values in as defaults).
     "MAX_NOTEBOOKS": "25",
     "MAX_SOURCES": "50",

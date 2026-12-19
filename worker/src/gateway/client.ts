@@ -4,6 +4,7 @@
 import { CailError, createCailClient, createTopModelPicker, type CailClient, type CailCredential, type CailModelCatalogEntry } from "@cuny-ai-lab/cail-client";
 import type { Env } from "../env";
 import { AppError } from "../errors";
+import { logger } from "../logging";
 import { hasToolMarkup, markupToolCalls, withoutToolMarkup } from "./tool-markup";
 
 export const APP = "notebook";
@@ -71,29 +72,42 @@ export async function catalog(env: Env): Promise<{ rows: Map<string, CatalogRow>
   return { rows: current.rows, read: current.read };
 }
 
+export const DEFAULT_VERIFIED_MODELS = "deepseek-v4.1-flash-1214";
+export const DEFAULT_REMINDER_MODELS = "gpt-oss-120b";
+
+/** A comma list of model IDs from a variable, or from its default when unset. */
+export function modelList(value: string | undefined, fallback: string): string[] {
+  return (value ?? fallback).split(",").map((id) => id.trim()).filter(Boolean);
+}
+
 /**
- * Catalog rows a person may pick for chat: active text-generation models. Retrieval is run in code
- * (BUILD-PLAN-4 phase 1), so a model need not offer function calling.
+ * Catalog rows a person may pick for chat: active text-generation models that are on the verified
+ * list (CHAT_MODELS_VERIFIED), in the list's order. Retrieval is run in code (BUILD-PLAN-4 phase 1),
+ * so a model need not offer function calling.
  */
-export function chatModels(rows: Map<string, CatalogRow>): CatalogRow[] {
-  return [...rows.values()]
-    .filter((row) => row.status === "active" && row.capabilities.includes("text-generation"))
-    .sort((a, b) => Number(b.recommended) - Number(a.recommended) || a.order - b.order);
+export function chatModels(rows: Map<string, CatalogRow>, verified: string[]): CatalogRow[] {
+  return verified.map((id) => rows.get(id)).filter((row): row is CatalogRow => Boolean(row && row.status === "active" && row.capabilities.includes("text-generation")));
 }
 
 // Module scope, as cail-client asks: remembers the Gateway's top pick for five minutes.
 const topModel = createTopModelPicker(["text-generation"]);
 
-/** The person's choice if the catalog offers it for chat, else the Gateway's top pick. */
+/**
+ * The person's choice if it is verified and the catalog offers it; else the Gateway's top pick if
+ * verified; else the first verified model. If no verified model is active (retired or renamed),
+ * the top pick answers so chat never goes dark, and `notebook.model.unverified_default` is logged.
+ */
 export async function resolveChatModel(env: Env, requested: string | undefined): Promise<CatalogRow> {
   const { rows } = await catalog(env);
-  if (requested) {
-    const row = rows.get(requested);
-    if (row && chatModels(rows).includes(row)) return row;
-  }
+  const offered = chatModels(rows, modelList(env.CHAT_MODELS_VERIFIED, DEFAULT_VERIFIED_MODELS));
+  const chosen = requested ? offered.find((row) => row.id === requested) : undefined;
+  if (chosen) return chosen;
   const picked = await topModel(gatewayClient(env));
+  const top = offered.find((row) => row.id === picked?.id) ?? offered[0];
+  if (top) return top;
   const row = picked ? (rows.get(picked.id) ?? picked) : undefined;
   if (!row) throw new AppError("model_unavailable", "No model is available right now. Try again in a few minutes.", 503, false);
+  logger(env).emit("notebook.model.unverified_default", { error_type: "no_verified_model" });
   return row;
 }
 

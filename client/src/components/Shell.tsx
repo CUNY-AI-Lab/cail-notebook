@@ -26,6 +26,14 @@ export function QuotaChip({ quota, failed }: { quota: QuotaSnapshot | null; fail
 export function ModelPicker() {
   const { model, models, setModel } = useApp();
   const id = useId();
+  // Only models that passed the release measures are offered; with one there is nothing to pick.
+  const only = models.length === 1 ? models[0] : undefined;
+  if (only)
+    return (
+      <p className="model-picker">
+        <span>Model</span> <span className="model-name">{only.name}</span>
+      </p>
+    );
   return (
     <div className="model-picker">
       <label htmlFor={id}>Model</label>

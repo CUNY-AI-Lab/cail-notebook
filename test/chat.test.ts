@@ -274,7 +274,7 @@ describe("chat", () => {
     const catalog = structuredClone(CATALOG) as any;
     const gemma = catalog.data.find((r: any) => r.id === "gemma-4-26b-a4b-it");
     gemma.capabilities = ["text-generation"];
-    const { env, ask } = await setup({ catalog: () => Response.json(catalog), chat: (body) => (isPlan(body) ? { content: '{"enough": true}' } : { chunks: ["Passion [S1.1]."] }) }, RETRIEVAL);
+    const { env, ask } = await setup({ catalog: () => Response.json(catalog), chat: (body) => (isPlan(body) ? { content: '{"enough": true}' } : { chunks: ["Passion [S1.1]."] }) }, { ...RETRIEVAL, CHAT_MODELS_VERIFIED: "gemma-4-26b-a4b-it" });
     await (await ask("Q?", { model: "gemma-4-26b-a4b-it" })).text();
     expect((await answerBodies(env))[0].model).toBe("gemma-4-26b-a4b-it");
   });
@@ -293,13 +293,37 @@ describe("chat", () => {
     expect(evs.at(-1)).toMatchObject({ event: "error", data: { error: { code: "no_sources" } } });
   });
 
-  it("a person's own model choice is used when the catalog offers it", async () => {
-    const { env, ask } = await setup({ chat: () => ({ content: "Answer [S1.1]." }) });
+  it("a person's own model choice is used when it is verified and the catalog offers it", async () => {
+    const { env, ask } = await setup({ chat: () => ({ content: "Answer [S1.1]." }) }, { CHAT_MODELS_VERIFIED: "deepseek-v4.1-flash-1214,glm-5.3,bge-m3" });
     await (await ask("Q?", { model: "glm-5.3" })).text();
     await (await ask("Q?", { model: "bge-m3" })).text();
     const bodies = await answerBodies(env);
     expect(bodies[0].model).toBe("glm-5.3");
     expect(bodies[1].model).toBe("deepseek-v4.1-flash-1214");
+  });
+
+  it("a model not on the verified list is answered by the default", async () => {
+    const { env, id, ask } = await setup({ chat: () => ({ content: "Answer [S1.1]." }) });
+    await (await ask("Q?", { model: "glm-5.3" })).text();
+    expect((await answerBodies(env))[0].model).toBe("deepseek-v4.1-flash-1214");
+    // Alice's notebook limit is shared across this file.
+    expect((await call(api(`/notebooks/${id}`), { method: "DELETE", env })).ok).toBe(true);
+  });
+
+  it("the citing reminder ends the last user message, once, for a listed model only", async () => {
+    const reminder = /Reminder: end each sentence and each list item that states something from the sources with its own passage ID\. A citation at the end of a paragraph does not cover the sentences before it\.$/u;
+    for (const extra of [{}, RETRIEVAL]) {
+      const { env, id, ask } = await setup({ chat: (body) => (isPlan(body) ? { content: '{"enough": true}' } : { content: "Answer [S1.1]." }) }, { ...extra, CHAT_MODELS_VERIFIED: "deepseek-v4.1-flash-1214,glm-5.3", CITING_REMINDER_MODELS: "glm-5.3" });
+      await (await ask("Q?", { model: "glm-5.3" })).text();
+      await (await ask("Q?")).text();
+      const [listed, plain] = await answerBodies(env);
+      const users = (body: any) => body.messages.filter((m: any) => m.role === "user").map((m: any) => String(m.content));
+      expect(users(listed!).at(-1)).toMatch(reminder);
+      expect(users(listed!).join("\n").match(/Reminder: end each sentence/gu)).toHaveLength(1);
+      expect(String(listed!.messages[0].content)).not.toMatch(/Reminder: end each sentence/u);
+      expect(users(plain!).join("\n")).not.toMatch(/Reminder: end each sentence/u);
+      expect((await call(api(`/notebooks/${id}`), { method: "DELETE", env })).ok).toBe(true);
+    }
   });
 
   it("cancelling the request aborts the Gateway call", async () => {

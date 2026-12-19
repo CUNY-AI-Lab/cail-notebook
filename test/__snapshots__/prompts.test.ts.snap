@@ -413,3 +413,5 @@ Rules:
 6. Reply with one JSON object only, no prose and no code fence, of exactly this shape:
 {"questions": [{"question": string, "choices": [string, string, string, string], "correct_index": 0-3, "explanation": string, "citations": string[], "quote": string}]}"
 `;
+
+exports[`prompts > the citing reminder is for listed models only; the default model's prompts above are unchanged > citing reminder 1`] = `"Reminder: end each sentence and each list item that states something from the sources with its own passage ID. A citation at the end of a paragraph does not cover the sentences before it."`;

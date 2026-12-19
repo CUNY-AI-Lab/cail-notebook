@@ -6,7 +6,8 @@
 // and does not claim the Doorway binding was exercised: runtime and member acceptance are separate.
 // Run directly, it checks ./wrangler.jsonc (or the path given); with --deployed it then reads back.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const WORKER = "cail-notebook";
@@ -76,6 +77,28 @@ export function verifyConfig(text) {
   return problems;
 }
 
+/**
+ * Every ID in CHAT_MODELS_VERIFIED must appear in the newest docs/eval/release-*.md on a
+ * `<!-- verified-models: id@date -->` line, which the eval harness writes only for a model that
+ * passed every chat gate of the run (BUILD-PLAN-5 phase 3). `releases` is [{ name, text }].
+ */
+export function verifyModels(text, releases) {
+  let vars;
+  try {
+    vars = parseJsonc(text).vars ?? {};
+  } catch (error) {
+    return [`wrangler.jsonc does not parse: ${error.message}`];
+  }
+  const ids = String(vars.CHAT_MODELS_VERIFIED ?? "").split(",").map((id) => id.trim()).filter(Boolean);
+  if (!ids.length) return ["CHAT_MODELS_VERIFIED must list at least one model"];
+  const newest = [...releases].filter((r) => /^release-\d{4}-\d{2}-\d{2}[\w-]*\.md$/u.test(r.name)).sort((a, b) => b.name.localeCompare(a.name))[0];
+  if (!newest) return ["no docs/eval/release-*.md to verify CHAT_MODELS_VERIFIED against"];
+  const listed = new Set(
+    [...newest.text.matchAll(/<!--\s*verified-models:\s*([^>]*?)\s*-->/gu)].flatMap((m) => m[1].split(/[\s,]+/u)).map((entry) => entry.split("@")[0]).filter(Boolean),
+  );
+  return ids.filter((id) => !listed.has(id)).map((id) => `${id} is in CHAT_MODELS_VERIFIED but has no passing chat table (verified-models line) in ${newest.name}`);
+}
+
 export async function verifyDeployed({ account, token, sha, fetchImpl = fetch }) {
   assert(account && token && /^[0-9a-f]{40}$/.test(sha || ""), "Release verification environment is incomplete");
   const base = `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(account)}/workers/scripts/${WORKER}`;
@@ -117,7 +140,10 @@ export async function verifyDeployed({ account, token, sha, fetchImpl = fetch })
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   const deployed = process.argv.includes("--deployed");
   const path = process.argv.slice(2).find((argument) => argument !== "--deployed") ?? "wrangler.jsonc";
-  const problems = verifyConfig(readFileSync(path, "utf8"));
+  const text = readFileSync(path, "utf8");
+  const evalDir = join(dirname(path), "docs", "eval");
+  const releases = readdirSync(evalDir).filter((name) => name.startsWith("release-")).map((name) => ({ name, text: readFileSync(join(evalDir, name), "utf8") }));
+  const problems = [...verifyConfig(text), ...verifyModels(text, releases)];
   for (const problem of problems) console.error(problem);
   if (problems.length) process.exit(1);
   console.log(`${path} passes the release check.`);
