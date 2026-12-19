@@ -100,7 +100,7 @@ export const endpoints = {
   deleteNoteOnLeave: (id: string, nid: string) => void api.raw("DELETE", `${nb(id)}/notes/${nid}`, { keepalive: true }).catch(() => undefined),
 
   listArtifacts: (id: string) => api.get<{ artifacts: Artifact[] }>(`${nb(id)}/artifacts`),
-  createArtifact: (id: string, body: { kind: ArtifactKind; model?: string; language?: string; sourceIds?: string[] }, signal: AbortSignal) =>
+  createArtifact: (id: string, body: { kind: ArtifactKind; model?: string; language?: string; focus?: string; sourceIds?: string[] }, signal: AbortSignal) =>
     api.post<{ artifact: Artifact }>(`${nb(id)}/artifacts`, body, { signal }),
   shareArtifact: (id: string, aid: string, shared: boolean) => api.patch<{ artifact: Artifact }>(`${nb(id)}/artifacts/${aid}`, { shared }),
   deleteArtifact: (id: string, aid: string) => api.del(`${nb(id)}/artifacts/${aid}`),

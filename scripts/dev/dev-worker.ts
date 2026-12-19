@@ -97,7 +97,17 @@ async function scripted(request: Request): Promise<Response> {
     if (body.response_format) {
       content = prompt.startsWith("You describe one source")
         ? JSON.stringify({ summary: "A local summary written by the scripted Gateway.", topics: ["one", "two", "three", "four", "five"] })
-        : JSON.stringify({ items: [{ question: "What is this notebook about?", answer: "Its sources.", citations: ids.slice(0, 1) }] });
+        : prompt.includes("flashcards: a term")
+          ? JSON.stringify({
+              cards: [
+                { front: "Faction", back: "A number of citizens united by a common interest.", citations: ids.slice(0, 1) },
+                { front: "Republic", back: "Government in which a scheme of representation takes place.", citations: ids.slice(1, 2).length ? ids.slice(1, 2) : ids.slice(0, 1) },
+                { front: "Liberty", back: "What air is to fire, an aliment without which faction expires.", citations: ids.slice(0, 1) },
+              ],
+            })
+          : prompt.includes("open discussion questions")
+            ? JSON.stringify({ groups: [{ heading: "Faction", questions: [{ question: "Is faction a danger to be cured or a condition to be managed?", draws_on: "Madison's two methods of curing faction.", citations: ids.slice(0, 1) }] }] })
+            : JSON.stringify({ items: [{ question: "What is this notebook about?", answer: "Its sources.", citations: ids.slice(0, 1) }] });
       // A study aid takes a moment, as a real one does, so the card being written can be seen.
       if (!prompt.startsWith("You describe one source")) await new Promise((r) => setTimeout(r, 1500));
     } else if (ids.length && LONG.test(lastUserText(body.messages))) {

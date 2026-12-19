@@ -261,13 +261,21 @@ p.uncited { box-shadow: inset 2px 0 0 var(--surface-3); padding-left: var(--s2);
 .k-faq { background: var(--k-faq); color: var(--k-faq-ink); }
 .k-timeline { background: var(--k-timeline); color: var(--k-timeline-ink); }
 .k-quiz { background: var(--k-quiz); color: var(--k-quiz-ink); }
+.k-flashcards { background: var(--k-cards); color: var(--k-cards-ink); }
+.k-discussion { background: var(--k-discussion); color: var(--k-discussion-ink); }
 .studio-options { font-size: var(--t-sm); color: var(--ink-2); }
 .studio-options > summary { cursor: pointer; width: fit-content; min-height: var(--control-h-sm); display: flex; align-items: center; gap: var(--s2); border-radius: var(--r-control); padding: 0 var(--s2); margin-left: calc(-1 * var(--s2)); list-style: none; }
 .studio-options > summary::-webkit-details-marker { display: none; }
 .studio-options > summary::before { content: "›" / ""; display: inline-block; transition: transform var(--d-fast); }
 .studio-options[open] > summary::before { transform: rotate(90deg); }
 .studio-options > summary:hover { color: var(--ink); background: var(--surface-3); }
-.studio-options > .studio-language { padding-top: var(--s2); }
+.studio-option-fields { display: grid; gap: var(--s3); padding-top: var(--s2); }
+.studio-focus { display: grid; gap: var(--s1); font-size: var(--t-sm); }
+.studio-focus label { font-weight: var(--w-regular); color: var(--ink-2); }
+.studio-focus input { width: 100%; min-height: var(--control-h-sm); }
+.drew-on { font-size: var(--t-sm); color: var(--ink-2); display: grid; gap: var(--s1); }
+.drew-on summary { cursor: pointer; width: fit-content; border-radius: var(--r-xs); }
+.drew-on ul { padding-left: 1.3em; }
 .studio-language { display: flex; align-items: center; gap: var(--s2); flex-wrap: wrap; font-size: var(--t-sm); }
 .studio-language label { font-weight: var(--w-regular); color: var(--ink-2); }
 .studio-language input[id][maxlength] { width: 96px; min-height: var(--control-h-sm); }
@@ -335,6 +343,25 @@ p.uncited { box-shadow: inset 2px 0 0 var(--surface-3); padding-left: var(--s2);
 .quiz-letter { font-weight: var(--w-bold); }
 .quiz-actions { display: flex; gap: var(--s2); align-items: center; }
 .quiz-feedback { background: var(--surface-1); border-radius: var(--r-control); padding: var(--s2) var(--s3); }
+/* Flashcards and discussion questions */
+.card-tools, .study-actions { display: flex; flex-wrap: wrap; gap: var(--s2); align-items: center; }
+.artifact-body ul.cards { list-style: none; padding: 0; gap: var(--s2); }
+.cards li { display: grid; background: var(--surface-1); border-radius: var(--r-control); }
+.card-front { min-height: var(--control-h); padding: var(--s2) var(--s3); border: 0; background: none; color: var(--ink); font: inherit; font-weight: var(--w-bold); text-align: left; border-radius: var(--r-control); cursor: pointer; display: flex; gap: var(--s2); align-items: center; }
+.card-front::before { content: "›" / ""; display: inline-block; transition: transform var(--d-fast); color: var(--ink-2); }
+.card-front[aria-expanded="true"]::before { transform: rotate(90deg); }
+.card-front:hover { background: var(--surface-3); }
+.card-back { padding: 0 var(--s3) var(--s3) calc(var(--s3) + var(--s4)); }
+.study-cards { display: grid; gap: var(--s3); }
+.study-count { font-size: var(--t-sm); color: var(--ink-2); }
+.study-face { min-height: 144px; display: grid; align-content: center; padding: var(--s4) var(--s6); border-radius: var(--r-md); background: var(--k-cards); color: var(--k-cards-ink); animation: flip-in var(--d-base) var(--ease-out); }
+.study-face.back { background: var(--surface-1); color: var(--ink); }
+.study-front { font: var(--w-bold) var(--t-lg) / var(--lh-head) var(--sans); }
+@keyframes flip-in { from { opacity: 0; transform: rotateX(70deg); } }
+@media (prefers-reduced-motion: reduce) { .study-face { animation: none; } }
+.discussion-question { font-weight: var(--w-bold); }
+.discussion-draws { color: var(--ink-2); }
+.discussion-label { font-weight: var(--w-bold); }
 .note summary { cursor: pointer; display: flex; justify-content: space-between; gap: var(--s2); align-items: baseline; border-radius: var(--r-xs); }
 .note-body { margin-top: var(--s2); }
 .note-editor { display: grid; gap: var(--s2); }

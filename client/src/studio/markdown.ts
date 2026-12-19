@@ -61,6 +61,22 @@ export function artifactToMarkdown(artifact: Artifact): string {
       });
       break;
     }
+    case "flashcards": {
+      const body = read.flashcards(artifact.body);
+      lines.push(`# ${artifact.title}`, "");
+      for (const card of body.cards) lines.push(`- **${card.front}**: ${card.back}${refs(card.citations)}`);
+      break;
+    }
+    case "discussion": {
+      const body = read.discussion(artifact.body);
+      lines.push(`# ${artifact.title}`);
+      let n = 0;
+      for (const group of body.groups) {
+        lines.push("", `## ${group.heading}`, "");
+        for (const q of group.questions) lines.push(`${++n}. ${q.question}`, `   - Draws on: ${q.draws_on}${refs(q.citations)}`);
+      }
+      break;
+    }
   }
   if (artifact.citations.length) {
     lines.push("", "---", "", "Sources cited:", "");

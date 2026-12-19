@@ -57,6 +57,14 @@ export interface ContextPassage {
   text: string;
 }
 
+/** What a study aid drew on, kept beside its body. */
+interface ArtifactMeta {
+  sources_used: number[];
+  sources_offered: number;
+  sources_unused?: number[];
+  focus: string | null;
+}
+
 export interface SourceForModel {
   id: string;
   n: number;
@@ -791,7 +799,9 @@ export class NotebookStore extends DurableObject {
   // ---- Studio outputs ----
 
   private artifactRow(row: Row, viewer: ThreadViewer): Artifact {
-    const stored = JSON.parse(String(row.body)) as { body: unknown; citations: Citation[]; mode: Artifact["mode"] };
+    // `_meta` (what it drew on, and the focus) rides in the stored JSON, so it needed no migration.
+    const stored = JSON.parse(String(row.body)) as { body: unknown; citations: Citation[]; mode: Artifact["mode"]; _meta?: ArtifactMeta };
+    const meta = stored._meta;
     return {
       id: String(row.id),
       kind: String(row.kind) as ArtifactKind,
@@ -803,6 +813,7 @@ export class NotebookStore extends DurableObject {
       created_at: Number(row.created_at),
       mine: isMine(row.author ?? null, viewer),
       shared: Number(row.shared) === 1,
+      ...(meta ? { sources_used: meta.sources_used, sources_offered: meta.sources_offered, sources_unused: meta.sources_unused ?? [], focus: meta.focus } : {}),
     };
   }
 
@@ -817,7 +828,14 @@ export class NotebookStore extends DurableObject {
     this.checkItemLimit("artifact", viewer);
     this.sql.exec(
       "INSERT INTO artifacts (id, kind, title, body, model, created_at, author, shared) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-      id, artifact.kind, artifact.title, JSON.stringify({ body: artifact.body, citations: artifact.citations, mode: artifact.mode }), artifact.model, Date.now(), authorFor(viewer), viewer.owner ? 1 : 0,
+      id, artifact.kind, artifact.title,
+      JSON.stringify({
+        body: artifact.body,
+        citations: artifact.citations,
+        mode: artifact.mode,
+        ...(artifact.sources_used ? { _meta: { sources_used: artifact.sources_used, sources_offered: artifact.sources_offered ?? 0, sources_unused: artifact.sources_unused ?? [], focus: artifact.focus ?? null } satisfies ArtifactMeta } : {}),
+      }),
+      artifact.model, Date.now(), authorFor(viewer), viewer.owner ? 1 : 0,
     );
     return this.artifactRow(this.sql.exec("SELECT * FROM artifacts WHERE id = ?", id).one(), viewer);
   }

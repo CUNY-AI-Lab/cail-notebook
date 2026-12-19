@@ -7,6 +7,7 @@ import type { Env } from "../env";
 import { AppError, errorShape } from "../errors";
 import { chatOnce, modelControls, type CatalogRow } from "../gateway/client";
 import { embed } from "../gateway/embeddings";
+import { estimateTokens } from "../passages";
 import { passageBlock, sourceList } from "../prompts/chat";
 import { STUDIO_QUERIES, studioSystemPrompt } from "../prompts/studio";
 import type { ContextPassage, SourceForModel } from "../store/NotebookStore";
@@ -14,7 +15,12 @@ import type { notebookStub } from "../store/address";
 import { leaves, SCHEMAS, TITLES } from "./schemas";
 
 const OUTPUT_TOKENS = 6_000;
-const SEARCHED_PASSAGES = 60;
+/** Passages supplied when the sources are too long to read whole. */
+export const STUDIO_SEARCH_TOKENS = 40_000;
+/** The most of that budget the first pass gives each source. */
+const SHARE_PER_SOURCE = 1_500;
+/** Topics drawn from the sources' summaries and added to the kind's fixed searches. */
+const TOPIC_QUERIES = 5;
 
 export interface StudioInput {
   env: Env;
@@ -23,6 +29,7 @@ export interface StudioInput {
   kind: ArtifactKind;
   sourceIds?: string[];
   language: string | null;
+  focus?: string | null;
   model: CatalogRow;
   requestId: string;
   signal: AbortSignal;
@@ -87,6 +94,83 @@ export function citeOutput(body: unknown, supplied: Map<string, CitationTarget>)
   return { body, citations, dropped };
 }
 
+/** Up to `max` distinct topics, one from each source in turn (by number), then the next from each. */
+export function topicQueries(sources: SourceForModel[], max = TOPIC_QUERIES): string[] {
+  const ordered = [...sources].sort((a, b) => a.n - b.n);
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (let i = 0; out.length < max && ordered.some((s) => s.topics.length > i); i++) {
+    for (const source of ordered) {
+      const topic = source.topics[i]?.trim();
+      if (!topic || seen.has(topic.toLowerCase())) continue;
+      seen.add(topic.toLowerCase());
+      out.push(topic);
+      if (out.length >= max) break;
+    }
+  }
+  return out;
+}
+
+const order = (id: string): [number, number] => {
+  const m = /^S(\d+)\.(\d+)$/u.exec(id);
+  return m ? [Number(m[1]), Number(m[2])] : [Number.MAX_SAFE_INTEGER, 0];
+};
+
+/**
+ * Passages for a study aid over sources too long to read whole: first a share for every source
+ * (so a forty-source notebook is not covered by the five that match best), then what is left of
+ * the budget from searches across them all. Returned in source and passage order.
+ */
+async function searchedPassages(input: StudioInput, sources: SourceForModel[], budget = STUDIO_SEARCH_TOKENS): Promise<ContextPassage[]> {
+  const { stub, env, credential, signal, requestId } = input;
+  const queries = [...STUDIO_QUERIES[input.kind], ...topicQueries(sources), ...(input.focus ? [input.focus] : [])];
+  let vectors: Array<number[] | null> = queries.map(() => null);
+  try {
+    vectors = await embed(env, input.embeddingModel, queries, credential, signal, requestId);
+  } catch (error) {
+    const shape = errorShape(error);
+    if (shape.status === 401 || shape.code === "quota_exceeded" || signal.aborted) throw error;
+  }
+  const seen = new Set<string>();
+  const chosen: ContextPassage[] = [];
+  let used = 0;
+  const take = (passage: ContextPassage): number => {
+    const tokens = estimateTokens(passage.text);
+    if (seen.has(passage.id) || used + tokens > budget) return 0;
+    seen.add(passage.id);
+    chosen.push(passage);
+    used += tokens;
+    return tokens;
+  };
+  // Pass 1: a share for every source.
+  const share = Math.min(SHARE_PER_SOURCE, Math.floor(budget / sources.length));
+  for (const source of [...sources].sort((a, b) => a.n - b.n)) {
+    let held = 0;
+    for (const [i, query] of queries.entries()) {
+      if (held >= share) break;
+      const { hits } = await stub.search({ query, vector: vectors[i] ?? null, sourceIds: [source.id], k: 4 });
+      for (const passage of hits.flatMap((hit) => hit.passages)) {
+        if (held >= share) break;
+        held += take(passage);
+      }
+    }
+  }
+  // Pass 2: the rest of the budget from searches across every source.
+  const all = sources.map((s) => s.id);
+  for (let round = 0; round < 3; round++) {
+    for (const [i, query] of queries.entries()) {
+      if (budget - used < 50) break;
+      const { hits } = await stub.search({ query, vector: vectors[i] ?? null, sourceIds: all, k: 12 + round * 6 });
+      for (const passage of hits.flatMap((hit) => hit.passages)) take(passage);
+    }
+  }
+  return chosen.sort((a, b) => {
+    const [an, as] = order(a.id);
+    const [bn, bs] = order(b.id);
+    return an - bn || as - bs;
+  });
+}
+
 export async function makeArtifact(input: StudioInput): Promise<Omit<Artifact, "id" | "created_at" | "mine" | "shared"> & { dropped: number }> {
   const { stub, env, credential, kind, signal, requestId, model } = input;
   const sources: SourceForModel[] = await stub.sourcesForModel(input.sourceIds);
@@ -99,26 +183,7 @@ export async function makeArtifact(input: StudioInput): Promise<Omit<Artifact, "
     passages = await stub.allPassages(sources.map((s) => s.id));
   } else {
     mode = "summaries";
-    const queries = STUDIO_QUERIES[kind];
-    let vectors: Array<number[] | null> = queries.map(() => null);
-    try {
-      vectors = await embed(env, input.embeddingModel, queries, credential, signal, requestId);
-    } catch (error) {
-      const shape = errorShape(error);
-      if (shape.status === 401 || shape.code === "quota_exceeded" || signal.aborted) throw error;
-    }
-    const seen = new Set<string>();
-    passages = [];
-    for (let round = 0; round < 3 && passages.length < SEARCHED_PASSAGES; round++) {
-      for (const [i, query] of queries.entries()) {
-        const { hits } = await stub.search({ query, vector: vectors[i] ?? null, sourceIds: sources.map((s) => s.id), k: 12 + round * 6 });
-        for (const passage of hits.flatMap((hit) => hit.passages)) {
-          if (seen.has(passage.id) || passages.length >= SEARCHED_PASSAGES) continue;
-          seen.add(passage.id);
-          passages.push(passage);
-        }
-      }
-    }
+    passages = await searchedPassages(input, sources);
   }
   const supplied = new Map<string, CitationTarget>();
   for (const target of await stub.resolvePassages(passages.map((p) => p.id))) supplied.set(target.id, target);
@@ -128,7 +193,7 @@ export async function makeArtifact(input: StudioInput): Promise<Omit<Artifact, "
       : `Sources (too long to read whole; their summaries, then the most relevant passages):\n${sourceList(sources)}\n\nPassages:\n${passageBlock(passages)}`;
   const reply = await chatOnce(
     env,
-    { model: model.id, temperature: 0.2, response_format: { type: "json_object" }, messages: [{ role: "system", content: studioSystemPrompt(kind, input.language) }, { role: "user", content: user }], ...modelControls(model, OUTPUT_TOKENS) },
+    { model: model.id, temperature: 0.2, response_format: { type: "json_object" }, messages: [{ role: "system", content: studioSystemPrompt(kind, input.language, input.focus) }, { role: "user", content: user }], ...modelControls(model, OUTPUT_TOKENS) },
     credential,
     signal,
     requestId,
@@ -138,5 +203,7 @@ export async function makeArtifact(input: StudioInput): Promise<Omit<Artifact, "
   if (!parsed.success) throw invalid();
   const { body, citations, dropped } = citeOutput(parsed.data, supplied);
   const title = kind === "summary" ? (parsed.data as { title: string }).title : TITLES[kind];
-  return { kind, title, body, citations, model: model.id, mode, dropped };
+  const sources_used = [...new Set(citations.map((c) => c.source_n))].sort((a, b) => a - b);
+  const sources_unused = sources.map((s) => s.n).filter((n) => !sources_used.includes(n)).sort((a, b) => a - b);
+  return { kind, title, body, citations, model: model.id, mode, dropped, sources_used, sources_offered: sources.length, sources_unused, focus: input.focus ?? null };
 }

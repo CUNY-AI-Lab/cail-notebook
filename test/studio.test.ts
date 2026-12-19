@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { addSource, api, call, chatBodies, createNotebook, json, makeEnv } from "./helpers";
-import { citeOutput, parseModelJson } from "../worker/src/artifacts/run";
+import { citeOutput, parseModelJson, STUDIO_SEARCH_TOKENS, topicQueries } from "../worker/src/artifacts/run";
+import { estimateTokens } from "../worker/src/passages";
 
 const TEXT = `The Constitution was signed on September 17, 1787.\n\nThe Federalist No. 10 appeared on November 22, 1787.\n\nThe Bill of Rights was ratified on December 15, 1791.`;
 
@@ -66,5 +67,95 @@ describe("studio", () => {
     const supplied = new Map([["S1.1", { id: "S1.1", source_id: "s", source_n: 1, source_title: "t", page: null, seq: 1 }]]);
     const { citations } = citeOutput({ items: [{ citations: ["s1.1"] }, { citations: ["[S1.1]"] }] }, supplied);
     expect(citations).toHaveLength(1);
+  });
+
+  it("names every kind when the kind is unknown", async () => {
+    const { env, id } = await setup(() => "{}");
+    const res = await call(api(`/notebooks/${id}/artifacts`), { method: "POST", body: { kind: "podcast" }, env });
+    expect((await json(res)).error.message).toContain("flashcards or discussion questions");
+  });
+});
+
+/** The passage IDs supplied to the model in a studio call's user message. */
+const supplied = (body: any) => [...String(body.messages[1].content).matchAll(/<passage id="(S\d+\.\d+)"[^>]*>([\s\S]*?)<\/passage>/gu)].map((m) => ({ id: m[1]!, text: m[2]! }));
+const studioCall = async (env: any) => (await chatBodies(env)).filter((b) => b.response_format && !String(b.messages[0].content).startsWith("You describe one source")).at(-1);
+
+describe("studio coverage and focus", () => {
+  it("over forty sources too long to read whole, every source supplies a passage and the budget holds", async () => {
+    const env = await makeEnv({ STUDIO_WHOLE_TOKENS: "5" } as any, {
+      chat: (body) => {
+        const system = String(body.messages[0].content);
+        if (system.startsWith("You describe one source")) return { content: JSON.stringify({ summary: "A letter.", topics: ["harbour", "strike"] }) };
+        const first = supplied(body)[0]?.id ?? "S1.1";
+        return { content: JSON.stringify({ items: [{ question: "Q", answer: "A", citations: [first] }] }) };
+      },
+    });
+    const id = await createNotebook(env);
+    for (let n = 1; n <= 40; n++) {
+      await addSource(env, id, `Letter ${n} from the harbour office.\n\nThe dockers of pier ${n} met on a Tuesday.\n\nWages at pier ${n} were cut in the spring.`, { title: `Letter ${n}` });
+    }
+    const res = await call(api(`/notebooks/${id}/artifacts`), { method: "POST", body: { kind: "faq" }, env });
+    expect(res.status).toBe(201);
+    const { artifact } = await json(res);
+    expect(artifact.mode).toBe("summaries");
+    expect(artifact.sources_offered).toBe(40);
+    const passages = supplied(await studioCall(env));
+    const sourcesSeen = new Set(passages.map((p) => Number(p.id.slice(1).split(".")[0])));
+    for (let n = 1; n <= 40; n++) expect(sourcesSeen.has(n)).toBe(true);
+    expect(passages.reduce((sum, p) => sum + estimateTokens(p.text), 0)).toBeLessThanOrEqual(STUDIO_SEARCH_TOKENS);
+    // In source, then passage, order.
+    const keys = passages.map((p) => p.id.slice(1).split(".").map(Number) as [number, number]);
+    expect([...keys].sort((a, b) => a[0] - b[0] || a[1] - b[1])).toEqual(keys);
+  }, 120_000);
+
+  it("draws topics from the sources in turn", () => {
+    const src = (n: number, topics: string[]) => ({ id: `s${n}`, n, title: "", language: null, summary: null, topics, token_estimate: 1, status: "ready" });
+    expect(topicQueries([src(2, ["b1", "b2"]), src(1, ["a1", "A1", "a2"])], 3)).toEqual(["a1", "b1", "b2"]);
+  });
+
+  it("a focus reaches the prompt escaped, is refused over 300 characters, and is kept with what the study aid drew on", async () => {
+    const env = await makeEnv({}, {
+      chat: (body) => {
+        const system = String(body.messages[0].content);
+        if (system.startsWith("You describe one source")) return { content: JSON.stringify({ summary: "Dates.", topics: ["a"] }) };
+        const ids = supplied(body).map((p) => p.id);
+        const one = ids.find((x) => x.startsWith("S1.")) ?? "S1.1";
+        const two = ids.find((x) => x.startsWith("S2.")) ?? "S2.1";
+        return { content: JSON.stringify({ items: [{ question: "Q1", answer: "A1", citations: [one] }, { question: "Q2", answer: "A2", citations: [two] }] }) };
+      },
+    });
+    const id = await createNotebook(env);
+    await addSource(env, id, TEXT, { title: "Dates" });
+    await addSource(env, id, "The Federalist was written by Hamilton, Madison and Jay.", { title: "Authors" });
+    await addSource(env, id, "A third source nobody cites.", { title: "Unused" });
+    const tooLong = await call(api(`/notebooks/${id}/artifacts`), { method: "POST", body: { kind: "faq", focus: "x".repeat(301) }, env });
+    expect(tooLong.status).toBe(400);
+    const res = await call(api(`/notebooks/${id}/artifacts`), { method: "POST", body: { kind: "faq", focus: "  week 5 <b>readings</b> " }, env });
+    expect(res.status).toBe(201);
+    const { artifact } = await json(res);
+    const system = String((await studioCall(env)).messages[0].content);
+    expect(system).toContain("<focus>week 5 ‹b›readings‹/b›</focus>");
+    expect(system.indexOf("<focus>")).toBeLessThan(system.indexOf("Rules:"));
+    expect(artifact).toMatchObject({ sources_used: [1, 2], sources_offered: 3, sources_unused: [3], focus: "week 5 <b>readings</b>" });
+    const listed = (await json(await call(api(`/notebooks/${id}/artifacts`), { env }))).artifacts[0];
+    expect(listed).toMatchObject({ sources_used: [1, 2], sources_offered: 3, focus: "week 5 <b>readings</b>" });
+    expect(listed.body._meta).toBeUndefined();
+  });
+
+  it("makes flashcards and discussion questions, and refuses them under-cited", async () => {
+    const cards = (cited: boolean) => JSON.stringify({ cards: [{ front: "Signed?", back: "1787", citations: cited ? ["S1.1"] : [] }, { front: "Federalist 10?", back: "1787", citations: cited ? ["S1.1"] : [] }] });
+    const good = await setup(() => cards(true));
+    const made = await json(await call(api(`/notebooks/${good.id}/artifacts`), { method: "POST", body: { kind: "flashcards" }, env: good.env }));
+    expect(made.artifact).toMatchObject({ kind: "flashcards", title: "Flashcards" });
+    expect(made.artifact.body.cards[0].citations).toEqual([1]);
+    const bad = await setup(() => cards(false));
+    expect((await call(api(`/notebooks/${bad.id}/artifacts`), { method: "POST", body: { kind: "flashcards" }, env: bad.env })).status).toBe(502);
+
+    const discussion = (cited: boolean) => JSON.stringify({ groups: [{ heading: "Founding", questions: [{ question: "Why ratify?", draws_on: "The dates of signing.", citations: cited ? ["S1.1"] : [] }] }] });
+    const d = await setup(() => discussion(true));
+    const dm = await json(await call(api(`/notebooks/${d.id}/artifacts`), { method: "POST", body: { kind: "discussion" }, env: d.env }));
+    expect(dm.artifact).toMatchObject({ kind: "discussion", title: "Discussion questions" });
+    const dbad = await setup(() => discussion(false));
+    expect((await call(api(`/notebooks/${dbad.id}/artifacts`), { method: "POST", body: { kind: "discussion" }, env: dbad.env })).status).toBe(502);
   });
 });

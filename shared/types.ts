@@ -131,8 +131,8 @@ export interface Note {
   shared: boolean;
 }
 
-export type ArtifactKind = "summary" | "study_guide" | "faq" | "timeline" | "quiz";
-export const ARTIFACT_KINDS: readonly ArtifactKind[] = ["summary", "study_guide", "faq", "timeline", "quiz"];
+export type ArtifactKind = "summary" | "study_guide" | "faq" | "timeline" | "quiz" | "flashcards" | "discussion";
+export const ARTIFACT_KINDS: readonly ArtifactKind[] = ["summary", "study_guide", "faq", "timeline", "quiz", "flashcards", "discussion"];
 
 export interface Artifact {
   id: string;
@@ -149,6 +149,14 @@ export interface Artifact {
   mine: boolean;
   /** True when everyone with access sees it; false when only its author does. */
   shared: boolean;
+  /** The source numbers its kept citations come from (absent on study aids made before this was kept). */
+  sources_used?: number[];
+  /** How many sources it was made from (the ticked ones). */
+  sources_offered?: number;
+  /** The numbers of those sources it did not cite. */
+  sources_unused?: number[];
+  /** The person's focus for it, if they gave one. */
+  focus?: string | null;
 }
 
 export interface TextWindow {

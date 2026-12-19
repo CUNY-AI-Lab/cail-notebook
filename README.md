@@ -15,8 +15,9 @@ It is an unlisted beta for CUNY AI Lab members, behind CUNY Login, at
   as scanned pages, or cancelled on its own. Pasted text and web addresses use the same dialog.
 - **Ask** in the conversation. Answers stream in and cite numbered passages; resting on a number
   previews the passage, and choosing it opens the source beside the answer (a sheet on a phone).
-- **Studio**: the tiles make a summary, a study guide, an FAQ, a timeline or a quiz from the
-  ticked sources. Notes sit beside them.
+- **Studio**: the tiles make a summary, a study guide, an FAQ, a timeline, a quiz, flashcards or
+  discussion questions from the ticked sources, with an optional focus ("week 5 readings"). An
+  opened study aid says how many of the sources it drew on. Notes sit beside them.
 - **Go to… (Ctrl K, or ⌘K on a Mac)** finds a notebook, a source or an action by typing. The same
   button is in the top bar.
 - On a phone the three panes are tabs (Sources, Chat, Studio) that can also be swiped.
@@ -59,7 +60,9 @@ address or the person's identity.
   IDs (`[S2.14]`); the Worker keeps only IDs it supplied that turn and turns them into numbered
   citation chips.
 - Studio outputs (`worker/src/artifacts/`): one JSON-mode call validated against a schema; an output
-  with too few valid citations is refused.
+  with too few valid citations is refused. Sources too long to read whole supply up to 40,000
+  tokens of passages: first a share for every source (up to 1,500 tokens each), then the best
+  matches across them all. What it drew on and the focus are kept in the stored JSON (`_meta`).
 - The Gateway is reached only through the `GATEWAY` service binding (`GatewayInternal`).
 - Web-page sources: the Worker runs with `global_fetch_strictly_public` (egress to public addresses
   only), refuses private-looking names and the lab's own hosts, and re-checks every redirect hop.

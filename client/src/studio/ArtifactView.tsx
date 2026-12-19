@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useId, useState, type KeyboardEvent } from "react";
 import type { Artifact, Citation } from "../../../shared/types";
 import { chipLabel } from "../chat/render";
 import { orderedEvents, read, type Cites } from "./types";
@@ -183,6 +183,125 @@ function Quiz({ artifact, onCite }: { artifact: Artifact; onCite: OnCite }) {
   );
 }
 
+/** One card at a time: Previous, Flip, Next; the arrow keys too while focus is inside. */
+function StudyCards({ cards, artifact, onCite }: { cards: ReturnType<typeof read.flashcards>["cards"]; artifact: Artifact; onCite: OnCite }) {
+  const [index, setIndex] = useState(0);
+  const [flipped, setFlipped] = useState(false);
+  const card = cards[index];
+  const go = (to: number) => {
+    setIndex(Math.max(0, Math.min(cards.length - 1, to)));
+    setFlipped(false);
+  };
+  const onKey = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === "ArrowRight") go(index + 1);
+    else if (event.key === "ArrowLeft") go(index - 1);
+    else return;
+    event.preventDefault();
+  };
+  if (!card) return null;
+  return (
+    <div className="study-cards" role="group" aria-label="Study the cards one at a time" onKeyDown={onKey}>
+      <p className="study-count">
+        Card {index + 1} of {cards.length}
+      </p>
+      <div key={`${index}-${flipped}`} className={`study-face${flipped ? " back" : ""}`} aria-live="polite">
+        <span className="sr-only">{flipped ? "Answer: " : "Front: "}</span>
+        {flipped ? (
+          <p>
+            {card.back} <Chips cites={card.citations} artifact={artifact} onCite={onCite} />
+          </p>
+        ) : (
+          <p className="study-front">{card.front}</p>
+        )}
+      </div>
+      <div className="study-actions">
+        <button type="button" className="button secondary small" onClick={() => go(index - 1)} disabled={index === 0}>
+          Previous
+        </button>
+        <button type="button" className="button primary small" aria-pressed={flipped} onClick={() => setFlipped((f) => !f)}>
+          Flip
+        </button>
+        <button type="button" className="button secondary small" onClick={() => go(index + 1)} disabled={index === cards.length - 1}>
+          Next
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function Flashcards({ artifact, onCite }: { artifact: Artifact; onCite: OnCite }) {
+  const { cards } = read.flashcards(artifact.body);
+  const [shown, setShown] = useState<ReadonlySet<number>>(new Set());
+  const [studying, setStudying] = useState(false);
+  const base = useId();
+  const allShown = cards.length > 0 && shown.size === cards.length;
+  const toggle = (i: number) =>
+    setShown((set) => {
+      const next = new Set(set);
+      if (next.has(i)) next.delete(i);
+      else next.add(i);
+      return next;
+    });
+  return (
+    <div className="artifact-body flashcards">
+      <div className="card-tools">
+        <button type="button" className="button secondary small" aria-pressed={studying} onClick={() => setStudying((s) => !s)}>
+          Study one at a time
+        </button>
+        {!studying ? (
+          <button type="button" className="text-button" onClick={() => setShown(allShown ? new Set() : new Set(cards.map((_, i) => i)))}>
+            {allShown ? "Hide all" : "Show all"}
+          </button>
+        ) : null}
+      </div>
+      {studying ? (
+        <StudyCards cards={cards} artifact={artifact} onCite={onCite} />
+      ) : (
+        <ul className="cards">
+          {cards.map((card, i) => (
+            <li key={i}>
+              <button type="button" className="card-front" aria-expanded={shown.has(i)} aria-controls={`${base}-${i}`} onClick={() => toggle(i)}>
+                {card.front}
+              </button>
+              <div id={`${base}-${i}`} className="card-back" hidden={!shown.has(i)}>
+                {card.back} <Chips cites={card.citations} artifact={artifact} onCite={onCite} />
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function Discussion({ artifact, onCite }: { artifact: Artifact; onCite: OnCite }) {
+  const { groups } = read.discussion(artifact.body);
+  let n = 0;
+  return (
+    <div className="artifact-body discussion">
+      {groups.map((group, g) => {
+        const start = n + 1;
+        n += group.questions.length;
+        return (
+          <section key={g}>
+            <h4>{group.heading}</h4>
+            <ol start={start}>
+              {group.questions.map((q, i) => (
+                <li key={i}>
+                  <p className="discussion-question">{q.question}</p>
+                  <p className="discussion-draws">
+                    <span className="discussion-label">Draws on:</span> {q.draws_on} <Chips cites={q.citations} artifact={artifact} onCite={onCite} />
+                  </p>
+                </li>
+              ))}
+            </ol>
+          </section>
+        );
+      })}
+    </div>
+  );
+}
+
 export function ArtifactBody({ artifact, onCite }: { artifact: Artifact; onCite: OnCite }) {
   switch (artifact.kind) {
     case "summary":
@@ -195,5 +314,9 @@ export function ArtifactBody({ artifact, onCite }: { artifact: Artifact; onCite:
       return <Timeline artifact={artifact} onCite={onCite} />;
     case "quiz":
       return <Quiz artifact={artifact} onCite={onCite} />;
+    case "flashcards":
+      return <Flashcards artifact={artifact} onCite={onCite} />;
+    case "discussion":
+      return <Discussion artifact={artifact} onCite={onCite} />;
   }
 }

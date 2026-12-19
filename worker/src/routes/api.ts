@@ -5,6 +5,7 @@
 import { Hono, type Context } from "hono";
 import { ARTIFACT_KINDS, SOURCE_KINDS, type ArtifactKind, type JobState, type ShareSuggestion, type SourceKind } from "../../../shared/types";
 import { makeArtifact } from "../artifacts/run";
+import { FOCUS_MAX } from "../prompts/studio";
 import { eventStream, runTurn, validQuestion } from "../chat";
 import type { Env } from "../env";
 import { AppError } from "../errors";
@@ -150,6 +151,15 @@ function optionalLanguage(value: unknown): string | null {
   if (value === undefined || value === null || value === "") return null;
   if (typeof value !== "string" || !/^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8}){0,3}$/u.test(value)) throw new AppError("invalid_request", "The language could not be read.", 400);
   return value;
+}
+
+/** A person's focus for a study aid: optional, plain text, at most FOCUS_MAX characters. */
+function optionalFocus(value: unknown): string | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== "string") throw new AppError("invalid_request", "The focus could not be read.", 400);
+  const focus = value.replace(/\s+/gu, " ").trim();
+  if (focus.length > FOCUS_MAX) throw new AppError("invalid_request", `Keep the focus under ${FOCUS_MAX} characters.`, 400);
+  return focus || null;
 }
 
 function ocrModels(env: Env): string[] {
@@ -732,7 +742,9 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
     const access = await owned(c);
     const { subject, notebook, stub } = access;
     const body = await readJson(c.req.raw, 16 * 1024);
-    if (typeof body.kind !== "string" || !ARTIFACT_KINDS.includes(body.kind as ArtifactKind)) throw new AppError("invalid_request", "Choose a summary, study guide, FAQ, timeline or quiz.", 400);
+    if (typeof body.kind !== "string" || !ARTIFACT_KINDS.includes(body.kind as ArtifactKind))
+      throw new AppError("invalid_request", "Choose a summary, study guide, FAQ, timeline, quiz, flashcards or discussion questions.", 400);
+    const focus = optionalFocus(body.focus);
     const sourceIds = optionalSourceIds(body.sourceIds);
     const model = await resolveChatModel(c.env, typeof body.model === "string" ? body.model : undefined);
     const made = await makeArtifact({
@@ -742,6 +754,7 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
       kind: body.kind as ArtifactKind,
       ...(sourceIds ? { sourceIds } : {}),
       language: optionalLanguage(body.language),
+      focus,
       model,
       requestId: c.get("requestId"),
       signal: c.get("signal"),

@@ -25,6 +25,13 @@ export const SCHEMAS = {
       .min(1)
       .max(30),
   }),
+  flashcards: z.object({ cards: z.array(z.object({ front: text(300), back: text(1000), citations: cites })).min(1).max(60) }),
+  discussion: z.object({
+    groups: z
+      .array(z.object({ heading: text(200), questions: z.array(z.object({ question: text(1000), draws_on: text(2000), citations: cites })).min(1).max(10) }))
+      .min(1)
+      .max(12),
+  }),
 } as const satisfies Record<ArtifactKind, z.ZodType>;
 
 export const TITLES: Record<ArtifactKind, string> = {
@@ -33,6 +40,8 @@ export const TITLES: Record<ArtifactKind, string> = {
   faq: "FAQ",
   timeline: "Timeline",
   quiz: "Quiz",
+  flashcards: "Flashcards",
+  discussion: "Discussion questions",
 };
 
 /** The leaf items of an output: every object that carries a `citations` array. */

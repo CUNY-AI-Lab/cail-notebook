@@ -23,6 +23,14 @@ export interface TimelineBody {
   events: Array<{ date_text: string; sort_key: string; event: string; citations: Cites }>;
 }
 
+export interface FlashcardsBody {
+  cards: Array<{ front: string; back: string; citations: Cites }>;
+}
+
+export interface DiscussionBody {
+  groups: Array<{ heading: string; questions: Array<{ question: string; draws_on: string; citations: Cites }> }>;
+}
+
 export interface QuizBody {
   questions: Array<{ question: string; choices: string[]; correct_index: number; explanation: string; citations: Cites }>;
 }
@@ -62,6 +70,15 @@ export const read = {
       correct_index: typeof q.correct_index === "number" ? q.correct_index : -1,
       explanation: str(q.explanation),
       citations: cites(q.citations),
+    })),
+  }),
+  flashcards: (b: unknown): FlashcardsBody => ({
+    cards: arr<Record<string, unknown>>(((b ?? {}) as Record<string, unknown>).cards).map((c) => ({ front: str(c.front), back: str(c.back), citations: cites(c.citations) })),
+  }),
+  discussion: (b: unknown): DiscussionBody => ({
+    groups: arr<Record<string, unknown>>(((b ?? {}) as Record<string, unknown>).groups).map((g) => ({
+      heading: str(g.heading),
+      questions: arr<Record<string, unknown>>(g.questions).map((q) => ({ question: str(q.question), draws_on: str(q.draws_on), citations: cites(q.citations) })),
     })),
   }),
 };

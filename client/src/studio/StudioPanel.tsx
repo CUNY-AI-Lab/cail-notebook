@@ -23,7 +23,12 @@ const KINDS: Array<{ kind: ArtifactKind; label: string; noun: string; hint: stri
   { kind: "faq", label: "FAQ", noun: "an FAQ", hint: "Questions and answers" },
   { kind: "timeline", label: "Timeline", noun: "a timeline", hint: "Events in order" },
   { kind: "quiz", label: "Quiz", noun: "a quiz", hint: "Check what you know" },
+  { kind: "flashcards", label: "Flashcards", noun: "flashcards", hint: "Terms to flip through" },
+  { kind: "discussion", label: "Discussion", noun: "discussion questions", hint: "Open questions for a seminar" },
 ];
+
+/** The longest focus the Worker accepts. */
+const FOCUS_MAX = 300;
 const kindOf = (kind: ArtifactKind) => KINDS.find((k) => k.kind === kind) ?? (KINDS[0] as (typeof KINDS)[number]);
 const iconOf = (kind: ArtifactKind) => `k-${kind}` as IconName;
 
@@ -40,7 +45,38 @@ function contents(artifact: Artifact): string {
       return plural(read.timeline(artifact.body).events.length, "event");
     case "quiz":
       return plural(read.quiz(artifact.body).questions.length, "question");
+    case "flashcards":
+      return plural(read.flashcards(artifact.body).cards.length, "card");
+    case "discussion":
+      return plural(read.discussion(artifact.body).groups.reduce((n, g) => n + g.questions.length, 0), "question");
   }
+}
+
+/** "Drew on 31 of 40 sources", with the sources not used, and the focus, when known. */
+function DrewOn({ artifact }: { artifact: Artifact }) {
+  const { sources } = useNotebook();
+  if (!artifact.sources_used || !artifact.sources_offered) return null;
+  const unused = artifact.sources_unused ?? [];
+  return (
+    <div className="drew-on">
+      <p>
+        Drew on {artifact.sources_used.length} of {plural(artifact.sources_offered, "source")}.
+        {artifact.focus ? <> Focus: {artifact.focus}</> : null}
+      </p>
+      {unused.length ? (
+        <details>
+          <summary>Sources not used</summary>
+          <ul>
+            {unused.map((n) => (
+              <li key={n}>
+                S{n} {sources.find((s) => s.n === n)?.title ?? "(removed)"}
+              </li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
+    </div>
+  );
 }
 
 interface Making {
@@ -156,6 +192,7 @@ function ArtifactDoc({
         ) : null}
         {kindOf(artifact.kind).label} · {formatDate(artifact.created_at)} · {artifact.mode === "whole" ? "Made from every passage of the ticked sources." : "Made from source summaries and the passages found for it."}
       </p>
+      <DrewOn artifact={artifact} />
       <ArtifactBody artifact={artifact} onCite={onCite} />
       <div className="artifact-actions">
         <button type="button" className="button secondary small" onClick={() => void copy()}>
@@ -208,6 +245,7 @@ export function StudioPanel({ collapse }: { collapse?: ReactNode }) {
   const [making, setMaking] = useState<Making | null>(null);
   const [elapsed, setElapsed] = useState(0);
   const [language, setLanguage] = useState("");
+  const [focus, setFocus] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<Artifact | null>(null);
   const [announce, setAnnounce] = useState("");
@@ -277,7 +315,7 @@ export function StudioPanel({ collapse }: { collapse?: ReactNode }) {
     setAnnounce(`Writing ${kindOf(kind).noun}.`);
     const abort = (controller.current = new AbortController());
     try {
-      const { artifact } = await endpoints.createArtifact(notebookId, { kind, ...modelParam(model), ...(language ? { language } : {}), sourceIds: sourceScope }, abort.signal);
+      const { artifact } = await endpoints.createArtifact(notebookId, { kind, ...modelParam(model), ...(language ? { language } : {}), ...(focus.trim() ? { focus: focus.trim() } : {}), sourceIds: sourceScope }, abort.signal);
       keys.current.set(artifact.id, job.key);
       setArtifacts((list) => [artifact, ...(list ?? [])]);
       setAnnounce(`${artifact.title} is ready.`);
@@ -402,13 +440,31 @@ export function StudioPanel({ collapse }: { collapse?: ReactNode }) {
           </p>
         ) : null}
         {role === "member" ? <p className="pane-note">{MEMBER_VISIBILITY}</p> : null}
-        <details className="studio-options" open={language ? true : undefined}>
+        <details className="studio-options" open={language || focus ? true : undefined}>
           <summary>Options</summary>
-          <div className="studio-language">
-            <label htmlFor={languageId}>
-              Language <span className="optional">(optional code, e.g. es)</span>
-            </label>
-            <input id={languageId} value={language} maxLength={20} onChange={(e) => setLanguage(e.target.value.trim())} disabled={Boolean(making)} />
+          <div className="studio-option-fields">
+            <div className="studio-language">
+              <label htmlFor={languageId}>
+                Language <span className="optional">(optional code, e.g. es)</span>
+              </label>
+              <input id={languageId} value={language} maxLength={20} onChange={(e) => setLanguage(e.target.value.trim())} disabled={Boolean(making)} />
+            </div>
+            <div className="studio-focus">
+              <label htmlFor={`${languageId}-focus`}>
+                Focus <span className="optional">(optional)</span>
+              </label>
+              <input
+                id={`${languageId}-focus`}
+                value={focus}
+                maxLength={FOCUS_MAX}
+                onChange={(e) => setFocus(e.target.value)}
+                disabled={Boolean(making)}
+                aria-describedby={`${languageId}-focus-help`}
+              />
+              <p className="help" id={`${languageId}-focus-help`}>
+                For example: week 5 readings, or harder questions
+              </p>
+            </div>
           </div>
         </details>
         <p className="sr-only" aria-live="polite">

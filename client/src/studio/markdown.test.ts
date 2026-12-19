@@ -30,4 +30,12 @@ describe("Copy as Markdown", () => {
     const faq = artifactToMarkdown(artifact("faq", "FAQ", { items: [{ question: "What?", answer: "This.", citations: [1] }] }));
     expect(faq).toContain("# FAQ\n\n## What?\n\nThis. [S1.4]");
   });
+
+  it("writes flashcards and discussion questions", () => {
+    const cards = artifactToMarkdown(artifact("flashcards", "Flashcards", { cards: [{ front: "Faction", back: "A group.", citations: [1] }] }));
+    expect(cards).toContain("- **Faction**: A group. [S1.4]");
+    const discussion = artifactToMarkdown(artifact("discussion", "Discussion questions", { groups: [{ heading: "Power", questions: [{ question: "Who rules?", draws_on: "The charter.", citations: [2] }] }, { heading: "Law", questions: [{ question: "Why obey?", draws_on: "The oath.", citations: [] }] }] }));
+    expect(discussion).toContain("## Power\n\n1. Who rules?\n   - Draws on: The charter. [S2.9]");
+    expect(discussion).toContain("## Law\n\n2. Why obey?");
+  });
 });

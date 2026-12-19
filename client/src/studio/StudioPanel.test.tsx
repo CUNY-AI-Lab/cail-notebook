@@ -19,11 +19,14 @@ const note: Note = { id: "note-1", title: "Reading list", body: "Read Smith firs
 
 afterEach(() => vi.unstubAllGlobals());
 
+const bodies: Array<{ key: string; body: unknown }> = [];
 function mock(extra: Record<string, (init?: RequestInit) => Response | Promise<Response>> = {}) {
   const calls: string[] = [];
+  bodies.length = 0;
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const key = `${init?.method ?? "GET"} ${String(input).replace(/\?.*$/u, "")}`;
     calls.push(key);
+    if (typeof init?.body === "string") bodies.push({ key, body: JSON.parse(init.body) });
     const routes: Record<string, (init?: RequestInit) => Response | Promise<Response>> = {
       "GET /notebook/api/notebooks/nb-1": () => json({ notebook: { id: "nb-1", title: "N", role: "owner", source_count: 1, passage_count: 0, stored_bytes: 0, created_at: now, last_active_at: now, delete_after: now + 170 * 86_400_000 }, sources: [source], threads: [] }),
       "GET /notebook/api/notebooks/nb-1/notes": () => json({ notes: [note] }),
@@ -123,5 +126,69 @@ describe("studio", () => {
     await userEvent.click(screen.getByRole("button", { name: "Undo" }));
     expect(await within(panel).findByText("Reading list")).toBeTruthy();
     expect(calls.some((c) => c.startsWith("DELETE"))).toBe(false);
+  });
+
+  it("seven tiles; the focus is sent; the opened study aid says what it drew on", async () => {
+    const drew: Artifact = { ...artifact, sources_used: [1], sources_offered: 3, sources_unused: [2, 3], focus: "week 5" };
+    mock({ "POST /notebook/api/notebooks/nb-1/artifacts": () => json({ artifact: drew }, 201) });
+    render(<NotebookView id="nb-1" />);
+    const tiles = await screen.findByRole("group", { name: "Make a study aid" });
+    expect(within(tiles).getAllByRole("button")).toHaveLength(7);
+    expect(within(tiles).getByRole("button", { name: /^Flashcards/u })).toBeTruthy();
+    expect(within(tiles).getByRole("button", { name: /^Discussion/u })).toBeTruthy();
+    await userEvent.click(screen.getByText("Options"));
+    await userEvent.type(screen.getByLabelText(/^Focus/u), "week 5");
+    await userEvent.click(within(tiles).getByRole("button", { name: /^FAQ/u }));
+    await waitFor(() => expect(bodies.find((b) => b.key.startsWith("POST") && b.key.endsWith("/artifacts"))?.body).toMatchObject({ kind: "faq", focus: "week 5" }));
+    await userEvent.click(await screen.findByRole("button", { name: /Floods in the valley/u }));
+    const doc = await screen.findByRole("article", { name: "Floods in the valley" });
+    expect(within(doc).getByText(/Drew on 1 of 3 sources\. Focus: week 5/u)).toBeTruthy();
+    await userEvent.click(within(doc).getByText("Sources not used"));
+    expect(within(doc).getByText("S2 (removed)")).toBeTruthy();
+  });
+});
+
+describe("flashcards", () => {
+  const cards: Artifact = {
+    ...artifact,
+    id: "art-2",
+    kind: "flashcards",
+    title: "Flashcards",
+    body: { cards: [{ front: "Faction", back: "A group united by a common interest.", citations: [1] }, { front: "Republic", back: "Government by representatives.", citations: [] }, { front: "Liberty", back: "Air to fire.", citations: [] }] },
+  };
+  it("a card reveals its back; Show all and Hide all; Study mode by keyboard", async () => {
+    mock({ "GET /notebook/api/notebooks/nb-1/artifacts": () => json({ artifacts: [cards] }) });
+    render(<NotebookView id="nb-1" />);
+    await userEvent.click(within(await screen.findByRole("list", { name: "Saved study aids" })).getByRole("button", { name: /^Flashcards/u }));
+    const doc = await screen.findByRole("article", { name: "Flashcards" });
+    const front = within(doc).getByRole("button", { name: "Faction" });
+    expect(front.getAttribute("aria-expanded")).toBe("false");
+    expect(within(doc).getByText(/A group united/u).closest("[hidden]")).toBeTruthy();
+    front.focus();
+    await userEvent.keyboard("{Enter}");
+    expect(front.getAttribute("aria-expanded")).toBe("true");
+    expect(within(doc).getByText(/A group united/u).closest("[hidden]")).toBeNull();
+    await userEvent.click(within(doc).getByRole("button", { name: "Show all" }));
+    expect(within(doc).getAllByRole("button", { expanded: true })).toHaveLength(3);
+    await userEvent.click(within(doc).getByRole("button", { name: "Hide all" }));
+    expect(within(doc).queryAllByRole("button", { expanded: true })).toHaveLength(0);
+
+    await userEvent.click(within(doc).getByRole("button", { name: "Study one at a time" }));
+    const study = within(doc).getByRole("group", { name: "Study the cards one at a time" });
+    expect(within(study).getByText("Card 1 of 3")).toBeTruthy();
+    const flip = within(study).getByRole("button", { name: "Flip" });
+    flip.focus();
+    await userEvent.keyboard("{Enter}");
+    expect(flip.getAttribute("aria-pressed")).toBe("true");
+    expect(within(study).getByText(/A group united/u)).toBeTruthy();
+    await userEvent.keyboard("{ArrowRight}");
+    expect(within(study).getByText("Card 2 of 3")).toBeTruthy();
+    expect(within(study).getByText("Republic")).toBeTruthy();
+    await userEvent.keyboard("{ArrowLeft}");
+    expect(within(study).getByText("Card 1 of 3")).toBeTruthy();
+    // The arrows act only while focus is inside the study group.
+    (within(doc).getByRole("button", { name: "Study one at a time" }) as HTMLElement).focus();
+    await userEvent.keyboard("{ArrowRight}");
+    expect(within(study).getByText("Card 1 of 3")).toBeTruthy();
   });
 });

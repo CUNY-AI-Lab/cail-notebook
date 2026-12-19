@@ -19,5 +19,6 @@ describe("prompts", () => {
   it("studio prompts", () => {
     for (const kind of ARTIFACT_KINDS) expect(studioSystemPrompt(kind, null)).toMatchSnapshot(kind);
     expect(studioSystemPrompt("faq", "es")).toContain("in this language: es");
+    expect(studioSystemPrompt("quiz", null, "week 5, <harder> questions")).toMatchSnapshot("with focus");
   });
 });

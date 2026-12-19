@@ -20,6 +20,10 @@ const PATHS = {
   "k-faq": "M9 9a3 3 0 1 1 4 2.8c-.6.3-1 .9-1 1.6V15M12 19h.01",
   "k-timeline": "M12 3v18M12 7h5M12 12H7M12 17h5",
   "k-quiz": "M4 4h16v16H4zM8 12l3 3 5-6",
+  // Two cards, one behind the other.
+  "k-flashcards": "M7 7h13v12H7zM4 4h13v3M4 4v12h3",
+  // Two speech bubbles.
+  "k-discussion": "M3 4h12v8H8l-4 3v-3H3zM9 15v2h7l4 3v-3h1V9h-3",
   chevron: "M6 9l6 6 6-6",
   search: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4",
   plus: "M12 5v14M5 12h14",

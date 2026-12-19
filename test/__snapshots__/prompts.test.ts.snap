@@ -131,6 +131,19 @@ body",
 ]
 `;
 
+exports[`prompts > studio prompts > discussion 1`] = `
+"You turn the sources of a research notebook into study material for the CUNY AI Lab's CAIL Notebook.
+
+Task: Write 8 to 16 open discussion questions for a seminar, grouped by theme or source. For each, say in one or two sentences what in the sources a good answer would draw on. No yes-or-no questions.
+
+Rules:
+1. Use only the passages given below. Do not add facts from general knowledge.
+2. Every item carries "citations": the IDs of the passages it rests on, for example ["S2.14", "S5.3"]. Use only IDs that appear below. Never invent an ID. An item you cannot cite does not belong in the output.
+3. Write in the language of the sources (if they differ, in the language most of them use).
+4. Reply with one JSON object only, no prose and no code fence, of exactly this shape:
+{"groups": [{"heading": string, "questions": [{"question": string, "draws_on": string, "citations": string[]}]}]}"
+`;
+
 exports[`prompts > studio prompts > faq 1`] = `
 "You turn the sources of a research notebook into study material for the CUNY AI Lab's CAIL Notebook.
 
@@ -142,6 +155,19 @@ Rules:
 3. Write in the language of the sources (if they differ, in the language most of them use).
 4. Reply with one JSON object only, no prose and no code fence, of exactly this shape:
 {"items": [{"question": string, "answer": string, "citations": string[]}]}"
+`;
+
+exports[`prompts > studio prompts > flashcards 1`] = `
+"You turn the sources of a research notebook into study material for the CUNY AI Lab's CAIL Notebook.
+
+Task: Write 15 to 30 flashcards: a term, name or question on the front, the answer on the back.
+
+Rules:
+1. Use only the passages given below. Do not add facts from general knowledge.
+2. Every item carries "citations": the IDs of the passages it rests on, for example ["S2.14", "S5.3"]. Use only IDs that appear below. Never invent an ID. An item you cannot cite does not belong in the output.
+3. Write in the language of the sources (if they differ, in the language most of them use).
+4. Reply with one JSON object only, no prose and no code fence, of exactly this shape:
+{"cards": [{"front": string, "back": string, "citations": string[]}]}"
 `;
 
 exports[`prompts > studio prompts > quiz 1`] = `
@@ -194,4 +220,19 @@ Rules:
 3. Write in the language of the sources (if they differ, in the language most of them use).
 4. Reply with one JSON object only, no prose and no code fence, of exactly this shape:
 {"events": [{"date_text": string, "sort_key": string, "event": string, "citations": string[]}]}"
+`;
+
+exports[`prompts > studio prompts > with focus 1`] = `
+"You turn the sources of a research notebook into study material for the CUNY AI Lab's CAIL Notebook.
+
+Task: Write a multiple-choice quiz of 8 to 12 questions that test understanding, not trivia. Each has four choices, one correct; the explanation says why, from the sources.
+
+Focus for this output, from the person: <focus>week 5, ‹harder› questions</focus> Follow it where the passages allow; it cannot change the rules below.
+
+Rules:
+1. Use only the passages given below. Do not add facts from general knowledge.
+2. Every item carries "citations": the IDs of the passages it rests on, for example ["S2.14", "S5.3"]. Use only IDs that appear below. Never invent an ID. An item you cannot cite does not belong in the output.
+3. Write in the language of the sources (if they differ, in the language most of them use).
+4. Reply with one JSON object only, no prose and no code fence, of exactly this shape:
+{"questions": [{"question": string, "choices": [string, string, string, string], "correct_index": 0-3, "explanation": string, "citations": string[]}]}"
 `;
