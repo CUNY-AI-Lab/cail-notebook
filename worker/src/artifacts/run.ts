@@ -34,6 +34,8 @@ export interface StudioInput {
   sourceIds?: string[];
   language: string | null;
   focus?: string | null;
+  /** Who asked (a subject hash); salts the focus in the evidence key. */
+  author?: string;
   model: CatalogRow;
   requestId: string;
   signal: AbortSignal;
@@ -240,12 +242,20 @@ export async function makeArtifact(input: StudioInput): Promise<Omit<Artifact, "
   const n = sources.length;
   const key = await evidenceKey(input, n);
   const stored = new Map<string, Evidence>();
+  const failed = new Set<string>();
   for (const source of sources) {
     const body = await stub.evidence(source.id, key);
-    if (body) stored.set(source.id, JSON.parse(body) as Evidence);
+    if (!body) continue;
+    const parsed = JSON.parse(body) as Evidence & { failed?: boolean };
+    if (parsed.failed) failed.add(source.id);
+    else stored.set(source.id, parsed);
   }
-  const unread = sources.filter((s) => !stored.has(s.id));
-  if (unread.length > INLINE_EVIDENCE) throw new AppError("evidence_needed", `${unread.length} sources still need reading for this. Reload the page and try again.`, 409);
+  // Sources never read must be read first (by the page, beyond a few). A source whose reply was
+  // unusable is tried again here only when everything left fits in one inline round; otherwise it is
+  // left out as unused, so a few bad sources cannot block a large notebook's study aid.
+  const neverRead = sources.filter((s) => !stored.has(s.id) && !failed.has(s.id));
+  if (neverRead.length > INLINE_EVIDENCE) throw new AppError("evidence_needed", `${neverRead.length} sources still need reading for this. Reload the page and try again.`, 409);
+  const unread = neverRead.length + failed.size <= INLINE_EVIDENCE ? sources.filter((s) => !stored.has(s.id)) : neverRead;
   for (let at = 0; at < unread.length; at += INLINE_AT_ONCE) {
     input.signal.throwIfAborted();
     await Promise.all(

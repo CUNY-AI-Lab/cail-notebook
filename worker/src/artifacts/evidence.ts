@@ -5,7 +5,7 @@
 // Evidence is stored per source, so a second study aid of the same kind reads nothing again.
 import { z } from "zod";
 import type { StudyKind } from "../../../shared/types";
-import { AppError } from "../errors";
+import { AppError, errorShape } from "../errors";
 import { chatOnce, modelControls } from "../gateway/client";
 import { EVIDENCE_SCHEMAS, jsonFormat } from "../gateway/formats";
 import { escapeText, passageBlock } from "../prompts/chat";
@@ -69,15 +69,17 @@ export function candidatesPerSource(kind: StudyKind, sourceCount: number): numbe
 }
 
 /** SHA-256 of the focus, hex, first 16 characters; "" for none. */
-export async function focusHash(focus: string | null | undefined): Promise<string> {
+export async function focusHash(focus: string | null | undefined, author = ""): Promise<string> {
   const value = (focus ?? "").replace(/\s+/gu, " ").trim().toLowerCase();
   if (!value) return "";
-  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)));
+  // Salted with who asked: whether evidence is cached must not let one member confirm a guess at
+  // another member's private focus.
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${author}\n${value}`)));
   return [...digest.slice(0, 8)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-export async function evidenceKey(input: Pick<StudioInput, "kind" | "model" | "focus" | "language">, sourceCount: number): Promise<EvidenceKey> {
-  return { kind: `${input.kind}:${candidatesPerSource(input.kind, sourceCount)}`, model: input.model.id, prompt_version: EVIDENCE_VERSION, focus_hash: await focusHash(input.focus), language: input.language ?? "" };
+export async function evidenceKey(input: Pick<StudioInput, "kind" | "model" | "focus" | "language" | "author">, sourceCount: number): Promise<EvidenceKey> {
+  return { kind: `${input.kind}:${candidatesPerSource(input.kind, sourceCount)}`, model: input.model.id, prompt_version: EVIDENCE_VERSION, focus_hash: await focusHash(input.focus, input.author ?? ""), language: input.language ?? "" };
 }
 
 /** Text folded for comparing a quote with a passage: letters and digits only, lower case, single spaces. */
@@ -246,12 +248,22 @@ export async function evidenceFor(input: StudioInput, source: SourceForModel, so
   const stored = await input.stub.evidence(source.id, key);
   if (stored) {
     try {
-      return { evidence: JSON.parse(stored) as Evidence, cached: true };
+      const parsed = JSON.parse(stored) as Evidence & { failed?: boolean };
+      // A source that failed before is read again when asked for directly.
+      if (!parsed.failed) return { evidence: parsed, cached: true };
     } catch {
       // Unreadable: make it again.
     }
   }
-  const evidence = await sourceEvidence(input, source, sourceCount);
+  let evidence: Evidence;
+  try {
+    evidence = await sourceEvidence(input, source, sourceCount);
+  } catch (error) {
+    // A reply the model got wrong is kept as "read, nothing usable", so a large notebook is not
+    // asked to read that source again on every try and the study aid can still be made without it.
+    if (errorShape(error).code === "invalid_model_response") await input.stub.putEvidence(source.id, key, JSON.stringify({ candidates: [], dropped: 0, moved: 0, failed: true }));
+    throw error;
+  }
   await input.stub.putEvidence(source.id, key, JSON.stringify(evidence));
   return { evidence, cached: false };
 }

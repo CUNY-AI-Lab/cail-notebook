@@ -89,7 +89,8 @@ export function* closedPrefixes(content: string): Generator<unknown> {
       cuts.push({ at: i + 1, open: stack.map((c) => (c === "{" ? "}" : "]")).reverse().join("") });
     }
   }
-  for (let k = cuts.length - 1; k >= 0; k--) {
+  // Only the last few cuts: each try re-repairs the whole prefix, so trying every cut is quadratic.
+  for (let k = cuts.length - 1; k >= Math.max(0, cuts.length - 20); k--) {
     const { at, open } = cuts[k]!;
     const parsed = tryParse(repairJson(text.slice(0, at) + open));
     if (parsed.ok) yield parsed.value;

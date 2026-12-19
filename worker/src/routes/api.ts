@@ -212,6 +212,7 @@ async function studioInput(c: Ctx, stub: ReturnType<typeof notebookStub>, body: 
     ...(sourceIds ? { sourceIds } : {}),
     language: optionalLanguage(body.language),
     focus: optionalFocus(body.focus),
+    author: await subjectHash(c.get("caller").subject),
     model: await resolveChatModel(c.env, typeof body.model === "string" ? body.model : undefined),
     requestId: c.get("requestId"),
     signal: c.get("signal"),

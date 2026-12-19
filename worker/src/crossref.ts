@@ -20,7 +20,7 @@ const DOI_IN_TEXT = /\b10\.\d{4,9}\/[-._;()/:A-Z0-9<>[\]]+/iu;
 
 /** A DOI with its trailing punctuation removed and lower-cased (DOIs are case-insensitive), or null. */
 export function cleanDoi(value: string): string | null {
-  const doi = value.trim().replace(/^(https?:\/\/(dx\.)?doi\.org\/|doi:\s*)/iu, "").replace(/[.,;:)\]>]+$/u, "");
+  const doi = value.slice(0, 300).trim().replace(/^(https?:\/\/(dx\.)?doi\.org\/|doi:\s*)/iu, "").replace(/[.,;:)\]>]+$/u, "");
   return /^10\.\d{4,9}\/\S+$/u.test(doi) && doi.length <= 200 ? doi.toLowerCase() : null;
 }
 
@@ -92,7 +92,8 @@ export async function lookupDoi(doi: string, options: { mailto?: string; signal?
     const response = await (options.fetcher ?? fetch)(url, {
       headers: { accept: "application/json", "user-agent": `CAIL-Notebook/1.0 (https://github.com/CUNY-AI-Lab/cail-notebook${mailto ? `; mailto:${mailto}` : ""})` },
       signal: AbortSignal.any(signals),
-      redirect: "follow",
+      // Only api.crossref.org answers: a redirect elsewhere is a failure, not followed.
+      redirect: "manual",
     });
     if (!response.ok || !response.body) return null;
     const declared = Number(response.headers.get("content-length"));

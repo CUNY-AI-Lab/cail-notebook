@@ -8,15 +8,18 @@
 import type { ToolCall } from "./client";
 
 const BAR = "[|\\uFF5C]{1,2}";
-const TAG = (name: string) => `<\\s*${BAR}\\s*DSML\\s*${BAR}\\s*${name}`;
-const CLOSE = (name: string) => `<\\s*/\\s*${BAR}\\s*DSML\\s*${BAR}\\s*${name}\\s*>`;
-const OPEN = new RegExp(`<\\s*/?\\s*${BAR}\\s*DSML\\s*${BAR}`, "u");
+const TAG = (name: string) => `<\\s{0,8}${BAR}\\s{0,8}DSML\\s{0,8}${BAR}\\s{0,8}${name}`;
+const CLOSE = (name: string) => `<\\s{0,8}/\\s{0,8}${BAR}\\s{0,8}DSML\\s{0,8}${BAR}\\s{0,8}${name}\\s{0,8}>`;
+// Whitespace runs are bounded: unbounded `\\s*` on both sides of `/?` made a long run of spaces quadratic.
+const OPEN = new RegExp(`<[\\s/]{0,8}${BAR}\\s{0,8}DSML\\s{0,8}${BAR}`, "u");
 const INVOKE_OPEN = new RegExp(`${TAG("invoke")}\\s+name\\s*=\\s*"([^"<>]{1,64})"[^>]*?(/)?\\s*>`, "gu");
 const INVOKE_END = new RegExp(`${CLOSE("invoke")}|${TAG("invoke")}\\b|<\\s*/\\s*${BAR}\\s*DSML\\s*${BAR}\\s*(?:function_calls|tool_calls|toolcalls|calls|tool)\\s*>`, "u");
 const PARAM_OPEN = new RegExp(`${TAG("parameter")}\\s+name\\s*=\\s*"([^"<>]{1,64})"(?:\\s+string\\s*=\\s*"(true|false)")?[^>]*>`, "gu");
 const PARAM_END = new RegExp(`${CLOSE("parameter")}|${TAG("parameter")}\\b`, "u");
 /** A trailing fragment that could still grow into the opening of the markup. */
-const PARTIAL = /^<\s*(?:\/\s*)?(?:[|\uFF5C]{1,2}\s*(?:D(?:S(?:M(?:L\s*(?:[|\uFF5C]{1,2})?)?)?)?)?)?$/u;
+const PARTIAL = /^<[\s/]{0,8}(?:[|\uFF5C]{1,2}\s{0,8}(?:D(?:S(?:M(?:L\s{0,8}(?:[|\uFF5C]{1,2})?)?)?)?)?)?$/u;
+/** Held text longer than this cannot become the opening of the markup, so it is released. */
+const MAX_HELD = 32;
 const NAME = /^[A-Za-z_][\w-]{0,63}$/u;
 
 export function hasToolMarkup(text: string): boolean {
@@ -88,7 +91,7 @@ export class MarkupGuard {
       return all.slice(0, at);
     }
     const lt = all.lastIndexOf("<");
-    if (lt >= 0 && PARTIAL.test(all.slice(lt))) {
+    if (lt >= 0 && all.length - lt <= MAX_HELD && PARTIAL.test(all.slice(lt))) {
       this.held = all.slice(lt);
       return all.slice(0, lt);
     }

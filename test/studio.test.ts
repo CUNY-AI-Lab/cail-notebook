@@ -152,6 +152,22 @@ describe("studio", () => {
     expect(await counts(env)).toEqual({ evidence: 50, reduce: 0 });
   }, 240_000);
 
+  it("a source whose evidence reply is unusable counts as read, so twelve bad sources do not block the study aid", async () => {
+    const env = await studioEnv((body, passages) => {
+      const n = Number(passages[0]!.id.slice(1).split(".")[0]);
+      if (n <= 12) return "not json at all";
+      return { cards: [0, 1, 2, 3, 4, 5].map((i) => ({ front: `Source ${n} card ${i}`, back: "Back", citations: [passages[0]!.id], quote: quoteOf(passages[0]!.text) })) };
+    });
+    const id = await createNotebook(env);
+    for (let n = 1; n <= 14; n++) await addSource(env, id, `Letter ${n} from the harbour office.\n\nThe dockers of pier ${n} met on a Tuesday to talk about wages.`, { title: `Letter ${n}` });
+    const plan = await json(await call(api(`/notebooks/${id}/evidence/plan`), { method: "POST", body: { kind: "flashcards" }, env }));
+    for (const sid of plan.uncached) await (await call(api(`/notebooks/${id}/evidence`), { method: "POST", body: { kind: "flashcards", source_id: sid }, env })).text();
+    expect((await json(await call(api(`/notebooks/${id}/evidence/plan`), { method: "POST", body: { kind: "flashcards" }, env }))).uncached).toEqual([]);
+    const res = await make(env, id, { kind: "flashcards" });
+    expect(res.status).toBe(201);
+    expect((await json(res)).artifact.sources_used).toEqual([13, 14]);
+  }, 120_000);
+
   it("a reduce reply citing an unknown key loses that citation and nothing else; a source it leaves out is added", async () => {
     let reduceReply: (body: any) => unknown = () => ({});
     const env = await studioEnv(
