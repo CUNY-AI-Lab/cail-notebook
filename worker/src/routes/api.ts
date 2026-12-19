@@ -11,7 +11,7 @@ import { eventStream, runTurn, validQuestion } from "../chat";
 import type { Env } from "../env";
 import { AppError, errorShape } from "../errors";
 import { fetchSource } from "../fetch-url";
-import { catalog, chatModels, chatOnce, firstAvailable, gatewayClient, modelControls, resolveChatModel } from "../gateway/client";
+import { boundedJson, catalog, chatModels, chatOnce, correlation, firstAvailable, gatewayClient, modelControls, resolveChatModel } from "../gateway/client";
 import { EMBED_BATCH, embed } from "../gateway/embeddings";
 import { cleanTitle, json, readJson, viaStore, type JsonObject } from "../http";
 import type { Caller } from "../identity";
@@ -26,6 +26,8 @@ import { deleteNotebook } from "../retention";
 import { notebookStub, originalKey, subjectHash } from "../store/address";
 import type { AuthoredKind, ThreadViewer } from "../store/NotebookStore";
 import { quantise } from "../store/search";
+import { TRANSCRIBE } from "../../../shared/transcribe";
+import { base64Of, boundedBytes, DEFAULT_TRANSCRIBE_MODELS, readSegments, readWav, whisperLanguage } from "../transcribe";
 
 export interface Vars {
   caller: Caller;
@@ -195,6 +197,11 @@ function optionalFocus(value: unknown): string | null {
 function ocrModels(env: Env): string[] {
   const configured = (env.OCR_MODELS ?? "").split(",").map((s) => s.trim()).filter(Boolean);
   return configured.length ? configured : DEFAULT_OCR_MODELS;
+}
+
+function transcribeModels(env: Env): string[] {
+  const configured = (env.TRANSCRIBE_MODELS ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+  return configured.length ? configured : DEFAULT_TRANSCRIBE_MODELS;
 }
 
 const embeddingModelOf = (env: Env) => env.EMBEDDING_MODEL || "bge-m3";
@@ -637,7 +644,9 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
     const from = int("from");
     const to = int("to");
     const around = int("around");
-    return json(await viaStore(stub.textWindow(sourceId(c), { ...(from !== undefined ? { from } : {}), ...(to !== undefined ? { to } : {}), ...(around !== undefined ? { around } : {}) })));
+    // "at": seconds into a transcript; the window opens at the section that covers that time.
+    const at = int("at");
+    return json(await viaStore(stub.textWindow(sourceId(c), { ...(from !== undefined ? { from } : {}), ...(to !== undefined ? { to } : {}), ...(around !== undefined ? { around } : {}), ...(at !== undefined ? { at } : {}) })));
   });
 
   api.put("/notebooks/:id/sources/:sid/original", async (c) => {
@@ -799,6 +808,31 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
       throw error;
     }
     return json({ text: reply.content, truncated: reply.finish_reason === "length", model: row.id });
+  });
+
+  // ---- Transcription ----
+
+  // One part of a recording (16 kHz mono 16-bit WAV, at most TRANSCRIBE.maxBytes), sent once to a
+  // speech model through the Gateway on the caller's allowance. The audio is not stored; the reply
+  // is its timed segments. The page sends a recording's parts in order and builds the source.
+  api.post("/transcribe", async (c) => {
+    const started = Date.now();
+    const type = (c.req.header("content-type") ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
+    if (type !== "audio/wav") throw new AppError("invalid_request", "Send the recording as 16 kHz mono WAV.", 415);
+    const length = Number(c.req.header("content-length"));
+    if (!Number.isSafeInteger(length) || length <= 0) throw new AppError("length_required", "The upload must declare its size.", 411);
+    const audio = await boundedBytes(c.req.raw, TRANSCRIBE.maxBytes);
+    const wav = readWav(audio);
+    if (!wav) throw new AppError("invalid_request", "Send the recording as 16 kHz mono 16-bit WAV.", 415);
+    const language = whisperLanguage(optionalLanguage(c.req.query("language")));
+    const row = await firstAvailable(c.env, transcribeModels(c.env), ["automatic-speech-recognition"]);
+    if (!row) throw new AppError("model_unavailable", "No model that can transcribe recordings is available right now.", 503);
+    const requestId = c.get("requestId");
+    const input = { audio: base64Of(audio), task: "transcribe", vad_filter: true, ...(language ? { language } : {}) };
+    const response = await gatewayClient(c.env).run({ model: row.id, input }, c.get("caller").gatewayCredential, { signal: c.get("signal"), correlation: correlation(requestId) });
+    const { segments, language: heard } = readSegments(await boundedJson(response), wav.seconds);
+    logger(c.env).emit("notebook.transcribe", { request_id: requestId, duration_ms: Date.now() - started, error_type: `s${Math.round(wav.seconds)}_g${segments.length}` });
+    return json({ segments, language: heard, duration: Math.round(wav.seconds * 100) / 100, model: row.id });
   });
 
   // ---- Threads and chat ----

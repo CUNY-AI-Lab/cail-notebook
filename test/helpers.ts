@@ -60,6 +60,8 @@ export interface GatewayOptions {
   embeddings?: (inputs: string[]) => Response | number[][] | Promise<Response | number[][]>;
   catalog?: () => Response;
   quota?: () => Response;
+  /** POST /v1/run: a reply body (sent as JSON) or a Response. */
+  run?: (body: any) => unknown | Response | Promise<unknown | Response>;
 }
 
 function sse(chunks: string[], finish = "stop"): Response {
@@ -94,6 +96,10 @@ export function gateway(opts: GatewayOptions = {}): FakeFetcher {
         choices: [{ index: 0, message, finish_reason: reply.finish_reason ?? (reply.tool_calls?.length ? "tool_calls" : "stop") }],
         usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
       });
+    }
+    if (path === "/v1/run" && opts.run) {
+      const reply = await opts.run(await request.json());
+      return reply instanceof Response ? reply : Response.json(reply);
     }
     return new Response(`unexpected path ${path}`, { status: 500 });
   });
@@ -198,6 +204,33 @@ export async function events(response: Response): Promise<Array<{ event: string;
       const data = /^data: (.*)$/mu.exec(block)?.[1] ?? "null";
       return { event, data: JSON.parse(data) };
     });
+}
+
+export const runCalls = (env: Env) => (env.GATEWAY as FakeFetcher).calls.filter((r) => new URL(r.url).pathname === "/v1/run");
+
+/** A WAV file of `seconds` of silence in the given format (default: 16 kHz mono 16-bit, what the page sends). */
+export function wav(seconds: number, format: { rate?: number; channels?: number; bits?: number } = {}): Uint8Array {
+  const rate = format.rate ?? 16000;
+  const channels = format.channels ?? 1;
+  const bits = format.bits ?? 16;
+  const data = Math.round(seconds * rate) * channels * (bits / 8);
+  const out = new Uint8Array(44 + data);
+  const view = new DataView(out.buffer);
+  const ascii = (at: number, text: string) => [...text].forEach((ch, i) => view.setUint8(at + i, ch.charCodeAt(0)));
+  ascii(0, "RIFF");
+  view.setUint32(4, 36 + data, true);
+  ascii(8, "WAVE");
+  ascii(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, channels, true);
+  view.setUint32(24, rate, true);
+  view.setUint32(28, rate * channels * (bits / 8), true);
+  view.setUint16(32, channels * (bits / 8), true);
+  view.setUint16(34, bits, true);
+  ascii(36, "data");
+  view.setUint32(40, data, true);
+  return out;
 }
 
 export const chatCalls = (env: Env) => (env.GATEWAY as FakeFetcher).calls.filter((r) => new URL(r.url).pathname === "/v1/chat/completions");

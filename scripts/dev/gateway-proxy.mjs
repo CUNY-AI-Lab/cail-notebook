@@ -5,7 +5,7 @@ import { createServer } from "node:http";
 import { Readable } from "node:stream";
 
 const UPSTREAM = "https://tools.ailab.gc.cuny.edu";
-const ALLOWED = new Set(["/v1/catalog", "/v1/quota", "/v1/embeddings", "/v1/chat/completions"]);
+const ALLOWED = new Set(["/v1/catalog", "/v1/quota", "/v1/embeddings", "/v1/chat/completions", "/v1/run"]);
 
 export function startGatewayProxy(key, { port = 0, onCall } = {}) {
   if (!key || !/^[\x21-\x7e]+$/.test(key)) throw new Error("CAIL_API_KEY is missing or malformed.");

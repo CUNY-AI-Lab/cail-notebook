@@ -8,6 +8,7 @@ import { estimateTokens, normalise, pageAt, splitPassages, type PageRange } from
 import { DIMENSIONS, ftsQuery, fuse, normalised, queryTerms, topRows } from "./search";
 import { snippetFor } from "./find";
 import { MIGRATIONS, SCHEMA_VERSION } from "./schema";
+import { labelSeconds } from "../../../shared/transcribe";
 
 /** Source text is stored in chunks: a SQLite row in a Durable Object holds at most 2 MB. */
 const TEXT_CHUNK = 200_000;
@@ -359,7 +360,7 @@ export class NotebookStore extends DurableObject {
   }
 
   /** Page-ranged text and passage ranges for the viewer. `around` (a passage seq) picks the window. */
-  async textWindow(id: string, request: { from?: number; to?: number; around?: number }): Promise<TextWindow> {
+  async textWindow(id: string, request: { from?: number; to?: number; around?: number; at?: number }): Promise<TextWindow> {
     this.summary(id);
     const text = this.text(id);
     let pages = this.pages(id).map(([start, end, label]) => ({ start, end, label: label as string | null }));
@@ -380,6 +381,19 @@ export class NotebookStore extends DurableObject {
         if (index < 0) index = Math.max(0, pages.findLastIndex((page) => page.start <= start));
         from = Math.max(0, index - 1);
         to = Math.min(pages.length - 1, index + 1);
+      }
+    }
+    if (request.at !== undefined) {
+      // A time in a transcript: the last section that starts at or before it.
+      let index = -1;
+      pages.forEach((page, i) => {
+        const seconds = labelSeconds(page.label);
+        if (seconds !== null && seconds <= (request.at as number)) index = i;
+      });
+      if (index < 0 && pages.some((page) => labelSeconds(page.label) !== null)) index = 0;
+      if (index >= 0) {
+        from = index;
+        to = Math.min(pages.length - 1, index + 2);
       }
     }
     if (to - from > 9) to = from + 9;

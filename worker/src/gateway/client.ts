@@ -137,7 +137,7 @@ export interface ModelReply {
   usage: { prompt_tokens?: number; completion_tokens?: number } | null;
 }
 
-async function boundedJson(response: Response): Promise<unknown> {
+export async function boundedJson(response: Response): Promise<unknown> {
   const reader = response.body?.getReader();
   if (!reader) return null;
   const decoder = new TextDecoder();

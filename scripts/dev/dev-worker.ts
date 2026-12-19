@@ -74,6 +74,7 @@ const CATALOG = {
   object: "list",
   data: [
     { id: "dev-model", object: "model", name: "Local scripted model", task: "Text Generation", recommended: true, tier: "recommended", order: 1, status: "active", modality: "text", provider: "workers-ai", upstream_model: "dev", pricing_known: "catalog", streaming: true, sunset: null, capabilities: ["text-generation", "function-calling", "vision"], context_length: 131072, registry_url: null, pricing: { currency: "USD", unit: "million_tokens", input: 0, output: 0, basis: "standard" }, model_name: "dev", model_group: "dev" },
+    { id: "whisper-large-v3-turbo", object: "model", name: "Whisper Large v3 Turbo", task: "Automatic Speech Recognition", recommended: true, tier: "recommended", order: 7, status: "active", modality: "text", provider: "workers-ai", upstream_model: "whisper-large-v3-turbo", pricing_known: "catalog", streaming: false, sunset: null, capabilities: ["automatic-speech-recognition"], context_length: null, registry_url: null, model_name: "whisper", model_group: "whisper" },
     { id: "bge-m3", object: "model", name: "BGE M3", task: "Text Embeddings", recommended: false, tier: "advanced", order: 11, status: "active", modality: "text", provider: "workers-ai", upstream_model: "bge-m3", pricing_known: "catalog", streaming: false, sunset: null, capabilities: ["text-embedding"], context_length: null, registry_url: null, pricing: { currency: "USD", unit: "million_tokens", input: 0, output: 0, basis: "standard" }, model_name: "bge-m3", model_group: "bge" },
   ],
 };
@@ -85,11 +86,31 @@ const lastUserText = (messages: Array<{ role?: unknown; content: unknown }>) => 
   return typeof last?.content === "string" ? last.content : "";
 };
 
+/**
+ * The scripted speech model: one segment every 5 seconds of the part's audio, saying where it is.
+ * A part whose audio is louder than silence anywhere is "speech"; pure silence gives no segments.
+ */
+function scriptedTranscription(input: { audio?: unknown }): Response {
+  const binary = atob(typeof input.audio === "string" ? input.audio : "");
+  const seconds = Math.max(0, (binary.length - 44) / 32000);
+  let loud = false;
+  for (let at = 44; at + 1 < binary.length && !loud; at += 64) loud = Math.abs((binary.charCodeAt(at) | (binary.charCodeAt(at + 1) << 8)) << 16 >> 16) > 300;
+  const segments = [];
+  if (loud) for (let start = 0; start < seconds; start += 5) segments.push({ start, end: Math.min(seconds, start + 5), text: `Liberty is to faction what air is to fire, said ${Math.floor(start)} seconds into this part.`, words: [] });
+  return Response.json({ transcription_info: { language: "en", duration: seconds }, text: segments.map((s) => s.text).join(" "), segments, vtt: "" });
+}
+
 /** The scripted Gateway: answers cite the first passages it was shown. */
 async function scripted(request: Request): Promise<Response> {
   const path = new URL(request.url).pathname;
   if (path === "/v1/catalog") return Response.json(CATALOG);
   if (path === "/v1/quota") return Response.json(quotaSnapshotBody());
+  if (path === "/v1/run") {
+    const body = (await request.json()) as { model?: string; input?: { audio?: unknown } };
+    // A slow model, as the real one is (about a tenth of the audio's length), shortened.
+    await new Promise((r) => setTimeout(r, 400));
+    return scriptedTranscription(body.input ?? {});
+  }
   if (path === "/v1/embeddings") {
     const { input } = (await request.json()) as { input: string[] };
     return Response.json({ object: "list", model: "bge-m3", data: input.map((text, index) => ({ object: "embedding", index, embedding: vector(text) })) });

@@ -18,6 +18,8 @@ export interface Env {
   CAIL_LOG_ENV?: string;
   EMBEDDING_MODEL?: string;
   OCR_MODELS?: string;
+  /** Speech-to-text models to try, in order (default whisper-large-v3-turbo). */
+  TRANSCRIBE_MODELS?: string;
   MAX_NOTEBOOKS?: string;
   MAX_SOURCES?: string;
   MAX_PASSAGES?: string;
