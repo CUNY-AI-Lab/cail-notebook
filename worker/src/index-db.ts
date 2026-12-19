@@ -358,29 +358,49 @@ export async function recordShareAuthor(db: D1Database, notebookId: string, subj
 }
 
 /**
- * True when the member is still recorded against a share of this notebook that still exists (a
- * class share as well as an email share, say). A record left behind by a share that is gone does not count.
+ * Whether one share exists in the notebook, and the author keys whose private items may go when it
+ * is removed. Only purge when it is certain nobody among them keeps access another way: every other
+ * live share must be an email share (or an older link membership) recorded to someone else. A live
+ * class share, or a live share with nobody recorded yet, could still include them, so nobody is
+ * purged then; the owner's "Delete their private items" still clears what is left.
  */
-async function stillShared(db: D1Database, notebookId: string, author: string): Promise<boolean> {
-  const row = await db
-    .prepare(
-      `SELECT 1 FROM share_authors a WHERE a.notebook_id = ?1 AND a.author = ?2
-         AND (EXISTS (SELECT 1 FROM notebook_shares s WHERE s.notebook_id = ?1 AND s.id = a.share_id)
-           OR EXISTS (SELECT 1 FROM notebook_members m WHERE m.notebook_id = ?1 AND (m.id = a.share_id OR m.share_id = a.share_id)))
-       LIMIT 1`,
-    )
-    .bind(notebookId, author)
+export async function sharePurgePlan(db: D1Database, notebookId: string, shareId: string): Promise<{ exists: boolean; authors: string[] }> {
+  const exists = await db
+    .prepare("SELECT 1 FROM notebook_shares WHERE id = ?1 AND notebook_id = ?2 UNION ALL SELECT 1 FROM notebook_members WHERE id = ?1 AND notebook_id = ?2 LIMIT 1")
+    .bind(shareId, notebookId)
     .first();
-  return row !== null;
+  if (!exists) return { exists: false, authors: [] };
+  const linked = (await db.prepare("SELECT author FROM share_authors WHERE notebook_id = ? AND share_id = ?").bind(notebookId, shareId).all<{ author: string }>()).results.map((r) => r.author);
+  if (!linked.length) return { exists: true, authors: [] };
+  const classes = await db.prepare("SELECT 1 FROM notebook_shares WHERE notebook_id = ? AND kind = 'class' AND id != ? LIMIT 1").bind(notebookId, shareId).first();
+  if (classes) return { exists: true, authors: [] };
+  const authors: string[] = [];
+  for (const author of linked) {
+    // A live share other than this one that nobody is recorded against yet, or that is recorded to
+    // this author, means they may keep access.
+    const uncertain = await db
+      .prepare(
+        `WITH live(id) AS (
+           SELECT id FROM notebook_shares WHERE notebook_id = ?1 AND id != ?3
+           UNION SELECT id FROM notebook_members WHERE notebook_id = ?1 AND share_id IS NULL AND id != ?3)
+         SELECT 1 FROM live
+         WHERE NOT EXISTS (SELECT 1 FROM share_authors a WHERE a.notebook_id = ?1 AND a.share_id = live.id)
+            OR EXISTS (SELECT 1 FROM share_authors a WHERE a.notebook_id = ?1 AND a.share_id = live.id AND a.author = ?2)
+         LIMIT 1`,
+      )
+      .bind(notebookId, author, shareId)
+      .first();
+    if (!uncertain) authors.push(author);
+  }
+  return { exists: true, authors };
 }
 
 /**
- * Stops sharing with one person, class or older link member. Returns whether it existed, and the
- * author keys of members whose only recorded access was this share: their private items can go.
- * Anyone still recorded against another live share of the notebook keeps theirs.
+ * Stops sharing with one person, class or older link member, and forgets who was recorded against
+ * it. Returns whether it existed. Call after purging what `sharePurgePlan` allowed, so a failed
+ * purge leaves the share in place to be removed (and purged) again.
  */
-export async function removeShare(db: D1Database, notebookId: string, shareId: string): Promise<{ removed: boolean; orphaned: string[] }> {
-  const linked = await db.prepare("SELECT author FROM share_authors WHERE notebook_id = ? AND share_id = ?").bind(notebookId, shareId).all<{ author: string }>();
+export async function removeShare(db: D1Database, notebookId: string, shareId: string): Promise<boolean> {
   const [share] = await db.batch([
     db.prepare("DELETE FROM notebook_shares WHERE id = ? AND notebook_id = ?").bind(shareId, notebookId),
     db.prepare("DELETE FROM share_invites WHERE share_id = ? AND notebook_id = ?").bind(shareId, notebookId),
@@ -388,11 +408,8 @@ export async function removeShare(db: D1Database, notebookId: string, shareId: s
   ]);
   let removed = share!.meta.changes === 1;
   if (!removed) removed = (await db.prepare("DELETE FROM notebook_members WHERE id = ? AND notebook_id = ?").bind(shareId, notebookId).run()).meta.changes === 1;
-  if (!removed) return { removed, orphaned: [] };
   await db.prepare("DELETE FROM share_authors WHERE notebook_id = ? AND share_id = ?").bind(notebookId, shareId).run();
-  const orphaned: string[] = [];
-  for (const { author } of linked.results) if (!(await stillShared(db, notebookId, author))) orphaned.push(author);
-  return { removed, orphaned };
+  return removed;
 }
 
 /** Forgets a member's recorded shares (when they leave). */

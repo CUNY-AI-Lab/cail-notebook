@@ -15,8 +15,8 @@ import { EMBED_BATCH, embed } from "../gateway/embeddings";
 import { cleanTitle, json, readJson, viaStore, type JsonObject } from "../http";
 import type { Caller } from "../identity";
 import { isId } from "../ids";
-import { accessibleNotebook, addShares, contacts, createNotebook, deleteNotebookRow, hasShares, leaveNotebook, listNotebooks, listSharedNotebooks, listSharedWith, rememberContacts, releaseUpload, forgetShareAuthor, recordShareAuthor, removeShare, renameNotebook, setNotebookSettings, sharedWithClasses, type NotebookSettings, INVITE_TOKEN, newInviteToken, personShare, putInvitation, redeemInvitation, setDelivery, tokenHash, reserveUpload, setCounts, setOwnerIdentity, sharersWithMe, touchNotebook } from "../index-db";
-import { handlesFor, INVITE_DAYS, sendInvitation, SHARE_LIMITS, sharingAvailable, sharingProfile, splitEmails, taughtClasses } from "../sharing";
+import { accessibleNotebook, addShares, contacts, createNotebook, deleteNotebookRow, hasShares, leaveNotebook, listNotebooks, listSharedNotebooks, listSharedWith, rememberContacts, releaseUpload, forgetShareAuthor, recordShareAuthor, removeShare, sharePurgePlan, renameNotebook, setNotebookSettings, sharedWithClasses, type NotebookSettings, INVITE_TOKEN, newInviteToken, personShare, putInvitation, redeemInvitation, setDelivery, tokenHash, reserveUpload, setCounts, setOwnerIdentity, sharersWithMe, touchNotebook } from "../index-db";
+import { handlesFor, INVITE_DAYS, sendInvitation, SHARE_LIMITS, sharingAvailable, sharingProfile, splitEmails, taughtClasses, type SharingProfile } from "../sharing";
 import { limits as limitsOf, type Limits, DAY_MS, wholeContextLimit } from "../limits";
 import { logChatTurn, logger } from "../logging";
 import { validPages, type PageRange } from "../passages";
@@ -59,26 +59,21 @@ async function owned(c: Ctx, options: { ownerOnly?: boolean } = {}) {
   // Owners and link members are found without Admission; only a notebook with email or class
   // shares asks for the caller's handles and classes.
   let access = await accessibleNotebook(c.env.DB, caller, id);
-  if (!access && (await hasShares(c.env.DB, id))) access = await accessibleNotebook(c.env.DB, caller, id, await sharingProfile(c.env, caller));
+  let profile: SharingProfile | null = null;
+  if (!access && (await hasShares(c.env.DB, id))) access = await accessibleNotebook(c.env.DB, caller, id, (profile = await sharingProfile(c.env, caller)));
   if (!access) throw notFound();
   if (options.ownerOnly && access.role !== "owner") throw ownerOnly();
   const subject = access.ownerSubject;
   const viewer = { author: await subjectHash(caller), owner: access.role === "owner" };
+  // Every request from a member records which shares give them access (INSERT OR IGNORE), so
+  // removing a share can tell whose private items may go. A link member's other shares are not
+  // looked up (that would ask Admission on every request); the purge treats them as unknown.
+  if (access.role === "member") await recordShareAuthor(c.env.DB, id, caller, viewer.author, profile);
   return { notebook: access.notebook, stub: notebookStub(c.env, subject, id), subject, role: access.role, viewer, settings: access.settings };
 }
 
 type Access = Awaited<ReturnType<typeof owned>>;
 
-/**
- * For a member: records which shares give them access, so removing a share can remove their private
- * items. Called when they open the notebook and when they save something.
- */
-async function recordMember(c: Ctx, access: Access): Promise<void> {
-  if (access.role !== "member") return;
-  const caller = c.get("caller").subject;
-  const profile = (await hasShares(c.env.DB, access.notebook.id)) ? await sharingProfile(c.env, caller) : null;
-  await recordShareAuthor(c.env.DB, access.notebook.id, caller, access.viewer.author, profile);
-}
 
 /**
  * Members may change or delete only what they added; the owner may change anything. Something that
@@ -227,7 +222,7 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
   api.get("/notebooks/:id", async (c) => {
     const access = await owned(c);
     const { notebook, stub, viewer, settings } = access;
-    const [sources, threads] = await Promise.all([stub.listSources(viewer), stub.listThreads(viewer), recordMember(c, access)]);
+    const [sources, threads] = await Promise.all([stub.listSources(viewer), stub.listThreads(viewer)]);
     return json({ notebook, sources, threads, settings });
   });
 
@@ -417,12 +412,15 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
   /** Stops sharing with one person, class or older link member. */
   api.delete("/notebooks/:id/shares/:sid", async (c) => {
     const { notebook, stub } = await owned(c, { ownerOnly: true });
-    const { removed, orphaned } = await removeShare(c.env.DB, notebook.id, sourceId(c, "sid"));
-    if (!removed) throw notFound();
-    // Members whose only recorded access was this share: their private items and conversations go.
-    // A member with no record (shared before this was kept, and not back since) keeps theirs until
-    // the owner clears members' private items.
-    for (const author of orphaned) await stub.deleteAuthored(author);
+    const shareId = sourceId(c, "sid");
+    const plan = await sharePurgePlan(c.env.DB, notebook.id, shareId);
+    if (!plan.exists) throw notFound();
+    // Members certain to lose access with this share: their private items and conversations go
+    // first, so a failure leaves the share (and its records) to be removed again. Anyone who might
+    // keep access another way keeps theirs until the owner clears members' private items.
+    for (const author of plan.authors) await stub.deleteAuthored(author);
+    if (!(await removeShare(c.env.DB, notebook.id, shareId))) throw notFound();
+    for (const author of plan.authors) await forgetShareAuthor(c.env.DB, notebook.id, author);
     return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
   });
 
@@ -590,13 +588,16 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
 
   api.post("/notebooks/:id/jobs/:jid/step", async (c) => {
     const started = Date.now();
-    const { subject, notebook, stub, viewer } = await owned(c);
+    const access = await owned(c);
+    const { subject, notebook, stub, viewer } = access;
     const jobId = sourceId(c, "jid");
     const body = c.req.header("content-type")?.startsWith("application/json") ? await readJson(c.req.raw, 4096) : {};
     const credential = c.get("caller").gatewayCredential;
     const signal = c.get("signal");
     const requestId = c.get("requestId");
     let job: JobState = await viaStore(stub.job(jobId));
+    // Only the person who added the source, or the owner, drives its indexing (on their allowance).
+    await mayChange(access, "source", job.source_id);
     if (typeof body.cursor === "number" && body.cursor !== job.cursor) return json({ job, source: await viaStore(stub.getSource(job.source_id, viewer)) });
     let embedded = 0;
     if (job.state === "embedding") {
@@ -734,7 +735,6 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
     const access = await owned(c);
     const { stub, viewer } = access;
     const note = await viaStore(stub.saveNote(noteBody(await readJson(c.req.raw, 256 * 1024)), viewer));
-    await recordMember(c, access);
     return json({ note }, 201);
   });
 
@@ -793,7 +793,6 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
     });
     const { dropped: _dropped, ...artifact } = made;
     const saved = await viaStore(stub.addArtifact(artifact, access.viewer));
-    await recordMember(c, access);
     await touchNotebook(c.env.DB, subject, notebook.id, l.retentionDays);
     return json({ artifact: saved }, 201);
   });

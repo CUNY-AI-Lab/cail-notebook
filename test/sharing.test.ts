@@ -3,12 +3,12 @@
 import { runInDurableObject } from "cloudflare:test";
 import { env as testEnv } from "cloudflare:workers";
 import { canonicalTestSubject, TEST_SUBJECTS } from "@cuny-ai-lab/cail-identity/testing";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Env } from "../worker/src/env";
 import { SHARE_LIMITS, type AdmissionSharing, type TaughtClass } from "../worker/src/sharing";
 import { ALICE, BOB, addSource, api, call, createNotebook, json, makeEnv } from "./helpers";
 import { notebookStub, subjectHash } from "../worker/src/store/address";
-import { ITEM_LIMITS } from "../worker/src/store/NotebookStore";
+import { ITEM_LIMITS, NotebookStore } from "../worker/src/store/NotebookStore";
 
 const CAROL = TEST_SUBJECTS.carol;
 const DAVE = canonicalTestSubject("dave");
@@ -580,42 +580,89 @@ describe("members' private items cannot crowd out the notebook", () => {
     expect(bobs.map((n: any) => n.body)).toEqual(["Bob shows this"]);
   });
 
-  it("removing a member removes their private items, unless another share still gives them access", async () => {
+  const sharesOf = async (env: Env, id: string) => (await json(await call(api(`/notebooks/${id}/sharing`), { env }))).shared_with as Array<{ id: string; label: string }>;
+  const unshare = async (env: Env, id: string, label: string) => {
+    const target = (await sharesOf(env, id)).find((s) => s.label.includes(label))!;
+    return call(api(`/notebooks/${id}/shares/${target.id}`), { method: "DELETE", env });
+  };
+  const recorded = async (id: string, as: string) =>
+    (await testEnv.DB.prepare("SELECT COUNT(*) AS c FROM share_authors WHERE notebook_id = ? AND author = ?").bind(id, await subjectHash(as)).first<{ c: number }>())!.c;
+
+  it("removing a share keeps members' items while a class share, or a share nobody is recorded against, could still include them", async () => {
     const { env, id, note, count } = await notebook();
     await share(env, id, { emails: ["carol@bmcc.cuny.edu"] });
     await note(BOB, "Bob's");
     await note(CAROL, "Carol's");
-    const shares = (await json(await call(api(`/notebooks/${id}/sharing`), { env }))).shared_with as Array<{ id: string; label: string }>;
-    const byLabel = (label: string) => shares.find((s) => s.label.includes(label))!.id;
-    expect((await call(api(`/notebooks/${id}/shares/${byLabel("bob@")}`), { method: "DELETE", env })).status).toBe(204);
+    // The class share is still there: Bob might be in the class, so his note stays.
+    expect((await unshare(env, id, "bob@")).status).toBe(204);
+    expect((await json(await count())).private.notes).toBe(2);
+    // Carol is recorded against her email share as well as the class: removing the class keeps hers.
+    expect((await unshare(env, id, "HIST 210")).status).toBe(204);
+    expect((await json(await count())).private.notes).toBe(2);
+    // Her last share goes, and nothing else could include her: her note goes. Bob's stays for the owner to clear.
+    expect((await unshare(env, id, "carol@")).status).toBe(204);
     expect((await json(await count())).private.notes).toBe(1);
-    // Carol has the notebook by email and through the class: removing one keeps her note.
-    await call(api(`/notebooks/${id}/shares/${byLabel("carol@")}`), { method: "DELETE", env });
-    expect((await json(await count())).private.notes).toBe(1);
-    await call(api(`/notebooks/${id}/shares/${byLabel("HIST 210")}`), { method: "DELETE", env });
-    expect((await json(await count())).private.notes).toBe(0);
   });
 
-  it("removing the class share keeps the items of someone still shared with by email; removing that too removes them", async () => {
+  it("removing an email share while a class share remains keeps an unrecorded member's items and access", async () => {
     const { env, id, note, count } = await notebook();
+    await unshare(env, id, "HIST 210");
     await share(env, id, { emails: ["carol@bmcc.cuny.edu"] });
     await note(CAROL, "Carol's");
-    const shares = (await json(await call(api(`/notebooks/${id}/sharing`), { env }))).shared_with as Array<{ id: string; label: string }>;
-    const byLabel = (label: string) => shares.find((s) => s.label.includes(label))!.id;
-    expect((await call(api(`/notebooks/${id}/shares/${byLabel("HIST 210")}`), { method: "DELETE", env })).status).toBe(204);
+    // The class is shared again; Carol has not been back, so nothing records her against it.
+    await share(env, id, { classIds: ["class-hist210"] });
+    expect((await unshare(env, id, "carol@")).status).toBe(204);
     expect((await json(await count())).private.notes).toBe(1);
     expect((await call(api(`/notebooks/${id}/notes`), { as: CAROL, env })).status).toBe(200);
-    await call(api(`/notebooks/${id}/shares/${byLabel("carol@")}`), { method: "DELETE", env });
-    expect((await json(await count())).private.notes).toBe(0);
+  });
+
+  it("purges when it is certain: every other share is an email share recorded to someone else", async () => {
+    const { env, id, note, count } = await notebook();
+    await unshare(env, id, "HIST 210");
+    await share(env, id, { emails: ["carol@bmcc.cuny.edu"] });
+    await note(BOB, "Bob's");
+    await note(CAROL, "Carol's");
+    expect((await unshare(env, id, "bob@")).status).toBe(204);
+    expect((await json(await count())).private.notes).toBe(1);
+    expect(await recorded(id, BOB)).toBe(0);
+    const carols = (await json(await call(api(`/notebooks/${id}/notes`), { as: CAROL, env }))).notes;
+    expect(carols.map((n: any) => n.body)).toEqual(["Carol's"]);
   });
 
   it("a record of a share that no longer exists does not keep a removed member's items", async () => {
     const { env, id, note, count } = await notebook();
+    await unshare(env, id, "HIST 210");
     await note(BOB, "Bob's");
     await testEnv.DB.prepare("INSERT INTO share_authors (notebook_id, share_id, author) VALUES (?, ?, ?)").bind(id, "gone-share", await subjectHash(BOB)).run();
-    const shares = (await json(await call(api(`/notebooks/${id}/sharing`), { env }))).shared_with as Array<{ id: string; label: string }>;
-    await call(api(`/notebooks/${id}/shares/${shares.find((s) => s.label.startsWith("bob@"))!.id}`), { method: "DELETE", env });
+    await unshare(env, id, "bob@");
     expect((await json(await count())).private.notes).toBe(0);
+  });
+
+  it("a purge that fails leaves the share and its records, and removing it again purges", async () => {
+    const { env, id, note, count } = await notebook();
+    await unshare(env, id, "HIST 210");
+    await note(BOB, "Bob's");
+    const failing = vi.spyOn(NotebookStore.prototype, "deleteAuthored").mockRejectedValueOnce(new Error("store unavailable"));
+    try {
+      expect((await unshare(env, id, "bob@")).status).toBeGreaterThanOrEqual(500);
+    } finally {
+      failing.mockRestore();
+    }
+    expect((await sharesOf(env, id)).some((s) => s.label.includes("bob@"))).toBe(true);
+    expect(await recorded(id, BOB)).toBeGreaterThan(0);
+    expect((await json(await count())).private.notes).toBe(1);
+    expect((await unshare(env, id, "bob@")).status).toBe(204);
+    expect((await json(await count())).private.notes).toBe(0);
+    expect(await recorded(id, BOB)).toBe(0);
+  });
+
+  it("only the source's author or the owner steps its indexing job", async () => {
+    const { env, id } = await notebook();
+    const added = await json(await call(api(`/notebooks/${id}/sources`), { method: "POST", as: BOB, env, body: { kind: "text", title: "Bob's letters", text: "Letters about the harbour. ".repeat(20) } }));
+    const step = (as: string) => call(api(`/notebooks/${id}/jobs/${added.source.job.id}/step`), { method: "POST", as, env });
+    expect((await step(CAROL)).status).toBe(403);
+    expect((await step(BOB)).status).toBe(200);
+    expect((await step(ALICE)).status).toBe(200);
   });
 
   it("a member with no recorded share (from before this release) keeps their items until the owner clears them", async () => {

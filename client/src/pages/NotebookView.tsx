@@ -146,7 +146,8 @@ export function NotebookView({ id }: { id: string }) {
         setLoaded(true);
         document.title = `${r.notebook.title} · CAIL Notebook`;
         // Indexing left running when the page last closed resumes from its cursor.
-        r.sources.filter(needsIndexing).forEach((s) => jobs.enqueue(s));
+        // Only the source's author or the owner may step its job.
+        r.sources.filter((s) => needsIndexing(s) && (s.mine || r.notebook.role === "owner")).forEach((s) => jobs.enqueue(s));
       },
       (e) => live && setError(messageOf(e)),
     );
