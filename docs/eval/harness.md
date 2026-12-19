@@ -70,3 +70,36 @@ node scripts/eval/agreement-page.mjs --out <human.json> --report
   items whose verdict changed.
 - `--in` and `--out` quote the sources, so they stay outside the repository. Only the aggregate is
   copied into `docs/eval/`.
+
+## Questions written from random draws, a held-out set and manifest v2 (BUILD-PLAN-5 0B)
+
+Round 5 measures on 218 turns a run: the three public corpora at 16 questions each (12 single, 2
+follow-ups, 2 unanswerable, in `scripts/eval/questions.json`), and five notebooks at 34 each (15
+single, 7 multi-source, 6 follow-ups, 6 unanswerable): the four stress notebooks and `oa`, 16
+open-access articles (4 in Spanish) listed in `scripts/eval/oa-set.json`. The 90 questions of
+release 2026-12-19 are kept unchanged and marked `v1`, and every report prints them apart (the "v1
+subset"), so numbers stay comparable.
+
+- **Draws, not choices.** `scripts/eval/sample-passages.mjs --persist <dir> --notebook <name> --seed 5
+  --n <count>` draws passages from the persisted local store, every source once before any repeats
+  and spread over each source's thirds. One question is written per draw from the worksheet alone,
+  before any run includes it; a draw that is a reference list or boilerplate is skipped and logged.
+- **Checked by script.** `scripts/eval/verify-questions.mjs --persist <dir> --set <name> --file
+  <questions>` fails a key that is not verbatim in a named source, is shorter than 20 folded
+  characters or occurs in a source not named; a question sharing five words in a row with a key; a
+  missing source, `after` or tag; a repeated ID; and type counts that differ from the plan.
+- **Checked by a second reader.** A fresh agent with no system output audits a seeded 20% sample;
+  what it finds is fixed before the question files are frozen. The SHA-256 of each file goes into the
+  release report before the first run; a later change needs a line in `questions-changelog.md`.
+- **Held-out ingest set.** `oa-set.json` lists 44 CC BY (and one public-domain) PDFs never run
+  before their manifest was written: 25 from Crossref's random sample, 15 chosen for hard layouts,
+  and 4 non-articles; 22 carry opaque file names. `all.mjs --heldout <dir> --heldout-manifest <file>`
+  ingests them (the 16 chat PDFs as `oa`, the rest as `heldout`) and scores the articles once, after
+  code freeze. The manifest and the PDFs stay outside the repository.
+- **Manifest v2.** `scripts/eval/verify-manifest.mjs --fixtures <dir>` compares each fixture entry
+  with Crossref (by DOI, else title and first surname) and prints the disagreements; it never edits.
+  `all.mjs --fixtures-v2 <file>` scores the stress PDFs under v1 and v2; the ingest gate must hold
+  under both. The exact author set (no missing and no extra name) is printed, not gated.
+- **Report.** Every gated rate has its Wilson 95% interval beside it; tables by question type and by
+  tag (names a source, names a section, Spanish, which third, v1 or new) follow each chat run, and
+  retrieval prints the same groups. The chat gate "at least 200 answered turns" is printed by number.

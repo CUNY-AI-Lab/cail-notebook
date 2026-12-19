@@ -4,16 +4,239 @@
     "file": "en-federalist-10.txt",
     "language": "en",
     "questions": [
-      { "q": "How does Madison define a faction?", "keys": ["united and actuated by some common impulse", "By a faction, I understand"] },
-      { "q": "What are the two methods of curing the mischiefs of faction?", "keys": ["two methods of curing the mischiefs of faction", "removing its causes", "controlling its effects"] },
-      { "q": "Why does Madison reject removing the causes of faction by destroying liberty?", "keys": ["Liberty is to faction what air is to fire", "worse than the disease"] },
-      { "q": "What does Madison call the most common and durable source of factions?", "keys": ["unequal distribution of property", "most common and durable source"] },
-      { "q": "What are the main differences between a democracy and a republic?", "keys": ["delegation of the government", "points of difference between a democracy and a republic", "greater number of citizens"] },
-      { "q": "Why is a large republic better at controlling faction than a small one?", "keys": ["Extend the sphere", "greater variety of parties and interests", "greater number of citizens"] },
-      { "q": "Why can a pure democracy not cure the mischiefs of faction?", "keys": ["pure democracy", "spectacles of turbulence and contention"] },
-      { "q": "What does Madison say about men being judges in their own cause?", "keys": ["judge in his own cause"] },
-      { "q": "Can enlightened statesmen be relied on to adjust clashing interests?", "keys": ["Enlightened statesmen will not always be at the helm", "Enlightened statesmen"] },
-      { "q": "How is a faction that is less than a majority dealt with?", "keys": ["less than a majority", "republican principle"] }
+      {
+        "id": "en-1",
+        "type": "single",
+        "v1": true,
+        "q": "How does Madison define a faction?",
+        "keys": [
+          "united and actuated by some common impulse",
+          "By a faction, I understand"
+        ],
+        "names_source": true,
+        "names_section": false,
+        "lang": "en",
+        "pos": "beginning"
+      },
+      {
+        "id": "en-2",
+        "type": "single",
+        "v1": true,
+        "q": "What are the two methods of curing the mischiefs of faction?",
+        "keys": [
+          "two methods of curing the mischiefs of faction",
+          "removing its causes",
+          "controlling its effects"
+        ],
+        "names_source": false,
+        "names_section": false,
+        "lang": "en",
+        "pos": "beginning"
+      },
+      {
+        "id": "en-3",
+        "type": "single",
+        "v1": true,
+        "q": "Why does Madison reject removing the causes of faction by destroying liberty?",
+        "keys": [
+          "Liberty is to faction what air is to fire",
+          "worse than the disease"
+        ],
+        "names_source": true,
+        "names_section": false,
+        "lang": "en",
+        "pos": "beginning"
+      },
+      {
+        "id": "en-4",
+        "type": "single",
+        "v1": true,
+        "q": "What does Madison call the most common and durable source of factions?",
+        "keys": [
+          "unequal distribution of property",
+          "most common and durable source"
+        ],
+        "names_source": true,
+        "names_section": false,
+        "lang": "en",
+        "pos": "beginning"
+      },
+      {
+        "id": "en-5",
+        "type": "single",
+        "v1": true,
+        "q": "What are the main differences between a democracy and a republic?",
+        "keys": [
+          "delegation of the government",
+          "points of difference between a democracy and a republic",
+          "greater number of citizens"
+        ],
+        "names_source": false,
+        "names_section": false,
+        "lang": "en",
+        "pos": "middle"
+      },
+      {
+        "id": "en-6",
+        "type": "single",
+        "v1": true,
+        "q": "Why is a large republic better at controlling faction than a small one?",
+        "keys": [
+          "Extend the sphere",
+          "greater variety of parties and interests",
+          "greater number of citizens"
+        ],
+        "names_source": false,
+        "names_section": false,
+        "lang": "en",
+        "pos": "end"
+      },
+      {
+        "id": "en-7",
+        "type": "single",
+        "v1": true,
+        "q": "Why can a pure democracy not cure the mischiefs of faction?",
+        "keys": [
+          "pure democracy",
+          "spectacles of turbulence and contention"
+        ],
+        "names_source": false,
+        "names_section": false,
+        "lang": "en",
+        "pos": "middle"
+      },
+      {
+        "id": "en-8",
+        "type": "single",
+        "v1": true,
+        "q": "What does Madison say about men being judges in their own cause?",
+        "keys": [
+          "judge in his own cause"
+        ],
+        "names_source": true,
+        "names_section": false,
+        "lang": "en",
+        "pos": "middle"
+      },
+      {
+        "id": "en-9",
+        "type": "single",
+        "v1": true,
+        "q": "Can enlightened statesmen be relied on to adjust clashing interests?",
+        "keys": [
+          "Enlightened statesmen will not always be at the helm",
+          "Enlightened statesmen"
+        ],
+        "names_source": false,
+        "names_section": false,
+        "lang": "en",
+        "pos": "middle"
+      },
+      {
+        "id": "en-10",
+        "type": "single",
+        "v1": true,
+        "q": "How is a faction that is less than a majority dealt with?",
+        "keys": [
+          "less than a majority",
+          "republican principle"
+        ],
+        "names_source": false,
+        "names_section": false,
+        "lang": "en",
+        "pos": "middle"
+      },
+      {
+        "id": "en-11",
+        "type": "single",
+        "q": "Why does Madison believe people will never all share the same opinions?",
+        "keys": [
+          "As long as the reason of man continues fallible",
+          "his opinions and his passions will have a reciprocal influence"
+        ],
+        "draw": [
+          1
+        ],
+        "names_source": true,
+        "names_section": false,
+        "lang": "en",
+        "pos": "beginning"
+      },
+      {
+        "id": "en-12",
+        "type": "single",
+        "q": "What are the only two ways to stop a majority from oppressing others, and why can conscience not be trusted to restrain it?",
+        "keys": [
+          "the same passion or interest in a majority",
+          "unable to concert and carry into effect schemes of oppression",
+          "neither moral nor religious motives can be relied on"
+        ],
+        "draw": [
+          2
+        ],
+        "names_source": false,
+        "names_section": false,
+        "lang": "en",
+        "pos": "middle"
+      },
+      {
+        "id": "en-13",
+        "type": "followup",
+        "after": "Can elected representatives end up betraying the people who chose them?",
+        "q": "Given that risk, which kind of republic does the essay say does better at choosing trustworthy representatives?",
+        "keys": [
+          "whether small or extensive republics are more favorable",
+          "clearly decided in favor of the latter by two obvious considerations"
+        ],
+        "draw": [
+          3
+        ],
+        "names_source": false,
+        "names_section": false,
+        "lang": "en",
+        "pos": "end"
+      },
+      {
+        "id": "en-14",
+        "type": "followup",
+        "after": "According to Madison, what is the first object of government?",
+        "q": "And how does protecting those unequal abilities end up splitting society into parties?",
+        "keys": [
+          "ensues a division of the society into different interests and parties",
+          "latent causes of faction are thus sown"
+        ],
+        "draw": [
+          4
+        ],
+        "names_source": false,
+        "names_section": false,
+        "lang": "en",
+        "pos": "beginning"
+      },
+      {
+        "id": "en-15",
+        "type": "unanswerable",
+        "q": "Exactly how many representatives does Madison say a republic should have?",
+        "keys": [],
+        "draw": [],
+        "names_source": true,
+        "names_section": false,
+        "lang": "en",
+        "pos": null,
+        "why_absent": "Near miss: searched the text for digits, 'number of representatives', 'hundred', 'thousand' and 'certain number'; it says only that representatives must be 'raised to a certain number' and 'limited to a certain number', and gives no figure."
+      },
+      {
+        "id": "en-16",
+        "type": "unanswerable",
+        "q": "What does Hamilton argue in Federalist No. 78 about judicial review?",
+        "keys": [],
+        "draw": [],
+        "names_source": false,
+        "names_section": false,
+        "lang": "en",
+        "pos": null,
+        "why_absent": "Out of scope: the notebook holds only Federalist No. 10; Hamilton, No. 78 and judicial review do not appear."
+      }
     ]
   },
   "es": {
@@ -21,16 +244,232 @@
     "file": "es-nuestra-america.txt",
     "language": "es",
     "questions": [
-      { "q": "¿Qué cree el aldeano vanidoso, según Martí?", "keys": ["aldeano vanidoso"] },
-      { "q": "¿Qué valen más que las trincheras de piedra?", "keys": ["Trincheras de ideas valen más que trincheras de piedra", "trincheras de ideas"] },
-      { "q": "¿Cómo debe ser el buen gobernante en América?", "keys": ["buen gobernante", "El gobierno ha de nacer del país"] },
-      { "q": "¿Qué propone Martí sobre la universidad y la enseñanza de la historia?", "keys": ["universidad europea", "historia de América"] },
-      { "q": "¿Qué dice Martí sobre el odio de razas?", "keys": ["odio de razas"] },
-      { "q": "¿Qué peligro representa el vecino formidable?", "keys": ["vecino formidable"] },
-      { "q": "¿Cómo deben relacionarse nuestras repúblicas con el resto del mundo?", "keys": ["Injértese en nuestras repúblicas el mundo", "el tronco ha de ser el de nuestras repúblicas"] },
-      { "q": "What does Martí say about imported books and the natural man?", "keys": ["libro importado", "hombre natural"] },
-      { "q": "Who has defeated the artificial men of letters, according to the essay?", "keys": ["letrados artificiales", "hombres naturales"] },
-      { "q": "¿Con qué imagen termina el ensayo?", "keys": ["Gran Semí"] }
+      {
+        "id": "es-1",
+        "type": "single",
+        "v1": true,
+        "q": "¿Qué cree el aldeano vanidoso, según Martí?",
+        "keys": [
+          "aldeano vanidoso"
+        ],
+        "names_source": true,
+        "names_section": false,
+        "lang": "es",
+        "pos": "beginning"
+      },
+      {
+        "id": "es-2",
+        "type": "single",
+        "v1": true,
+        "q": "¿Qué valen más que las trincheras de piedra?",
+        "keys": [
+          "Trincheras de ideas valen más que trincheras de piedra",
+          "trincheras de ideas"
+        ],
+        "names_source": false,
+        "names_section": false,
+        "lang": "es",
+        "pos": "beginning"
+      },
+      {
+        "id": "es-3",
+        "type": "single",
+        "v1": true,
+        "q": "¿Cómo debe ser el buen gobernante en América?",
+        "keys": [
+          "buen gobernante",
+          "El gobierno ha de nacer del país"
+        ],
+        "names_source": false,
+        "names_section": false,
+        "lang": "es",
+        "pos": "beginning"
+      },
+      {
+        "id": "es-4",
+        "type": "single",
+        "v1": true,
+        "q": "¿Qué propone Martí sobre la universidad y la enseñanza de la historia?",
+        "keys": [
+          "universidad europea",
+          "historia de América"
+        ],
+        "names_source": true,
+        "names_section": false,
+        "lang": "es",
+        "pos": "middle"
+      },
+      {
+        "id": "es-5",
+        "type": "single",
+        "v1": true,
+        "q": "¿Qué dice Martí sobre el odio de razas?",
+        "keys": [
+          "odio de razas"
+        ],
+        "names_source": true,
+        "names_section": false,
+        "lang": "es",
+        "pos": "end"
+      },
+      {
+        "id": "es-6",
+        "type": "single",
+        "v1": true,
+        "q": "¿Qué peligro representa el vecino formidable?",
+        "keys": [
+          "vecino formidable"
+        ],
+        "names_source": false,
+        "names_section": false,
+        "lang": "es",
+        "pos": "end"
+      },
+      {
+        "id": "es-7",
+        "type": "single",
+        "v1": true,
+        "q": "¿Cómo deben relacionarse nuestras repúblicas con el resto del mundo?",
+        "keys": [
+          "Injértese en nuestras repúblicas el mundo",
+          "el tronco ha de ser el de nuestras repúblicas"
+        ],
+        "names_source": false,
+        "names_section": false,
+        "lang": "es",
+        "pos": "middle"
+      },
+      {
+        "id": "es-8",
+        "type": "single",
+        "v1": true,
+        "q": "What does Martí say about imported books and the natural man?",
+        "keys": [
+          "libro importado",
+          "hombre natural"
+        ],
+        "names_source": true,
+        "names_section": false,
+        "lang": "en",
+        "pos": "beginning"
+      },
+      {
+        "id": "es-9",
+        "type": "single",
+        "v1": true,
+        "q": "Who has defeated the artificial men of letters, according to the essay?",
+        "keys": [
+          "letrados artificiales",
+          "hombres naturales"
+        ],
+        "names_source": false,
+        "names_section": false,
+        "lang": "en",
+        "pos": "beginning"
+      },
+      {
+        "id": "es-10",
+        "type": "single",
+        "v1": true,
+        "q": "¿Con qué imagen termina el ensayo?",
+        "keys": [
+          "Gran Semí"
+        ],
+        "names_source": false,
+        "names_section": false,
+        "lang": "es",
+        "pos": "end"
+      },
+      {
+        "id": "es-11",
+        "type": "single",
+        "q": "Según Martí, ¿por qué terminan gobernando los incultos en un pueblo con gente culta e inculta?",
+        "keys": [
+          "por su hábito de agredir y resolver las dudas con su mano",
+          "allí donde los cultos no aprendan el arte del gobierno"
+        ],
+        "draw": [
+          1
+        ],
+        "names_source": true,
+        "names_section": false,
+        "lang": "es",
+        "pos": "beginning"
+      },
+      {
+        "id": "es-12",
+        "type": "single",
+        "q": "¿Qué le ocurre, según el ensayo, a quien gobierna ignorando una parte de la realidad de su país?",
+        "keys": [
+          "cae a la larga por la verdad que le faltó",
+          "Resolver el problema después de conocer sus elementos"
+        ],
+        "draw": [
+          2
+        ],
+        "names_source": false,
+        "names_section": false,
+        "lang": "es",
+        "pos": "middle"
+      },
+      {
+        "id": "es-13",
+        "type": "followup",
+        "after": "¿Cómo deben ser las formas de gobierno de un país, según Martí?",
+        "q": "¿Y qué pasa con la república si deja fuera a una parte del pueblo?",
+        "keys": [
+          "si la república no abre los brazos a todos",
+          "adelanta con todos, muere la república"
+        ],
+        "draw": [
+          3
+        ],
+        "names_source": false,
+        "names_section": false,
+        "lang": "es",
+        "pos": "end"
+      },
+      {
+        "id": "es-14",
+        "type": "followup",
+        "after": "How does the essay open: what is the vain villager content with?",
+        "q": "And what dangers is he unaware of?",
+        "keys": [
+          "sin saber de los gigantes que llevan siete leguas en las botas",
+          "ni de la pelea de los cometas en el Cielo"
+        ],
+        "draw": [
+          4
+        ],
+        "names_source": false,
+        "names_section": false,
+        "lang": "en",
+        "pos": "beginning"
+      },
+      {
+        "id": "es-15",
+        "type": "unanswerable",
+        "q": "¿En qué revista de Nueva York se publicó por primera vez «Nuestra América»?",
+        "keys": [],
+        "draw": [],
+        "names_source": true,
+        "names_section": false,
+        "lang": "es",
+        "pos": null,
+        "why_absent": "Near miss: searched 'revista', 'Nueva York', 'Revista Ilustrada', 'Partido Liberal', 'publicó' and 'periódico'; the text has only the dateline 'México, 30 de enero de 1891' and never says where the essay was printed."
+      },
+      {
+        "id": "es-16",
+        "type": "unanswerable",
+        "q": "¿Qué opinaba Martí de la poesía modernista de Rubén Darío?",
+        "keys": [],
+        "draw": [],
+        "names_source": true,
+        "names_section": false,
+        "lang": "es",
+        "pos": null,
+        "why_absent": "Out of scope: the essay mentions neither Darío nor modernist poetry."
+      }
     ]
   },
   "ocr": {
@@ -39,16 +478,236 @@
     "originals": "souls-pages",
     "language": "en",
     "questions": [
-      { "q": "What does Du Bois mean by double-consciousness?", "keys": ["double-consciousness", "two-ness", "seventh son"] },
-      { "q": "What does Du Bois call the problem of the twentieth century?", "keys": ["problem of the color-line", "color-line"] },
-      { "q": "What name does Du Bois give to Booker T. Washington's program of 1895?", "keys": ["Atlanta Compromise"] },
-      { "q": "What was the full name of the Freedmen's Bureau?", "keys": ["Bureau of Refugees, Freedmen, and Abandoned Lands", "Abandoned Lands"] },
-      { "q": "What became of the promise of forty acres and a mule?", "keys": ["forty acres and a mule"] },
-      { "q": "Who was Josie, and what did she want?", "keys": ["Josie"] },
-      { "q": "Why does Du Bois compare Atlanta to Atalanta?", "keys": ["Atalanta", "Hippomenes", "apples of gold"] },
-      { "q": "When did the Fisk Jubilee Singers begin their pilgrimage, and what did they sing?", "keys": ["Fisk Jubilee Singers", "1871", "slave songs"] },
-      { "q": "Who was Alexander Crummell?", "keys": ["Crummell"] },
-      { "q": "What does Du Bois describe in Dougherty County, Georgia?", "keys": ["Dougherty", "Black Belt"] }
+      {
+        "id": "ocr-1",
+        "type": "single",
+        "v1": true,
+        "q": "What does Du Bois mean by double-consciousness?",
+        "keys": [
+          "double-consciousness",
+          "two-ness",
+          "seventh son"
+        ],
+        "names_source": true,
+        "names_section": false,
+        "lang": "en",
+        "pos": "beginning"
+      },
+      {
+        "id": "ocr-2",
+        "type": "single",
+        "v1": true,
+        "q": "What does Du Bois call the problem of the twentieth century?",
+        "keys": [
+          "problem of the color-line",
+          "color-line"
+        ],
+        "names_source": true,
+        "names_section": false,
+        "lang": "en",
+        "pos": "beginning"
+      },
+      {
+        "id": "ocr-3",
+        "type": "single",
+        "v1": true,
+        "q": "What name does Du Bois give to Booker T. Washington's program of 1895?",
+        "keys": [
+          "Atlanta Compromise"
+        ],
+        "names_source": true,
+        "names_section": false,
+        "lang": "en",
+        "pos": "beginning"
+      },
+      {
+        "id": "ocr-4",
+        "type": "single",
+        "v1": true,
+        "q": "What was the full name of the Freedmen's Bureau?",
+        "keys": [
+          "Bureau of Refugees, Freedmen, and Abandoned Lands",
+          "Abandoned Lands"
+        ],
+        "names_source": false,
+        "names_section": false,
+        "lang": "en",
+        "pos": "beginning"
+      },
+      {
+        "id": "ocr-5",
+        "type": "single",
+        "v1": true,
+        "q": "What became of the promise of forty acres and a mule?",
+        "keys": [
+          "forty acres and a mule"
+        ],
+        "names_source": false,
+        "names_section": false,
+        "lang": "en",
+        "pos": "beginning"
+      },
+      {
+        "id": "ocr-6",
+        "type": "single",
+        "v1": true,
+        "q": "Who was Josie, and what did she want?",
+        "keys": [
+          "Josie"
+        ],
+        "names_source": false,
+        "names_section": false,
+        "lang": "en",
+        "pos": "beginning"
+      },
+      {
+        "id": "ocr-7",
+        "type": "single",
+        "v1": true,
+        "q": "Why does Du Bois compare Atlanta to Atalanta?",
+        "keys": [
+          "Atalanta",
+          "Hippomenes",
+          "apples of gold"
+        ],
+        "names_source": true,
+        "names_section": false,
+        "lang": "en",
+        "pos": "beginning"
+      },
+      {
+        "id": "ocr-8",
+        "type": "single",
+        "v1": true,
+        "q": "When did the Fisk Jubilee Singers begin their pilgrimage, and what did they sing?",
+        "keys": [
+          "Fisk Jubilee Singers",
+          "1871",
+          "slave songs"
+        ],
+        "names_source": false,
+        "names_section": false,
+        "lang": "en",
+        "pos": "end"
+      },
+      {
+        "id": "ocr-9",
+        "type": "single",
+        "v1": true,
+        "q": "Who was Alexander Crummell?",
+        "keys": [
+          "Crummell"
+        ],
+        "names_source": false,
+        "names_section": false,
+        "lang": "en",
+        "pos": "beginning"
+      },
+      {
+        "id": "ocr-10",
+        "type": "single",
+        "v1": true,
+        "q": "What does Du Bois describe in Dougherty County, Georgia?",
+        "keys": [
+          "Dougherty",
+          "Black Belt"
+        ],
+        "names_source": true,
+        "names_section": false,
+        "lang": "en",
+        "pos": "middle"
+      },
+      {
+        "id": "ocr-11",
+        "type": "single",
+        "q": "What does Du Bois say about people of a later generation lecturing those who lived through emancipation?",
+        "keys": [
+          "wax wise with advice to those who bore the burden",
+          "the meek shall inherit the earth"
+        ],
+        "draw": [
+          1
+        ],
+        "names_source": true,
+        "names_section": false,
+        "lang": "en",
+        "pos": "beginning"
+      },
+      {
+        "id": "ocr-12",
+        "type": "single",
+        "q": "What was the background of the Union veteran who began teaching Black children to sing in Nashville after the war?",
+        "keys": [
+          "blacksmith’s son born at Cadiz, New York",
+          "Then he fought at Chancellorsville and Gettysburg",
+          "formed a Sunday-school class of black children in 1866"
+        ],
+        "draw": [
+          2
+        ],
+        "names_source": false,
+        "names_section": false,
+        "lang": "en",
+        "pos": "end"
+      },
+      {
+        "id": "ocr-13",
+        "type": "followup",
+        "after": "How do white landowners and Black tenants in the cotton country see each other, according to Du Bois?",
+        "q": "And how does the tenant account for being poor and uneducated?",
+        "keys": [
+          "it is because the white man seizes the fruit of his toil",
+          "the white man gives him neither time nor facilities to learn"
+        ],
+        "draw": [
+          3
+        ],
+        "names_source": false,
+        "names_section": false,
+        "lang": "en",
+        "pos": "middle"
+      },
+      {
+        "id": "ocr-14",
+        "type": "followup",
+        "after": "How were the pay and bounties owed to Black soldiers handled after the Civil War?",
+        "q": "How much was eventually paid out under that arrangement, and to how many claimants?",
+        "keys": [
+          "six million dollars was thus distributed to five thousand claimants",
+          "in the end the sum exceeded eight million dollars"
+        ],
+        "draw": [
+          4
+        ],
+        "names_source": false,
+        "names_section": false,
+        "lang": "en",
+        "pos": "beginning"
+      },
+      {
+        "id": "ocr-15",
+        "type": "unanswerable",
+        "q": "What monthly wage did the county commissioner agree to pay Du Bois for teaching the Tennessee school?",
+        "keys": [],
+        "draw": [],
+        "names_source": true,
+        "names_section": false,
+        "lang": "en",
+        "pos": null,
+        "why_absent": "Near miss: searched 'a month', 'dollars', 'salary', 'wage', 'pay' and '$'; the commissioner asks 'What do you want a month?' but no figure for the teacher's pay is given (the only monthly wage is Josie's four dollars)."
+      },
+      {
+        "id": "ocr-16",
+        "type": "unanswerable",
+        "q": "What role did Du Bois play in founding the NAACP in 1909?",
+        "keys": [],
+        "draw": [],
+        "names_source": true,
+        "names_section": false,
+        "lang": "en",
+        "pos": null,
+        "why_absent": "Out of scope: the book dates from 1903; 'NAACP', 'Niagara' and '1909' do not occur."
+      }
     ]
   }
 }

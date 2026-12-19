@@ -5,10 +5,15 @@
 //   - chat: the three public corpora (scripts/eval/questions.json) and the four stress notebooks'
 //     question sets, with markup leaks, citation precision and recall, faithfulness and unanswerables;
 //   - study aids: every kind on every stress notebook, `--runs` times, through the evidence routes.
+//   - with --heldout (BUILD-PLAN-5 0B.3): the open-access set of scripts/eval/oa-set.json, its 16 chat
+//     PDFs as the `oa` notebook (questions in --fixtures/questions-oa.json) and the rest as `heldout`,
+//     every article scored against --heldout-manifest; the stress titles are scored under the v1
+//     manifest (--fixtures/fixtures.json) and, with --fixtures-v2, under v2 as well.
 //
 //   CAIL_API_KEY=... npm run eval:all -- --corpora <public corpora dir> --stress <stress dir>
 //     --fixtures <fixtures dir> --models <id,id> [--parts ingest,chat,studio] [--notebooks dh,kb]
 //     [--runs 5] [--persist <dir>] [--state <file>] [--out <dir>] [--label name] [--var K=V]
+//     [--heldout <dir with oa/ and extra/> --heldout-manifest <file>] [--fixtures-v2 <file>]
 //
 // The stress material is copyrighted: it stays outside the repository, and so do the raw results
 // (they quote it). Only the Markdown summary (numbers, no text) is meant for docs/eval/.
@@ -40,6 +45,16 @@ if (!stressDir || !fixturesDir) throw new Error("--stress and --fixtures are req
 mkdirSync(outDir, { recursive: true });
 
 const STRESS = ["dh", "punk", "kb", "analysis"].filter((n) => !onlyNotebooks || onlyNotebooks.has(n));
+const heldoutDir = arg("--heldout");
+const OA_SET = JSON.parse(readFileSync(new URL("./oa-set.json", import.meta.url), "utf8")).files;
+const HELDOUT = heldoutDir ? ["oa", "heldout"].filter((n) => !onlyNotebooks || onlyNotebooks.has(n)) : [];
+/** Notebooks with question sets beyond the public corpora: the stress four and, with --heldout, `oa`. */
+const CHAT_NOTEBOOKS = [...STRESS, ...HELDOUT.filter((n) => n === "oa")];
+const readManifest = (path) => (path && existsSync(path) ? new Map(JSON.parse(readFileSync(path, "utf8")).files.map((f) => [f.file, f])) : null);
+const byFileV2 = readManifest(arg("--fixtures-v2"));
+const heldoutManifest = readManifest(arg("--heldout-manifest"));
+// Without --heldout-manifest the held-out files are ingested but not scored (the baseline ingest of
+// `oa` at the old code, so the held-out result is measured once, on the new code, after freeze).
 const KINDS = ["summary", "study_guide", "faq", "timeline", "quiz", "flashcards", "discussion"].filter((k) => !arg("--kinds") || arg("--kinds").split(",").includes(k));
 const manifest = JSON.parse(readFileSync(join(fixturesDir, "fixtures.json"), "utf8"));
 const byFile = new Map(manifest.files.map((f) => [f.file, f]));
@@ -172,8 +187,8 @@ function pageJpeg(path, page) {
 const fold = (t) => String(t ?? "").normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
 const lastName = (a) => fold(String(a).split(/\s+/u).filter((w) => /\p{L}{2}/u.test(w)).at(-1) ?? a);
 
-async function ingestPdf(notebook, rel, ocrStats) {
-  const path = join(stressDir, rel);
+async function ingestPdf(notebook, rel, ocrStats, base = stressDir) {
+  const path = join(base, rel);
   const read = await readPdfNode(path);
   const toRead = read.classes.flatMap((cls, i) => (cls === "scanned" || cls === "broken" ? [i + 1] : []));
   for (const page of toRead) {
@@ -230,35 +245,78 @@ async function ingest() {
     entry.ready = true;
     saveState();
   }
-  // Titles, authors and year against the manifest (PDFs only).
-  for (const name of STRESS.filter((n) => n !== "kb")) {
-    for (const [file, s] of Object.entries(state.notebooks[name].sources)) {
-      const want = byFile.get(`${name}/${file}`);
-      if (!want) continue;
-      const got = (await c.jsonOf(`/notebooks/${state.notebooks[name].id}/sources/${s.id}`)).source;
-      const t = fold(got.title);
-      const wt = fold(want.title);
-      const titleOk = Boolean(t && wt && (t === wt || t.startsWith(wt) || wt.startsWith(t)) && Math.min(t.length, wt.length) >= Math.min(20, wt.length));
-      const authorsOk = (want.authors ?? []).length ? (want.authors ?? []).every((a) => (got.authors ?? []).some((g) => lastName(g) === lastName(a))) : !(got.authors ?? []).length;
-      const yearOk = String(got.year ?? "") === String(want.year ?? "");
-      titles.push({ file: `${name}/${file}`, kind: want.kind, doi_named: /^10\.\d+@/u.test(file), title: titleOk, authors: authorsOk, year: yearOk, verified: want.verified ?? null });
-    }
+  // The held-out set, ingested once: `oa` (the chat PDFs) and `heldout` (the rest).
+  for (const name of HELDOUT) {
+    if (state.notebooks[name]?.ready) continue;
+    const { notebook } = await c.post("/notebooks", { title: name === "oa" ? "Open access" : "Held-out ingest" });
+    const entry = (state.notebooks[name] = { id: notebook.id, sources: {}, ready: false });
+    saveState();
+    const files = OA_SET.filter((f) => f.in_chat === (name === "oa"));
+    await pool(files, 3, async (f) => {
+      const { source, scanned_pages } = await ingestPdf(notebook.id, f.file, ocrStats, heldoutDir);
+      entry.sources[basename(f.file)] = { id: source.id, n: source.n, status: source.status, scanned_pages, title: source.title, authors: source.authors, year: source.year, doi: source.doi ?? null };
+      log(`ingest ${name} ${Object.keys(entry.sources).length}/${files.length} ${source.status}`);
+    });
+    entry.ready = true;
+    saveState();
   }
-  const articles = titles.filter((t) => t.kind === "article");
+  // Titles, authors and year against each manifest (PDFs only).
+  const got = new Map();
+  const sourceOf = async (name, s) => got.get(s.id) ?? got.set(s.id, (await c.jsonOf(`/notebooks/${state.notebooks[name].id}/sources/${s.id}`)).source).get(s.id);
+  const score = async (names, manifest, prefix) => {
+    const rows = [];
+    for (const name of names) {
+      for (const [file, s] of Object.entries(state.notebooks[name].sources)) {
+        const want = manifest.get(prefix(name, file));
+        if (want) rows.push(scoreTitle(prefix(name, file), file, want, await sourceOf(name, s)));
+      }
+    }
+    return titleSummary(rows);
+  };
+  const pdfNotebooks = STRESS.filter((n) => n !== "kb");
+  const stressPrefix = (name, file) => `${name}/${file}`;
+  const heldoutPrefix = (name, file) => `${name === "oa" ? "oa" : "extra"}/${file}`;
+  const notebooks = [...STRESS, ...HELDOUT];
   return {
     ocr: ocrStats,
-    sources: Object.fromEntries(STRESS.map((n) => [n, Object.keys(state.notebooks[n].sources).length])),
-    failed: STRESS.flatMap((n) => Object.entries(state.notebooks[n].sources).filter(([, s]) => s.status !== "ready").map(([f]) => `${n}/${f}`)),
-    titles: {
-      all: titles.length,
-      title_ok: titles.filter((t) => t.title).length,
-      articles: articles.length,
-      articles_title_ok: articles.filter((t) => t.title).length,
-      articles_all_ok: articles.filter((t) => t.title && t.authors && t.year).length,
-      doi_named: titles.filter((t) => t.doi_named).length,
-      doi_named_ok: titles.filter((t) => t.doi_named && t.title).length,
-      misses: titles.filter((t) => !(t.title && t.authors && t.year)).map((t) => `${t.file}: ${t.title ? "" : "title "}${t.authors ? "" : "authors "}${t.year ? "" : "year"}`.trim()),
-    },
+    sources: Object.fromEntries(notebooks.map((n) => [n, Object.keys(state.notebooks[n].sources).length])),
+    failed: notebooks.flatMap((n) => Object.entries(state.notebooks[n].sources).filter(([, s]) => s.status !== "ready").map(([f]) => `${n}/${f}`)),
+    titles: await score(pdfNotebooks, byFile, stressPrefix),
+    ...(byFileV2 ? { titles_v2: await score(pdfNotebooks, byFileV2, stressPrefix) } : {}),
+    ...(HELDOUT.length && heldoutManifest ? { titles_heldout: await score(HELDOUT, heldoutManifest, heldoutPrefix) } : {}),
+  };
+}
+
+/**
+ * One source against its manifest entry. Authors pass when every listed surname is there (extra
+ * names are let through, as in release 2026-12-19); `authors_exact` also asks for no extra name.
+ * `year_accept` (manifest v2) lists every year a reader could rightly give.
+ */
+function scoreTitle(path, file, want, got) {
+  const t = fold(got.title);
+  const wt = fold(want.title);
+  const title = Boolean(t && wt && (t === wt || t.startsWith(wt) || wt.startsWith(t)) && Math.min(t.length, wt.length) >= Math.min(20, wt.length));
+  const wanted = (want.authors ?? []).map(lastName);
+  const have = (got.authors ?? []).map(lastName);
+  const authors = wanted.length ? wanted.every((a) => have.includes(a)) : !have.length;
+  const authorsExact = authors && have.every((g) => wanted.includes(g)) && have.length === wanted.length;
+  const years = (want.year_accept ?? [want.year]).map((y) => String(y ?? ""));
+  const year = years.includes(String(got.year ?? ""));
+  return { file: path, kind: want.kind, doi_named: /^10\.\d+@/u.test(file), title, authors, authors_exact: authorsExact, year, verified: want.verified ?? null };
+}
+
+function titleSummary(titles) {
+  const articles = titles.filter((t) => t.kind === "article");
+  return {
+    all: titles.length,
+    title_ok: titles.filter((t) => t.title).length,
+    articles: articles.length,
+    articles_title_ok: articles.filter((t) => t.title).length,
+    articles_all_ok: articles.filter((t) => t.title && t.authors && t.year).length,
+    articles_exact_authors: articles.filter((t) => t.authors_exact).length,
+    doi_named: titles.filter((t) => t.doi_named).length,
+    doi_named_ok: titles.filter((t) => t.doi_named && t.title).length,
+    misses: titles.filter((t) => !(t.title && t.authors && t.year)).map((t) => `${t.file}: ${t.title ? "" : "title "}${t.authors ? "" : "authors "}${t.year ? "" : "year"}`.trim()),
   };
 }
 
@@ -297,13 +355,16 @@ function allQuestionSets() {
   if (corpora) {
     const questions = JSON.parse(readFileSync(new URL("./questions.json", import.meta.url), "utf8"));
     for (const [name, corpus] of Object.entries(questions))
-      sets.push({ name: `public-${name}`, questions: corpus.questions.map((q, i) => ({ id: `${name}-${i + 1}`, type: "single", q: q.q, keys: q.keys })) });
+      sets.push({ name: `public-${name}`, questions: corpus.questions.map((q, i) => ({ ...q, id: q.id ?? `${name}-${i + 1}`, type: q.type ?? "single" })) });
   }
-  for (const name of STRESS) sets.push({ name, questions: JSON.parse(readFileSync(join(fixturesDir, `questions-${name}.json`), "utf8")).questions });
+  for (const name of CHAT_NOTEBOOKS) sets.push({ name, questions: JSON.parse(readFileSync(join(fixturesDir, `questions-${name}.json`), "utf8")).questions });
   return sets;
 }
 
 // ---------------------------------------------------------------- chat
+
+/** What a result row keeps of its question for the per-type, per-tag and v1-subset tables. */
+const tagsOf = (q) => ({ v1: Boolean(q.v1), names_source: Boolean(q.names_source), names_section: Boolean(q.names_section), lang: q.lang ?? null, pos: q.pos ?? null });
 
 /** The sentence around a chip, chips removed, for the per-citation judge. */
 function claimFor(content, marker) {
@@ -355,6 +416,7 @@ async function chatSet(set, model, judged) {
     return {
       id: question.id,
       type: question.type,
+      ...tagsOf(question),
       answerable,
       seconds: answer.seconds,
       error: answer.error?.error?.code ?? null,
@@ -392,6 +454,8 @@ async function retrievalSet(set) {
     const has = (text) => keys.some((k) => squash(text).includes(k));
     return {
       id: question.id,
+      type: question.type,
+      ...tagsOf(question),
       vector_used,
       centre: hits.some((h) => has(h.passages.find((p) => p.id === h.id)?.text ?? "")),
       shown: hits.some((h) => has(h.passages.map((p) => p.text).join(" "))),
@@ -534,8 +598,9 @@ try {
         for (const set of questionSets()) sets[set.name] = await chatSet(set, model, judged);
         const all = Object.values(sets).flat();
         const stress = STRESS.flatMap((n) => sets[n] ?? []);
+        const v1 = all.filter((a) => a.v1);
         const pub = Object.entries(sets).filter(([n]) => n.startsWith("public-")).flatMap(([, a]) => a);
-        return { sets, metrics: { all: chatMetrics(all), stress: chatMetrics(stress), public: chatMetrics(pub), ...Object.fromEntries(Object.entries(sets).map(([n, a]) => [n, chatMetrics(a)])) } };
+        return { sets, metrics: { all: chatMetrics(all), v1: chatMetrics(v1), stress: chatMetrics(stress), public: chatMetrics(pub), ...Object.fromEntries(Object.entries(sets).map(([n, a]) => [n, chatMetrics(a)])) } };
       });
       log(`chat ${model}: ${JSON.stringify(results.chat[model].metrics.all)}`);
     }

@@ -245,7 +245,51 @@ export function chatMetrics(answers) {
     turn_failures: answers.filter((a) => a.error).length,
     whole_answers: answers.filter((a) => a.mode === "whole").length,
     mean_seconds: answers.reduce((s, a) => s + a.seconds, 0) / Math.max(1, answers.length),
+    // Numerators and denominators of the gated rates, for their Wilson intervals.
+    counts: {
+      answered_and_cited: [answerable.filter((a) => a.cited && !a.error).length, answerable.length],
+      key_passage_recall: [answerable.filter((a) => a.has_keys && a.key_cited).length, answerable.filter((a) => a.has_keys).length],
+      citation_precision: [cites.filter((x) => x.supported === true).length, cites.filter((x) => x.supported !== null).length],
+      citation_recall: [sentences.filter((s) => s.own).length, sentences.length],
+      faithfulness: [sentences.filter((s) => s.any).length, sentences.length],
+      unanswerable_handled: [unanswerable.filter((a) => a.no_source).length, unanswerable.length],
+      wrong_no_source: [answerable.filter((a) => a.no_source && !a.cited).length, answerable.length],
+    },
   };
+}
+
+/** "[a–b]", the Wilson 95% interval of k out of n, in percent; "" when n is 0. */
+export function interval(pair) {
+  const w = pair ? wilson(pair[0], pair[1]) : null;
+  return w ? ` [${(w[0] * 100).toFixed(1)}–${(w[1] * 100).toFixed(1)}]` : "";
+}
+
+/** The groups of the per-type and per-tag tables: name and test of a result row. */
+export const GROUPS = [
+  ["single", (a) => a.type === "single"],
+  ["multi", (a) => a.type === "multi"],
+  ["follow-up", (a) => a.type === "followup"],
+  ["unanswerable", (a) => a.type === "unanswerable"],
+  ["names a source", (a) => a.names_source],
+  ["names a section", (a) => a.names_section],
+  ["names neither", (a) => a.type !== "unanswerable" && !a.names_source && !a.names_section],
+  ["Spanish", (a) => a.lang === "es"],
+  ["first third", (a) => a.pos === "beginning"],
+  ["middle third", (a) => a.pos === "middle"],
+  ["last third", (a) => a.pos === "end"],
+  ["v1 questions", (a) => a.v1],
+  ["new questions", (a) => !a.v1],
+];
+
+/** Key-passage recall of the first search, by group: [shown in a returned passage or its neighbours, questions]. */
+export function retrievalGroups(retrieval) {
+  const rows = Object.values(retrieval).flatMap((r) => r.rows ?? []);
+  const out = { all: [rows.filter((r) => r.shown).length, rows.length] };
+  for (const [name, test] of GROUPS) {
+    const some = rows.filter(test);
+    if (some.length) out[name] = [some.filter((r) => r.shown).length, some.length];
+  }
+  return out;
 }
 
 export function studioMetrics(outputs) {
@@ -278,28 +322,47 @@ export function report(r) {
   if (r.ingest) {
     const t = r.ingest.titles;
     lines.push("## Ingest", "", `Sources: ${JSON.stringify(r.ingest.sources)}; failed: ${r.ingest.failed.length}. OCR pages read: ${r.ingest.ocr.read} (cached ${r.ingest.ocr.cached}).`, "");
-    lines.push(`Titles right: ${t.title_ok}/${t.all}. Articles: title ${t.articles_title_ok}/${t.articles}, title+authors+year ${t.articles_all_ok}/${t.articles} (gate 90%: ${gate(ratio(t.articles_all_ok, t.articles), (v) => v >= 0.9, pct)}). DOI-named files: ${t.doi_named_ok}/${t.doi_named}.`, "");
+    const titleLine = (name, t, need) =>
+      `${name}: titles right ${t.title_ok}/${t.all}. Articles: title ${t.articles_title_ok}/${t.articles}, title+authors+year ${t.articles_all_ok}/${t.articles}${interval([t.articles_all_ok, t.articles])} (gate ${need}: ${gate(t.articles_all_ok, (v) => (need === "90%" ? v / Math.max(1, t.articles) >= 0.9 : v >= Number(need.split("/")[0])), (v) => `${v}/${t.articles}`)}); exact author set ${t.articles_exact_authors ?? "n/a"}/${t.articles} (not gated). DOI-named files: ${t.doi_named_ok}/${t.doi_named}.`;
+    lines.push(titleLine("Stress PDFs, manifest v1", t, "90%"), "");
+    if (r.ingest.titles_v2) lines.push(titleLine("Stress PDFs, manifest v2", r.ingest.titles_v2, "90%"), "");
+    if (r.ingest.titles_heldout) lines.push(titleLine("Held-out set", r.ingest.titles_heldout, "36/40"), "");
   }
   if (r.retrieval) {
     lines.push("## Retrieval: key passage in the top 12", "", "| Set | Questions | In a returned passage | In it or its neighbours | Vector search missing |", "|---|---|---|---|---|");
     for (const [set, x] of Object.entries(r.retrieval)) lines.push(`| ${set} | ${x.questions} | ${pct(x.recall_centre)} | ${pct(x.recall_shown)} | ${x.vector_missing} |`);
+    lines.push("", "| Group | In it or its neighbours |", "|---|---|");
+    for (const [name, pair] of Object.entries(retrievalGroups(r.retrieval))) lines.push(`| ${name} | ${pair[0]}/${pair[1]} = ${pct(ratio(pair[0], pair[1]))}${interval(pair)} |`);
     lines.push("");
   }
   for (const [model, chat] of Object.entries(r.chat)) {
     const m = chat.metrics.all;
     lines.push(`## Chat, \`${model}\``, "", "| Gate | Value |", "|---|---|");
+    const n = m.counts ?? {};
+    const answered = m.answers - m.turn_failures;
+    lines.push(`| Answered turns (≥200) | ${gate(answered, (v) => v >= 200, (v) => `${v} of ${m.answers}`)} |`);
     lines.push(`| Markup leaks (0) | ${gate(m.markup_leaks, (v) => v === 0, String)} |`);
-    lines.push(`| Answered and cited (≥95%) | ${gate(m.answered_and_cited, (v) => v >= 0.95, pct)} |`);
-    lines.push(`| Key-passage recall (≥90%) | ${gate(m.key_passage_recall, (v) => v >= 0.9, pct)} |`);
-    lines.push(`| Citation precision (≥90%), full or partial support | ${gate(m.citation_precision, (v) => v >= 0.9, pct)} of ${m.citations}; full support only: ${pct(m.citation_precision_strict)}; ALCE (full, or partial in a supported sentence): ${pct(m.citation_precision_alce)} |`);
-    lines.push(`| Citation recall (≥90%) | ${gate(m.citation_recall, (v) => v >= 0.9, pct)} of ${m.factual_sentences} sentences |`);
-    lines.push(`| Faithfulness (≥0.92) | ${gate(m.faithfulness, (v) => v >= 0.92, (v) => v.toFixed(3))} |`);
-    lines.push(`| Unanswerable with [no-source] (≥90%) | ${gate(m.unanswerable_handled, (v) => v >= 0.9, pct)} (uncited: ${pct(m.unanswerable_uncited)}) |`);
-    lines.push(`| Wrong [no-source] on answerable (≤5%) | ${gate(m.wrong_no_source, (v) => v <= 0.05, pct)} |`);
+    lines.push(`| Answered and cited (≥95%) | ${gate(m.answered_and_cited, (v) => v >= 0.95, pct)}${interval(n.answered_and_cited)} |`);
+    lines.push(`| Key-passage recall (≥90%) | ${gate(m.key_passage_recall, (v) => v >= 0.9, pct)}${interval(n.key_passage_recall)} |`);
+    lines.push(`| Citation precision (≥90%), full or partial support | ${gate(m.citation_precision, (v) => v >= 0.9, pct)}${interval(n.citation_precision)} of ${m.citations}; full support only: ${pct(m.citation_precision_strict)}; ALCE (full, or partial in a supported sentence): ${pct(m.citation_precision_alce)} |`);
+    lines.push(`| Citation recall (≥90%) | ${gate(m.citation_recall, (v) => v >= 0.9, pct)}${interval(n.citation_recall)} of ${m.factual_sentences} sentences |`);
+    lines.push(`| Faithfulness (≥0.92) | ${gate(m.faithfulness, (v) => v >= 0.92, (v) => v.toFixed(3))}${interval(n.faithfulness)} |`);
+    lines.push(`| Unanswerable with [no-source] (≥90%) | ${gate(m.unanswerable_handled, (v) => v >= 0.9, pct)}${interval(n.unanswerable_handled)} (uncited: ${pct(m.unanswerable_uncited)}) |`);
+    lines.push(`| Wrong [no-source] on answerable (≤5%) | ${gate(m.wrong_no_source, (v) => v <= 0.05, pct)}${interval(n.wrong_no_source)} |`);
     lines.push(`| Invented IDs reaching the page (0) | ${gate(m.invented_ids, (v) => v === 0, String)} |`);
     lines.push(`| Turn failures (≤1 in 200) | ${gate(m.turn_failures, (v) => v / Math.max(1, m.answers) <= 0.005, (v) => `${v}/${m.answers}`)} |`);
     lines.push("", "| Set | Answers | Cited | Key recall | Precision | Recall | Faithful | Unanswerable | Whole |", "|---|---|---|---|---|---|---|---|---|");
-    for (const [set, s] of Object.entries(chat.metrics)) if (!["all"].includes(set)) lines.push(`| ${set} | ${s.answers} | ${pct(s.answered_and_cited)} | ${pct(s.key_passage_recall)} | ${pct(s.citation_precision)} | ${pct(s.citation_recall)} | ${pct(s.faithfulness)} | ${pct(s.unanswerable_handled)} | ${s.whole_answers} |`);
+    for (const [set, s] of Object.entries(chat.metrics)) if (!["all"].includes(set)) lines.push(`| ${set === "v1" ? "v1 subset (release 2026-12-19's questions)" : set} | ${s.answers} | ${pct(s.answered_and_cited)} | ${pct(s.key_passage_recall)} | ${pct(s.citation_precision)} | ${pct(s.citation_recall)} | ${pct(s.faithfulness)} | ${pct(s.unanswerable_handled)} | ${s.whole_answers} |`);
+    if (chat.sets) {
+      const rows = Object.values(chat.sets).flat();
+      lines.push("", "| Group | Answers | Cited | Key recall | Precision | Recall | Faithful | Unanswerable |", "|---|---|---|---|---|---|---|---|");
+      for (const [name, test] of GROUPS) {
+        const some = rows.filter(test);
+        if (!some.length) continue;
+        const s = chatMetrics(some);
+        lines.push(`| ${name} | ${s.answers} | ${pct(s.answered_and_cited)} | ${pct(s.key_passage_recall)} | ${pct(s.citation_precision)} | ${pct(s.citation_recall)} | ${pct(s.faithfulness)} | ${pct(s.unanswerable_handled)} |`);
+      }
+    }
     lines.push("");
   }
   for (const [model, studio] of Object.entries(r.studio)) {
