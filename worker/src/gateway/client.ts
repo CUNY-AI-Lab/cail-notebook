@@ -71,15 +71,18 @@ export async function catalog(env: Env): Promise<{ rows: Map<string, CatalogRow>
   return { rows: current.rows, read: current.read };
 }
 
-/** Catalog rows a person may pick for chat: active text-generation models with function calling. */
+/**
+ * Catalog rows a person may pick for chat: active text-generation models. Retrieval is run in code
+ * (BUILD-PLAN-4 phase 1), so a model need not offer function calling.
+ */
 export function chatModels(rows: Map<string, CatalogRow>): CatalogRow[] {
   return [...rows.values()]
-    .filter((row) => row.status === "active" && row.capabilities.includes("text-generation") && row.capabilities.includes("function-calling"))
+    .filter((row) => row.status === "active" && row.capabilities.includes("text-generation"))
     .sort((a, b) => Number(b.recommended) - Number(a.recommended) || a.order - b.order);
 }
 
 // Module scope, as cail-client asks: remembers the Gateway's top pick for five minutes.
-const topModel = createTopModelPicker(["function-calling"]);
+const topModel = createTopModelPicker(["text-generation"]);
 
 /** The person's choice if the catalog offers it for chat, else the Gateway's top pick. */
 export async function resolveChatModel(env: Env, requested: string | undefined): Promise<CatalogRow> {

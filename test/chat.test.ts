@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { addSource, api, call, chatBodies, createNotebook, events, fakeVector, json, makeEnv, type GatewayOptions } from "./helpers";
-import { MAX_TOOL_ROUNDS } from "../worker/src/chat";
+import { firstQuery, MAX_PLANS, parsePlan } from "../worker/src/chat";
+import { CATALOG } from "./catalog.fixture";
 import type { Env } from "../worker/src/env";
 import { wholeContextLimit } from "../worker/src/limits";
 
@@ -18,7 +19,14 @@ The latent causes of faction are thus sown in the nature of man.`;
 async function setup(gw: GatewayOptions, overrides: Partial<Env> = {}) {
   const env = await makeEnv(overrides, {
     ...gw,
-    chat: async (body, n) => (body.response_format ? { content: JSON.stringify({ summary: "About faction.", topics: ["faction", "a", "b", "c", "d"] }) } : gw.chat ? gw.chat(body, n) : { content: "ok" }),
+    chat: async (body, n) =>
+      String(body.messages[0]?.content).startsWith("You describe one source")
+        ? { content: JSON.stringify({ summary: "About faction.", topics: ["faction", "a", "b", "c", "d"] }) }
+        : gw.chat
+          ? gw.chat(body, n)
+          : isPlan(body)
+            ? { content: '{"enough": true}' }
+            : { content: "ok" },
   });
   const id = await createNotebook(env);
   await addSource(env, id, TEXT, { title: "Federalist 10" });
@@ -28,7 +36,16 @@ async function setup(gw: GatewayOptions, overrides: Partial<Env> = {}) {
   return { env, id, thread, ask };
 }
 
+/** A planning call (JSON mode, the planner's prompt). */
+const isPlan = (body: any) => Boolean(body.response_format) && String(body.messages[0]?.content).startsWith("You plan the searches");
 const answerBodies = async (env: Env) => (await chatBodies(env)).filter((b) => !b.response_format);
+const planBodies = async (env: Env) => (await chatBodies(env)).filter(isPlan);
+const textOf = (evs: Array<{ event: string; data: any }>) => evs.filter((e) => e.event === "delta").map((e) => e.data.text).join("");
+const noToolVocabulary = (body: any) => {
+  expect(body.tools).toBeUndefined();
+  expect(body.tool_choice).toBeUndefined();
+  expect(body.messages.some((m: any) => m.role === "tool" || m.tool_calls)).toBe(false);
+};
 
 describe("chat", () => {
   it("whole-context: sends every passage, no tools, rewrites citations and stores the answer", async () => {
@@ -69,114 +86,120 @@ describe("chat", () => {
     expect(history).not.toContain("[[cite:");
   });
 
-  it("retrieval: a bounded tool loop, then a streamed answer with tool_choice none", async () => {
+  it("retrieval: searched in code, planned in JSON, answered from a request with no tool vocabulary", async () => {
+    let plans = 0;
     const { env, ask } = await setup(
       {
-        chat: (body) =>
-          body.stream
-            ? { chunks: ["Its causes are sown in human nature [S1.3]."] }
-            : { tool_calls: [{ id: `c${body.messages.length}`, name: "search", arguments: JSON.stringify({ query: "causes of faction" }) }] },
+        chat: (body) => {
+          if (isPlan(body)) return { content: ++plans === 1 ? JSON.stringify({ enough: false, queries: ["latent causes of faction"], sources: ["S1"], read: [{ source: "S1", from: 1, to: 2 }], outline: [] }) : '{"enough": true}' };
+          return { chunks: [`Its causes are sown in human nature [${/<passage id="(S1\.\d+)"/u.exec(body.messages.at(-1).content)?.[1]}].`] };
+        },
       },
       RETRIEVAL,
     );
     const evs = await events(await ask("Where do factions come from?"));
     expect(evs.at(-1)!.event).toBe("done");
     expect(evs.at(-1)!.data.mode).toBe("search");
-    const bodies = await answerBodies(env);
-    const rounds = bodies.filter((b) => !b.stream);
-    // The question is searched before the loop; that counts as the first round.
-    expect(rounds).toHaveLength(MAX_TOOL_ROUNDS - 1);
-    expect(rounds[0].tools.map((t: any) => t.function.name)).toEqual(["search", "read_passages", "list_sources", "outline"]);
-    const final = bodies.at(-1);
+    expect(textOf(evs)).toContain("[[cite:");
+    const plansSent = await planBodies(env);
+    expect(plansSent).toHaveLength(MAX_PLANS);
+    for (const plan of plansSent) {
+      expect(plan.response_format).toEqual({ type: "json_object" });
+      noToolVocabulary(plan);
+    }
+    // The first plan already sees what the search for the question found.
+    expect(plansSent[0].messages[1].content).toContain('<passage id="S1.');
+    expect(plansSent[1].messages[1].content).toContain('Searches made: "Where do factions come from?"; "latent causes of faction"');
+    const [final] = await answerBodies(env);
     expect(final.stream).toBe(true);
-    expect(final.tool_choice).toBe("none");
-    const toolResult = final.messages.find((m: any) => m.role === "tool");
-    expect(toolResult.content).toContain('<passage id="S1.');
-    expect(evs.some((e) => e.event === "status" && /Searching/u.test(e.data.text))).toBe(true);
+    noToolVocabulary(final);
+    const question = final.messages.at(-1);
+    expect(question.role).toBe("user");
+    expect(question.content).toMatch(/^Passages found in the sources for this question:\n<result/u);
+    expect(question.content).toMatch(/Question: Where do factions come from\?$/u);
+    expect(final.messages[0].content).not.toMatch(/search:|read_passages|tool/u);
+    expect(evs.some((e) => e.event === "status" && e.data.text === "Searching for “latent causes of faction”")).toBe(true);
   });
 
-  it("retrieval: a tool call written as DSML text is run as a search, never shown as the answer", async () => {
-    const dsml = '\n\n<\uFF5CDSML\uFF5C calls>\n<\uFF5CDSML\uFF5C invoke name="search">\n<\uFF5CDSML\uFF5C parameter name="query" string="true">latent causes</\uFF5CDSML\uFF5C parameter>\n</\uFF5CDSML\uFF5C invoke>\n</\uFF5CDSML\uFF5C calls>';
-    let rounds = 0;
-    const { env, id, thread, ask } = await setup(
-      { chat: (body) => (body.stream ? { chunks: ["Its causes are sown in ", "human nature [S1.3]."] } : ++rounds === 1 ? { content: dsml } : { content: "Sown in human nature [S1.3]." }) },
-      RETRIEVAL,
-    );
-    const evs = await events(await ask("Where do factions come from?"));
-    expect(evs.at(-1)!.event).toBe("done");
-    const text = evs.filter((e) => e.event === "delta").map((e) => e.data.text).join("");
-    expect(text).not.toMatch(/DSML|invoke/u);
-    expect(evs.filter((e) => e.event === "status").some((e) => /Searching/u.test(e.data.text))).toBe(true);
-    // The DSML call became a real search: its query went into the next request as a tool result.
-    const bodies = await answerBodies(env);
-    expect(bodies[1].messages.some((m: any) => m.role === "tool" && m.tool_call_id === "markup_1")).toBe(true);
-    const stored = await json(await call(api(`/notebooks/${id}/threads/${thread.id}/messages`), { env }));
-    expect(stored.messages[1].content).not.toMatch(/DSML/u);
+  it("retrieval: a plan of garbage, of tool markup, or of nothing still gives a cited answer", async () => {
+    const dsml = '<\uFF5CDSML\uFF5C calls><\uFF5CDSML\uFF5C invoke name="search"><\uFF5CDSML\uFF5C parameter name="query" string="true">x</\uFF5CDSML\uFF5C parameter></\uFF5CDSML\uFF5C invoke></\uFF5CDSML\uFF5C calls>';
+    for (const reply of ["not json at all {", dsml, "", '{"enough": "maybe", "queries": "one"}']) {
+      const { env, ask } = await setup(
+        {
+          chat: (body) => {
+            if (isPlan(body)) return { content: reply };
+            const found = /<passage id="(S1\.\d+)"/u.exec(body.messages.at(-1).content)?.[1];
+            return { chunks: [`Sown in human nature [${found}].`] };
+          },
+        },
+        RETRIEVAL,
+      );
+      const evs = await events(await ask("What are the latent causes of faction?"));
+      expect(evs.at(-1)!.event, JSON.stringify(reply)).toBe("done");
+      expect(textOf(evs)).toContain("[[cite:1]]");
+      expect(JSON.stringify(evs)).not.toMatch(/DSML/u);
+      expect(await planBodies(env)).toHaveLength(1);
+    }
   });
 
-  it("final answer: DSML instead of an answer is asked again without tools; DSML after prose is dropped", async () => {
+  it("retrieval: a follow-up is searched with the question before it", async () => {
+    const { env, ask } = await setup({ chat: (body) => (isPlan(body) ? { content: '{"enough": true}' } : { chunks: ["Passion [S1.1]."] }) }, RETRIEVAL);
+    await (await ask("What is a faction?")).text();
+    await (await ask("And who is united by it?")).text();
+    const embedded = (await Promise.all((env.GATEWAY as any).calls.filter((r: Request) => new URL(r.url).pathname === "/v1/embeddings").map((r: Request) => r.clone().json()))).flatMap((b: any) => b.input as string[]);
+    expect(embedded).toContain("What is a faction? And who is united by it?");
+    expect(firstQuery("Next?", [])).toBe("Next?");
+    // The planner sees the conversation, so its queries can name what a follow-up refers to.
+    const plan = (await planBodies(env)).at(-1);
+    expect(plan.messages[1].content).toContain("Conversation so far (most recent last):\nPerson: What is a faction?\nAssistant: Passion [S1.1].");
+  });
+
+  it("plans are read tolerantly and bounded", () => {
+    expect(parsePlan('```json\n{"enough": false, "queries": ["a", "b", "c", "d", "e"], "read": [{"source": "S2", "from": "4", "to": 9}]}\n```')).toMatchObject({ enough: false, queries: ["a", "b", "c", "d"], read: [{ source: "S2", from: 4, to: 9 }] });
+    expect(parsePlan("").enough).toBe(true);
+    expect(parsePlan("[1, 2]").enough).toBe(true);
+  });
+
+  it("final answer: markup instead of an answer is asked again plainly; markup after prose is dropped", async () => {
     const dsml = '<\uFF5CDSML\uFF5C calls><\uFF5CDSML\uFF5C invoke name="search"><\uFF5CDSML\uFF5C parameter name="query" string="true">more</\uFF5CDSML\uFF5C parameter></\uFF5CDSML\uFF5C invoke></\uFF5CDSML\uFF5C calls>';
-    const only = await setup(
-      { chat: (body) => (body.stream ? { chunks: ["\n\n<", "\uFF5CDS", dsml.slice(4)] } : body.tools ? { tool_calls: [{ id: `c${body.messages.length}`, name: "search", arguments: JSON.stringify({ query: "causes" }) }] } : { content: "From passion and interest [S1.3]." }) },
-      RETRIEVAL,
-    );
+    const only = await setup({ chat: (body) => (isPlan(body) ? { content: '{"enough": true}' } : body.stream ? { chunks: ["\n\n<", "\uFF5CDS", dsml.slice(4)] } : { content: "From passion and interest [S1.3]." }) }, RETRIEVAL);
     const evs = await events(await only.ask("Where do factions come from?"));
     expect(evs.at(-1)!.event).toBe("done");
-    const text = evs.filter((e) => e.event === "delta").map((e) => e.data.text).join("");
-    expect(text).not.toMatch(/DSML|\uFF5C/u);
+    expect(textOf(evs)).not.toMatch(/DSML|\uFF5C/u);
     const retry = (await answerBodies(only.env)).at(-1);
-    expect(retry.tools).toBeUndefined();
+    noToolVocabulary(retry);
     expect(retry.stream).toBeFalsy();
-    expect(retry.messages.at(-1).content).toContain("You cannot search any more");
-    expect(retry.messages.some((m: any) => m.role === "tool")).toBe(false);
+    expect(retry.messages.at(-1).content).toContain("You cannot search");
 
-    const tail = await setup({ chat: (body) => (body.stream ? { chunks: ["Sown in human nature [S1.3]. ", dsml] } : { tool_calls: [{ id: `c${body.messages.length}`, name: "search", arguments: JSON.stringify({ query: "causes" }) }] }) }, RETRIEVAL);
+    const tail = await setup({ chat: (body) => (isPlan(body) ? { content: '{"enough": true}' } : { chunks: ["Sown in human nature [S1.3]. ", dsml] }) }, RETRIEVAL);
     const out = await events(await tail.ask("Where do factions come from?"));
-    const said = out.filter((e) => e.event === "delta").map((e) => e.data.text).join("");
-    expect(said).toContain("human nature");
-    expect(said).not.toMatch(/DSML/u);
-    expect((await answerBodies(tail.env)).at(-1).stream).toBe(true);
+    expect(textOf(out)).toContain("human nature");
+    expect(textOf(out)).not.toMatch(/DSML/u);
+    expect(await answerBodies(tail.env)).toHaveLength(1);
   });
 
-  it("final answer: nothing but DSML twice is an honest error, not markup", async () => {
+  it("final answer: nothing but markup twice is an honest error, not markup", async () => {
     const dsml = '<\uFF5CDSML\uFF5C calls><\uFF5CDSML\uFF5C invoke name="search"></\uFF5CDSML\uFF5C invoke></\uFF5CDSML\uFF5C calls>';
-    const { ask } = await setup({ chat: (body) => (body.stream ? { chunks: [dsml] } : body.tools ? { tool_calls: [{ id: `c${body.messages.length}`, name: "search", arguments: JSON.stringify({ query: "causes" }) }] } : { content: dsml }) }, RETRIEVAL);
+    const { ask } = await setup({ chat: (body) => (isPlan(body) ? { content: '{"enough": true}' } : body.stream ? { chunks: [dsml] } : { content: dsml }) }, RETRIEVAL);
     const evs = await events(await ask("Where do factions come from?"));
     expect(evs.at(-1)!.event).toBe("error");
     expect(JSON.stringify(evs)).not.toMatch(/DSML/u);
   });
 
-  it("retrieval: the question is searched first, so the first model request already holds passages", async () => {
-    const { env, ask } = await setup({ chat: (body) => {
-      const found = /<passage id="(S1\.\d+)"/u.exec(body.messages.map((m: any) => String(m.content ?? "")).join("\n"))?.[1];
-      return { content: found ? `Sown in human nature [${found}].` : "No passages." };
-    } }, RETRIEVAL);
+  it("retrieval: the footer names the source read", async () => {
+    const { ask } = await setup({ chat: (body) => (isPlan(body) ? { content: '{"enough": true}' } : { chunks: ["Sown in human nature [S1.3]."] }) }, RETRIEVAL);
     const evs = await events(await ask("What are the latent causes of faction?"));
     expect(evs.some((e) => e.event === "status" && e.data.text === "Searching your sources")).toBe(true);
-    const [first] = await answerBodies(env);
-    expect(first.stream).toBeUndefined();
-    const assistant = first.messages.find((m: any) => m.role === "assistant");
-    expect(assistant.tool_calls[0]).toMatchObject({ id: "pre", type: "function", function: { name: "search" } });
-    expect(JSON.parse(assistant.tool_calls[0].function.arguments)).toEqual({ query: "What are the latent causes of faction?" });
-    const tool = first.messages.find((m: any) => m.role === "tool");
-    expect(tool).toMatchObject({ tool_call_id: "pre" });
-    expect(tool.content).toContain('<passage id="S1.');
-    // The model answered at once, with no tool call: the footer still names the source it read.
-    const done = evs.at(-1)!;
-    expect(done.event).toBe("done");
-    expect(done.data.sources_read).toBe("Searched the source; read passages from S1");
-    expect(evs.filter((e) => e.event === "delta").map((e) => e.data.text).join("")).toContain("[[cite:1]]");
+    expect(evs.at(-1)!.data.sources_read).toBe("Searched the source; read passages from S1");
   });
 
   it("retrieval: when no search finds anything, the footer says so and counts the searches", async () => {
+    let plans = 0;
     const { ask } = await setup(
       {
         // Meaning search is down, and no keyword matches: every search comes back empty.
         embeddings: (inputs) => (inputs.length === 1 && /zebra/iu.test(inputs[0]!) ? new Response("down", { status: 500 }) : inputs.map(fakeVector)),
-        chat: (body) => {
-          const searches = body.messages.filter((m: any) => m.role === "tool").length;
-          return body.stream || searches >= 2 ? { content: "The sources do not mention zebras. [no-source]" } : { tool_calls: [{ id: "c1", name: "search", arguments: JSON.stringify({ query: "zebra stripes" }) }] };
-        },
+        chat: (body) => (isPlan(body) ? { content: ++plans === 1 ? '{"enough": false, "queries": ["zebra stripes"]}' : '{"enough": true}' } : { content: "The sources do not mention zebras. [no-source]" }),
       },
       RETRIEVAL,
     );
@@ -188,7 +211,7 @@ describe("chat", () => {
     const { ask } = await setup(
       {
         embeddings: (inputs) => (inputs.length === 1 && /zebra/iu.test(inputs[0]!) ? new Response("down", { status: 500 }) : inputs.map(fakeVector)),
-        chat: () => ({ content: "The sources do not mention zebras. [no-source]" }),
+        chat: (body) => (isPlan(body) ? { content: '{"enough": true}' } : { content: "The sources do not mention zebras. [no-source]" }),
       },
       RETRIEVAL,
     );
@@ -216,49 +239,42 @@ describe("chat", () => {
     expect(body.tools).toBeUndefined();
   });
 
-  it("retrieval: a citation of a passage never returned by a tool is dropped", async () => {
-    const { ask } = await setup(
-      {
-        chat: (body, n) =>
-          body.stream ? { chunks: ["Claim [S1.0]."] } : n <= 1 ? { tool_calls: [{ id: "c1", name: "read_passages", arguments: JSON.stringify({ source_id: "S1", from_seq: 2, to_seq: 3 }) }] } : { content: "" , tool_calls: [{ id: "c2", name: "list_sources", arguments: "{}" }] },
-      },
-      RETRIEVAL,
-    );
+  it("retrieval: a citation of a passage never found is dropped", async () => {
+    const { ask } = await setup({ chat: (body) => (isPlan(body) ? { content: '{"enough": true}' } : { chunks: ["Claim [S1.0]."] }) }, RETRIEVAL);
     const evs = await events(await ask("Question?"));
-    const text = evs.filter((e) => e.event === "delta").map((e) => e.data.text).join("");
-    expect(text).not.toContain("[[cite:");
+    expect(textOf(evs)).not.toContain("[[cite:");
     expect(evs.at(-1)!.data.dropped_citations).toBe(1);
   });
 
   it("retrieval: a follow-up keeps citations to passages cited earlier, with their text resupplied", async () => {
-    // First turn: one search, then an answer citing S1.3. Follow-up: the model answers at once,
-    // without a tool call, citing the same passage again (what the RF CUNY test showed).
     const { env, ask } = await setup(
       {
         chat: (body) => {
+          if (isPlan(body)) return { content: '{"enough": true}' };
           const all = body.messages.map((m: any) => String(m.content ?? "")).join("\n");
           const followUp = body.messages.filter((m: any) => m.role === "user").length > 1;
-          if (followUp) {
-            // Cite the passage the earlier answer cited, without searching again.
-            const earlier = /\[(S1\.\d+)\]/u.exec(all)?.[1] ?? "S1.9";
-            return { content: `Again: sown in human nature [${earlier}].` };
-          }
-          const found = /<passage id="(S1\.\d+)"/u.exec(all)?.[1];
-          return found ? { content: `Its causes are sown in human nature [${found}].` } : { tool_calls: [{ id: "c1", name: "search", arguments: JSON.stringify({ query: "causes of faction" }) }] };
+          if (followUp) return { content: `Again: sown in human nature [${/\[(S1\.\d+)\]/u.exec(all)?.[1] ?? "S1.9"}].` };
+          return { content: `Its causes are sown in human nature [${/<passage id="(S1\.\d+)"/u.exec(all)?.[1]}].` };
         },
       },
       RETRIEVAL,
     );
     const first = await events(await ask("Where do factions come from?"));
-    expect(first.filter((e) => e.event === "delta").map((e) => e.data.text).join("")).toContain("[[cite:1]]");
+    expect(textOf(first)).toContain("[[cite:1]]");
     const second = await events(await ask("Say that again?"));
-    const text = second.filter((e) => e.event === "delta").map((e) => e.data.text).join("");
-    expect(text).toContain("[[cite:1]]");
+    expect(textOf(second)).toContain("[[cite:1]]");
     expect(second.at(-1)!.data.dropped_citations).toBe(0);
-    expect(second.at(-1)!.data.sources_read).not.toMatch(/found no relevant passages/u);
     const followUpBody = (await answerBodies(env)).at(-1);
-    expect(followUpBody.messages[0].content).toContain("Passages cited earlier in this conversation");
     expect(followUpBody.messages[0].content).toMatch(/Passages cited earlier in this conversation:\n<passage id="S1\.\d+"/u);
+  });
+
+  it("any text-generation model may answer; function calling is not required", async () => {
+    const catalog = structuredClone(CATALOG) as any;
+    const gemma = catalog.data.find((r: any) => r.id === "gemma-4-26b-a4b-it");
+    gemma.capabilities = ["text-generation"];
+    const { env, ask } = await setup({ catalog: () => Response.json(catalog), chat: (body) => (isPlan(body) ? { content: '{"enough": true}' } : { chunks: ["Passion [S1.1]."] }) }, RETRIEVAL);
+    await (await ask("Q?", { model: "gemma-4-26b-a4b-it" })).text();
+    expect((await answerBodies(env))[0].model).toBe("gemma-4-26b-a4b-it");
   });
 
   it("an empty answer cut off by length is model_output_limit", async () => {

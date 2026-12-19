@@ -12,8 +12,8 @@ const catalog = defineEventCatalog({
   "notebook.request.completed": { source: "tenant", severity: "outcome", required: ["request_id", "route", "http_method", "status", "duration_ms", "terminal"], optional: ["error_type", "req_bytes"] },
   // One per chat turn (the stream outlives its request event).
   "notebook.chat.turn": { source: "tenant", severity: "outcome", required: ["request_id", "duration_ms", "terminal"], optional: ["error_type"] },
-  // The turn's counts packed in one slug: "w1_r2_c5_x0_u1" = whole-context 1/0, tool rounds,
-  // citations kept, citations dropped, uncited paragraphs.
+  // The turn's counts packed in one slug: "w1_r2_m0_c5_x0_u1" = whole-context 1/0, planning calls,
+  // tool markup caught, citations kept, citations dropped, uncited paragraphs.
   "notebook.chat.counts": { source: "tenant", severity: "info", required: ["request_id", "error_type"], optional: [] },
   // One per indexing step: "p<passages embedded>_d<done 1/0>".
   "notebook.index.step": { source: "tenant", severity: "info", required: ["request_id", "error_type"], optional: ["duration_ms"] },

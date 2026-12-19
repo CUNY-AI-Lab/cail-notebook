@@ -6,32 +6,32 @@ import { uncitedParagraphs } from "../../shared/citations";
 import { chipsToIds, CitationRewriter, type CitationTarget } from "./citations";
 import type { Env } from "./env";
 import { AppError, errorBody, errorShape } from "./errors";
-import { chatOnce, chatStream, modelControls, type CatalogRow, type ToolCall } from "./gateway/client";
+import { z } from "zod";
+import { readModelJson } from "./artifacts/json";
+import { chatOnce, chatStream, modelControls, type CatalogRow } from "./gateway/client";
 import { MarkupGuard } from "./gateway/tool-markup";
 import { embed } from "./gateway/embeddings";
 import { estimateTokens } from "./passages";
-import { escapeText, outlineBlock, passageBlock, retrievalPrompt, sourceList, TOOLS, wholeContextPrompt, type AnswerStyle } from "./prompts/chat";
+import { escapeText, outlineBlock, passageBlock, PLAN_LIMITS, planPrompt, planRequest, retrievalPrompt, retrievalQuestion, wholeContextPrompt, type AnswerStyle } from "./prompts/chat";
 import type { ContextPassage, Hit, SourceForModel } from "./store/NotebookStore";
 import type { notebookStub } from "./store/address";
 
-export const MAX_TOOL_ROUNDS = 4;
-const TOOL_RESULT_TOKENS = 12_000;
+/** Planning calls per turn: one, and a second only when the first found it was not enough. */
+export const MAX_PLANS = 2;
+/** Passages the first search may supply, and all searches and reads together. */
+const FIRST_SEARCH_TOKENS = 12_000;
+const FOUND_TOKENS = 28_000;
+/** What the planner sees of the conversation. */
+const PLAN_HISTORY_MESSAGES = 6;
+const PLAN_MESSAGE_CHARS = 1_000;
+const PLAN_TOKENS = 800;
 const HISTORY_MESSAGES = 8;
 /** Most passages cited in earlier turns that are shown again on a follow-up (retrieval mode). */
 const EARLIER_PASSAGES = 24;
 const ANSWER_TOKENS = 2_500;
 const MAX_QUESTION_CHARS = 8_000;
 /** Asked once when a model answers the final round with a tool call written as text and nothing else. */
-const ANSWER_NOW = "You cannot search any more. Answer the question now, in prose, from the passages above, citing them by their IDs. If they do not answer it, say so.";
-
-/** The conversation without tool calls, for a final request that offers no tools. */
-function withoutTools(messages: Array<Record<string, unknown>>): Array<Record<string, unknown>> {
-  return messages.map((m) => {
-    if (m.role === "tool") return { role: "user", content: `Search results:\n${String(m.content ?? "")}` };
-    if (m.role === "assistant" && Array.isArray(m.tool_calls)) return { role: "assistant", content: String(m.content || "I searched the sources.") };
-    return m;
-  });
-}
+const ANSWER_NOW = "You cannot search. Answer the question now, in prose, from the passages above, citing them by their IDs. If they do not answer it, say so.";
 
 type Stub = ReturnType<typeof notebookStub>;
 
@@ -55,7 +55,10 @@ export interface TurnOutcome {
   status: "ok" | "error" | "cancelled";
   code: string | null;
   whole: boolean;
+  /** Planning calls made (retrieval mode). */
   rounds: number;
+  /** Times the markup guard caught tool markup in a reply (it never reaches the page). */
+  markup: number;
   citations: number;
   dropped: number;
   uncited: number;
@@ -141,7 +144,7 @@ function hitBlock(hits: Hit[]): string {
  */
 export async function runTurn(input: TurnInput, send: Send): Promise<TurnOutcome> {
   const { stub, env, credential, signal, requestId, model } = input;
-  const outcome: TurnOutcome = { status: "ok", code: null, whole: false, rounds: 0, citations: 0, dropped: 0, uncited: 0, searches: 0, hits: 0 };
+  const outcome: TurnOutcome = { status: "ok", code: null, whole: false, rounds: 0, markup: 0, citations: 0, dropped: 0, uncited: 0, searches: 0, hits: 0 };
   const supplied = new Map<string, CitationTarget>();
   const readSources = new Set<number>();
   try {
@@ -162,9 +165,7 @@ export async function runTurn(input: TurnInput, send: Send): Promise<TurnOutcome
       }
     };
 
-    const messages: Array<Record<string, unknown>> = [];
     let finalPayload: Record<string, unknown>;
-    let directAnswer: string | null = null;
     const controls = modelControls(model, ANSWER_TOKENS);
 
     if (totalTokens <= input.wholeContextTokens) {
@@ -172,50 +173,21 @@ export async function runTurn(input: TurnInput, send: Send): Promise<TurnOutcome
       await send("status", { text: sources.length === 1 ? "Reading the source" : `Reading ${sources.length} sources` });
       const passages: ContextPassage[] = await stub.allPassages(sources.map((s: SourceForModel) => s.id));
       await register(passages);
-      messages.push({ role: "system", content: wholeContextPrompt(sources, passages, input.style) }, ...historyMessages, { role: "user", content: input.content });
-      finalPayload = { model: model.id, messages, ...controls };
+      finalPayload = { model: model.id, messages: [{ role: "system", content: wholeContextPrompt(sources, passages, input.style) }, ...historyMessages, { role: "user", content: input.content }], ...controls };
     } else {
       // A follow-up often builds on passages cited before. They go back in with their text, and count
       // as supplied this turn, so the model can cite them again without a fresh search.
       const earlierIds = [...new Set(history.flatMap((m: Message) => (m.role === "assistant" ? m.citations.map((c) => c.id) : [])).reverse())].slice(0, EARLIER_PASSAGES);
       const earlier: ContextPassage[] = earlierIds.length ? await stub.passagesByIds(earlierIds, input.sourceIds) : [];
       await register(earlier);
-      messages.push({ role: "system", content: retrievalPrompt(sources, earlier, input.style) }, ...historyMessages, { role: "user", content: input.content });
-      let vectorFailed = false;
-      const tool = async (call: ToolCall, budget: number, quiet = false) => {
-        const result = await runTool(call, input, sources, quiet ? async () => undefined : send, (failed) => (vectorFailed ||= failed), budget);
-        if (result.searched) {
-          outcome.searches++;
-          outcome.hits += result.passages.length;
-        }
-        await register(result.passages);
-        messages.push({ role: "tool", tool_call_id: call.id, content: result.text });
-        return result;
+      const found = await gather(input, sources, history, outcome, send);
+      await register(found.passages);
+      // The answer request offers no tools and holds no tool messages: the passages arrive with the question.
+      finalPayload = {
+        model: model.id,
+        messages: [{ role: "system", content: retrievalPrompt(sources, earlier, input.style) }, ...historyMessages, { role: "user", content: retrievalQuestion(found.block, input.content) }],
+        ...controls,
       };
-      // Search the question before asking the model anything, so the first answer it could give is
-      // already grounded in passages (the summaries in the prompt are not citable). This is round one.
-      await send("status", { text: "Searching your sources" });
-      const first: ToolCall = { id: "pre", type: "function", function: { name: "search", arguments: JSON.stringify({ query: input.content.slice(0, 500) }) } };
-      messages.push({ role: "assistant", content: "", tool_calls: [first] });
-      await tool(first, TOOL_RESULT_TOKENS, true);
-      outcome.rounds++;
-      for (let round = 1; round < MAX_TOOL_ROUNDS; round++) {
-        signal.throwIfAborted();
-        const reply = await chatOnce(env, { model: model.id, messages, tools: TOOLS, tool_choice: "auto", ...controls }, credential, signal, requestId, input.threadId);
-        if (reply.tool_calls.length === 0) {
-          directAnswer = reply.content;
-          break;
-        }
-        outcome.rounds++;
-        messages.push({ role: "assistant", content: reply.content || "", tool_calls: reply.tool_calls });
-        let budget = TOOL_RESULT_TOKENS;
-        for (const call of reply.tool_calls.slice(0, 4)) {
-          const result = await tool(call, budget);
-          budget = Math.max(1000, budget - estimateTokens(result.text));
-        }
-      }
-      if (vectorFailed) await send("status", { text: "Meaning search was unavailable; searched by keywords only" });
-      finalPayload = { model: model.id, messages, tools: TOOLS, tool_choice: "none", ...controls };
     }
 
     const rewriter = new CitationRewriter(supplied);
@@ -228,28 +200,25 @@ export async function runTurn(input: TurnInput, send: Send): Promise<TurnOutcome
       content += text;
       await send("delta", { text });
     };
-    if (directAnswer !== null) {
-      // The model answered in a tool round (not streamed by the Gateway): pass it on in pieces.
-      for (let at = 0; at < directAnswer.length; at += 60) await emit(rewriter.push(directAnswer.slice(at, at + 60)));
-    } else {
-      await send("status", { text: "Writing the answer" });
-      const response = await chatStream(env, finalPayload, credential, signal, requestId, input.threadId);
-      let finish: string | null = null;
-      for await (const delta of streamDeltas(response, signal)) {
-        if (delta.content) await emit(rewriter.push(guard.push(delta.content)));
-        if (delta.finish) finish = delta.finish;
-      }
-      await emit(rewriter.push(guard.flush()));
-      if (guard.tripped && !content.trim()) {
-        // It asked for another search instead of answering: ask once more, offering no tools.
-        const retry = await chatOnce(env, { model: model.id, messages: [...withoutTools(finalPayload.messages as Array<Record<string, unknown>>), { role: "user", content: ANSWER_NOW }], ...controls }, credential, signal, requestId, input.threadId);
-        const again = new MarkupGuard();
-        const text = again.push(retry.content) + again.flush();
-        for (let at = 0; at < text.length; at += 60) await emit(rewriter.push(text.slice(at, at + 60)));
-        if (!content.trim()) throw new AppError("invalid_model_response", "The model asked to search again instead of answering. Try again, or choose another model.", 502);
-      }
-      if (!content.trim() && !rewriter.citations.length && finish === "length") throw new AppError("model_output_limit", "The model ran out of room before it answered. Try a narrower question.", 502);
+    await send("status", { text: "Writing the answer" });
+    const response = await chatStream(env, finalPayload, credential, signal, requestId, input.threadId);
+    let finish: string | null = null;
+    for await (const delta of streamDeltas(response, signal)) {
+      if (delta.content) await emit(rewriter.push(guard.push(delta.content)));
+      if (delta.finish) finish = delta.finish;
     }
+    await emit(rewriter.push(guard.flush()));
+    if (guard.tripped) outcome.markup++;
+    if (guard.tripped && !content.trim()) {
+      // Markup instead of an answer: ask once more, saying plainly that there is nothing to call.
+      const retry = await chatOnce(env, { ...finalPayload, messages: [...(finalPayload.messages as Array<Record<string, unknown>>), { role: "user", content: ANSWER_NOW }] }, credential, signal, requestId, input.threadId);
+      const again = new MarkupGuard();
+      const text = again.push(retry.content) + again.flush();
+      if (again.tripped) outcome.markup++;
+      for (let at = 0; at < text.length; at += 60) await emit(rewriter.push(text.slice(at, at + 60)));
+      if (!content.trim()) throw new AppError("invalid_model_response", "The model did not write an answer. Try again, or choose another model.", 502);
+    }
+    if (!content.trim() && !rewriter.citations.length && finish === "length") throw new AppError("model_output_limit", "The model ran out of room before it answered. Try a narrower question.", 502);
     await emit(rewriter.flush());
     const tail = rewriter.takeNew();
     if (tail.length) await send("citations", { citations: tail });
@@ -285,66 +254,150 @@ function footer(outcome: TurnOutcome, sourceCount: number, readSources: Set<numb
   return "Answered without reading passages";
 }
 
-async function runTool(
-  call: ToolCall,
-  input: TurnInput,
-  sources: SourceForModel[],
-  send: Send,
-  noteVectorFailure: (failed: boolean) => void,
-  budget: number,
-): Promise<{ text: string; passages: Array<{ id: string }>; searched?: boolean }> {
-  let args: Record<string, unknown> = {};
-  try {
-    const parsed = JSON.parse(call.function.arguments || "{}");
-    if (parsed && typeof parsed === "object") args = parsed as Record<string, unknown>;
-  } catch {
-    return { text: "The tool arguments were not valid JSON.", passages: [] };
-  }
+/** What a planning call may ask for; anything malformed reads as "enough" (answer with what was found). */
+const PlanSchema = z.object({
+  enough: z.boolean().catch(true),
+  queries: z.array(z.string()).catch([]),
+  sources: z.array(z.string()).catch([]),
+  read: z.array(z.object({ source: z.string(), from: z.coerce.number(), to: z.coerce.number() })).catch([]),
+  outline: z.array(z.string()).catch([]),
+});
+export type Plan = z.infer<typeof PlanSchema>;
+const ENOUGH: Plan = { enough: true, queries: [], sources: [], read: [], outline: [] };
+
+/** A planner's reply as a plan. Garbage, tool markup or an empty reply is "enough". */
+export function parsePlan(content: string): Plan {
+  const value = readModelJson(content);
+  if (!value || typeof value !== "object" || Array.isArray(value)) return ENOUGH;
+  const plan = PlanSchema.safeParse(value);
+  if (!plan.success) return ENOUGH;
+  return {
+    enough: plan.data.enough,
+    queries: plan.data.queries.map((q) => q.replace(/\s+/gu, " ").trim().slice(0, 500)).filter(Boolean).slice(0, PLAN_LIMITS.queries),
+    sources: plan.data.sources.slice(0, 50),
+    read: plan.data.read.filter((r) => Number.isFinite(r.from) && Number.isFinite(r.to)).slice(0, PLAN_LIMITS.read),
+    outline: plan.data.outline.slice(0, PLAN_LIMITS.outline),
+  };
+}
+
+/** The first search: the question, and for a follow-up the person's previous question with it. */
+export function firstQuery(question: string, history: Message[]): string {
+  const previous = [...history].reverse().find((m) => m.role === "user")?.content;
+  return (previous ? `${previous.replace(/\s+/gu, " ").trim().slice(0, 240)} ${question}` : question).slice(0, 500);
+}
+
+/** The last turns, for the planner: assistant turns with their citation IDs, each kept short. */
+function conversationText(history: Message[]): string {
+  return history
+    .slice(-PLAN_HISTORY_MESSAGES)
+    .map((m) => `${m.role === "user" ? "Person" : "Assistant"}: ${escapeText((m.role === "assistant" ? chipsToIds(m.content, m.citations) : m.content).replace(/\s+/gu, " ").trim().slice(0, PLAN_MESSAGE_CHARS))}`)
+    .join("\n");
+}
+
+interface Found {
+  /** Search results and read ranges, each passage under its own ID. */
+  block: string;
+  passages: ContextPassage[];
+}
+
+/**
+ * Retrieval for one question, run in code: a search for the question, then at most two planning
+ * calls in JSON mode whose searches, reads and outlines the Worker runs. A planning call that fails
+ * or returns nothing usable ends the planning; the answer is written from what was found.
+ */
+async function gather(input: TurnInput, sources: SourceForModel[], history: Message[], outcome: TurnOutcome, send: Send): Promise<Found> {
+  const { stub, env, credential, signal, requestId, model } = input;
   const byN = new Map(sources.map((s) => [s.n, s]));
-  if (call.function.name === "search") {
-    const query = typeof args.query === "string" ? args.query.slice(0, 500) : "";
-    if (!query.trim()) return { text: "Give a query.", passages: [] };
-    const wanted = Array.isArray(args.source_ids)
-      ? args.source_ids.map((v) => (typeof v === "string" ? sourceTag(v) : null)).filter((n): n is number => n !== null && byN.has(n)).map((n) => (byN.get(n) as SourceForModel).id)
-      : [];
-    await send("status", { text: `Searching for “${query.slice(0, 80)}”` });
+  const seen = new Set<string>();
+  const blocks: string[] = [];
+  const passages: ContextPassage[] = [];
+  const searched: string[] = [];
+  let outlines = "";
+  let used = 0;
+  let vectorFailed = false;
+  const keep = (list: ContextPassage[]): ContextPassage[] => list.filter((p) => !seen.has(p.id));
+  const add = (block: string, list: ContextPassage[]) => {
+    for (const p of list) seen.add(p.id);
+    passages.push(...list);
+    used += list.reduce((sum, p) => sum + estimateTokens(p.text) + 20, 0);
+    blocks.push(block);
+  };
+  const search = async (query: string, sourceIds: string[] | undefined, budget: number, quiet: boolean) => {
+    searched.push(query);
+    if (!quiet) await send("status", { text: `Searching for “${query.slice(0, 80)}”` });
     let vector: number[] | null = null;
     try {
-      [vector] = (await embed(input.env, input.embeddingModel, [query], input.credential, input.signal, input.requestId)) as [number[]];
+      [vector] = (await embed(env, input.embeddingModel, [query], credential, signal, requestId)) as [number[]];
     } catch (error) {
       // Quota and sign-in problems stop the turn; anything else falls back to keyword search.
       const shape = errorShape(error);
-      if (shape.status === 401 || shape.code === "quota_exceeded" || input.signal.aborted) throw error;
-      noteVectorFailure(true);
+      if (shape.status === 401 || shape.code === "quota_exceeded" || signal.aborted) throw error;
+      vectorFailed = true;
     }
-    const ids = wanted.length ? wanted : input.sourceIds;
-    const { hits } = await input.stub.search({ query, vector, ...(ids?.length ? { sourceIds: ids } : {}), k: 12 });
-    const kept = capByTokens(hits, budget);
-    return { text: hitBlock(kept), passages: kept.flatMap((hit) => hit.passages), searched: true };
+    const ids = sourceIds?.length ? sourceIds : input.sourceIds;
+    const { hits } = await stub.search({ query, vector, ...(ids?.length ? { sourceIds: ids } : {}), k: 12 });
+    outcome.searches++;
+    const fresh = hits.map((hit: Hit) => ({ ...hit, passages: keep(hit.passages) })).filter((hit: Hit) => hit.passages.length);
+    const kept = capByTokens(fresh.map((hit: Hit) => ({ ...hit, text: hit.passages.map((p) => p.text).join(" ") })), Math.max(0, Math.min(budget, FOUND_TOKENS - used)));
+    outcome.hits += kept.reduce((n: number, hit: Hit) => n + hit.passages.length, 0);
+    if (kept.length) add(hitBlock(kept), kept.flatMap((hit: Hit) => hit.passages));
+  };
+
+  await send("status", { text: "Searching your sources" });
+  await search(firstQuery(input.content, history), undefined, FIRST_SEARCH_TOKENS, true);
+
+  for (let round = 0; round < MAX_PLANS && used < FOUND_TOKENS; round++) {
+    signal.throwIfAborted();
+    let plan = ENOUGH;
+    try {
+      const reply = await chatOnce(
+        env,
+        {
+          model: model.id,
+          temperature: 0,
+          response_format: { type: "json_object" },
+          messages: [
+            { role: "system", content: planPrompt(sources) },
+            { role: "user", content: planRequest(conversationText(history), input.content, blocks.join("\n") || "None yet.", searched, outlines) },
+          ],
+          ...modelControls(model, PLAN_TOKENS),
+        },
+        credential,
+        signal,
+        requestId,
+        input.threadId,
+      );
+      plan = parsePlan(reply.content);
+    } catch (error) {
+      const shape = errorShape(error);
+      if (shape.status === 401 || shape.code === "quota_exceeded" || signal.aborted) throw error;
+      plan = ENOUGH;
+    }
+    outcome.rounds++;
+    if (plan.enough) break;
+    const wanted = plan.sources.map(sourceTag).filter((n): n is number => n !== null && byN.has(n)).map((n) => (byN.get(n) as SourceForModel).id);
+    const fresh = plan.queries.filter((q) => !searched.some((s) => s.toLowerCase() === q.toLowerCase()));
+    for (const query of fresh) await search(query, wanted, 6_000, false);
+    for (const range of plan.read) {
+      const n = sourceTag(range.source);
+      const source = n === null ? undefined : byN.get(n);
+      if (!source || used >= FOUND_TOKENS) continue;
+      await send("status", { text: `Reading ${source.title.slice(0, 60)}${range.from === range.to ? "" : `, passages ${range.from}–${range.to}`}` });
+      const read = capByTokens(keep(await stub.readPassages(source.n, range.from, range.to, input.sourceIds)), Math.min(6_000, FOUND_TOKENS - used));
+      if (read.length) add(`<result source="${escapeText(source.title)}">\n${passageBlock(read)}\n</result>`, read);
+    }
+    for (const tag of plan.outline) {
+      const n = sourceTag(tag);
+      const source = n === null ? undefined : byN.get(n);
+      if (!source) continue;
+      await send("status", { text: `Reading the outline of ${source.title.slice(0, 60)}` });
+      const outline = await stub.outlineOf(source.n, input.sourceIds);
+      if (outline) outlines += `${outlines ? "\n" : ""}${outlineBlock(source.n, outline.sections)}`;
+    }
+    if (!fresh.length && !plan.read.length && !plan.outline.length) break;
   }
-  if (call.function.name === "read_passages") {
-    const n = typeof args.source_id === "string" ? sourceTag(args.source_id) : typeof args.source_id === "number" ? args.source_id : null;
-    const source = n === null ? undefined : byN.get(n);
-    if (!source) return { text: "No such source.", passages: [] };
-    const from = Number(args.from_seq);
-    const to = Number(args.to_seq);
-    if (!Number.isFinite(from) || !Number.isFinite(to)) return { text: "Give from_seq and to_seq as numbers.", passages: [] };
-    await send("status", { text: `Reading ${source.title.slice(0, 60)}${from === to ? "" : `, passages ${from}–${to}`}` });
-    const passages = capByTokens(await input.stub.readPassages(source.n, from, to, input.sourceIds), budget);
-    return { text: passages.length ? passageBlock(passages) : "No passages in that range.", passages };
-  }
-  if (call.function.name === "list_sources") {
-    return { text: sourceList(sources), passages: [] };
-  }
-  if (call.function.name === "outline") {
-    const n = typeof args.source_id === "string" ? sourceTag(args.source_id) : typeof args.source_id === "number" ? args.source_id : null;
-    const source = n === null ? undefined : byN.get(n);
-    if (!source) return { text: "No such source.", passages: [] };
-    await send("status", { text: `Reading the outline of ${source.title.slice(0, 60)}` });
-    const outline = await input.stub.outlineOf(source.n, input.sourceIds);
-    return { text: outline ? outlineBlock(source.n, outline.sections) : "No such source.", passages: [] };
-  }
-  return { text: `Unknown tool ${call.function.name.slice(0, 40)}.`, passages: [] };
+  if (vectorFailed) await send("status", { text: "Meaning search was unavailable; searched by keywords only" });
+  return { block: blocks.join("\n") || "No passages matched.", passages };
 }
 
 /** A text/event-stream Response fed by `run`. */

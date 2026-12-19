@@ -1,6 +1,6 @@
 // Prompt text is reviewed as a snapshot: any change shows up as a diff.
 import { describe, expect, it } from "vitest";
-import { outlineBlock, retrievalPrompt, sectionSummaryMessages, wholeContextPrompt, TOOLS, sourceSummaryMessages } from "../worker/src/prompts/chat";
+import { outlineBlock, planPrompt, planRequest, retrievalPrompt, retrievalQuestion, sectionSummaryMessages, wholeContextPrompt, sourceSummaryMessages } from "../worker/src/prompts/chat";
 import { matrixRowPrompt, studioSystemPrompt } from "../worker/src/prompts/studio";
 import { ARTIFACT_KINDS } from "../shared/types";
 
@@ -10,7 +10,9 @@ describe("prompts", () => {
   it("chat prompts", () => {
     expect(wholeContextPrompt([...sources] as never, [{ id: "S1.1", source_n: 1, page: "3", text: "By a faction <b>I</b> understand" }])).toMatchSnapshot();
     expect(retrievalPrompt([...sources] as never)).toMatchSnapshot();
-    expect(TOOLS).toMatchSnapshot();
+    expect(planPrompt([...sources] as never)).toMatchSnapshot("plan");
+    expect(planRequest("Person: What is a faction?\nAssistant: Passion [S1.1].", "And who said so?", '<result source="F"><passage id="S1.1">x</passage></result>', ["What is a faction? And who said so?"], "")).toMatchSnapshot("plan request");
+    expect(retrievalQuestion('<result source="F"><passage id="S1.1">x</passage></result>', "Who?")).toMatchSnapshot("retrieval question");
     expect(sourceSummaryMessages("T", "body")).toMatchSnapshot();
     expect(sourceSummaryMessages("T", "§1 Intro: a summary", true)[1]).toMatchSnapshot("summary from an outline");
     expect(sectionSummaryMessages("Book", "Chapter 2", "Text of the chapter.")).toMatchSnapshot("section summary");

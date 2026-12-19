@@ -14,7 +14,7 @@ import { assertWriteOrigin, CONTENT_SECURITY_POLICY, isCanonicalOrigin, MOUNT } 
 
 export { NotebookStore } from "./store/NotebookStore";
 
-/** Longest a request may run (a chat turn with tool rounds and a long streamed answer). */
+/** Longest a request may run (a chat turn with planned searches and a long streamed answer). */
 export const DEADLINE_MS = 5 * 60 * 1000;
 
 const app = new Hono<{ Bindings: Env; Variables: Vars }>();

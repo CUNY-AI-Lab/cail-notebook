@@ -883,7 +883,7 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
         send,
       );
       const status = outcome.status === "ok" ? 200 : outcome.status === "cancelled" ? 499 : 502;
-      logChatTurn(env, requestId, Date.now() - started, status, outcome.code, `w${outcome.whole ? 1 : 0}_r${outcome.rounds}_c${outcome.citations}_x${outcome.dropped}_u${outcome.uncited}_s${outcome.searches}_h${outcome.hits}_t${style.mode === "tutor" ? 1 : 0}_i${style.instructions ? 1 : 0}`);
+      logChatTurn(env, requestId, Date.now() - started, status, outcome.code, `w${outcome.whole ? 1 : 0}_r${outcome.rounds}_m${outcome.markup}_c${outcome.citations}_x${outcome.dropped}_u${outcome.uncited}_s${outcome.searches}_h${outcome.hits}_t${style.mode === "tutor" ? 1 : 0}_i${style.instructions ? 1 : 0}`);
     });
   });
 

@@ -3,7 +3,7 @@
 import type { ContextPassage, SourceForModel } from "../store/NotebookStore";
 
 export const CITING_RULES = `Rules:
-1. Answer only from the notebook's sources: the passages shown to you here or returned by your tools. Do not answer from general knowledge, even when you know the answer.
+1. Answer only from the notebook's sources: the passages shown to you in this conversation. Do not answer from general knowledge, even when you know the answer.
 2. End every sentence that states something from the sources with the IDs of the passages it rests on, in square brackets, for example [S2.14] or [S2.14][S5.3]. Cite the passage that itself contains the words or fact you state, not a neighbouring one. Use only IDs of passages you were actually given in this conversation. Never invent or guess an ID.
 3. If the sources do not answer the question, say so plainly in a sentence of its own, at the start of a paragraph, and end that sentence with [no-source]. You may then say briefly what the sources do cover, with citations.
 4. Answer in the language of the person's question unless they ask for another language. Passages may be in other languages; cite them all the same.
@@ -71,77 +71,56 @@ The notebook's sources, in full, split into numbered passages:
 ${bySource}`;
 }
 
+/**
+ * The answer's system prompt when the sources are too long to read whole. The passages found for the
+ * question arrive with it in the person's message (BUILD-PLAN-4 phase 1): the request carries no
+ * tools and no tool messages, so a model has no reason to write tool markup.
+ */
 export function retrievalPrompt(sources: SourceForModel[], earlier: ContextPassage[] = [], style?: AnswerStyle): string {
   return `You are CAIL Notebook, a research assistant for the CUNY AI Lab. You answer questions using only the sources in the person's notebook.
 
 ${CITING_RULES}${answerStyle(style)}
 
-The notebook's sources are too long to show at once. Use the tools before answering:
-- search: finds passages relevant to a query. Search more than once with different wording, and in the sources' own language when it differs from the question's.
-- read_passages: reads consecutive passages of one source, to see what surrounds a hit.
-- list_sources: the sources with their summaries and topics.
-- outline: the sections of a long source with short summaries and passage ranges, to see where to read. Not citable.
-When you have what you need, answer with citations. If several searches find nothing relevant, say the sources do not answer the question.
+The notebook's sources are too long to show at once, so they were searched for each question. The passages found come with the question, each under its own ID. Answer from them. If they do not answer the question, say so (rule 3).
 Summaries are not sources. State something only if a passage you were given supports it.
-Search again for every new question, including follow-ups: your earlier answers are not sources. You may cite a passage listed under "Passages cited earlier" without searching for it again.
+Your earlier answers are not sources. You may cite a passage listed under "Passages cited earlier" as well as the passages found for this question.
 
 Sources in this notebook:
 ${sourceList(sources)}${earlier.length ? `\n\nPassages cited earlier in this conversation:\n${passageBlock(earlier)}` : ""}`;
 }
 
-export const TOOLS = [
-  {
-    type: "function",
-    function: {
-      name: "search",
-      description: "Search the notebook's sources for passages relevant to a query. Returns passages with their IDs.",
-      parameters: {
-        type: "object",
-        properties: {
-          query: { type: "string", description: "What to look for, in words likely to appear in the sources." },
-          source_ids: { type: "array", items: { type: "string" }, description: "Optional: only these sources, e.g. [\"S2\", \"S5\"]." },
-        },
-        required: ["query"],
-      },
-    },
-  },
-  {
-    type: "function",
-    function: {
-      name: "read_passages",
-      description: "Read up to 30 consecutive passages of one source, e.g. to see the context of a search hit.",
-      parameters: {
-        type: "object",
-        properties: {
-          source_id: { type: "string", description: "The source, e.g. \"S3\"." },
-          from_seq: { type: "integer", description: "First passage number (the part after the dot in S3.41)." },
-          to_seq: { type: "integer", description: "Last passage number." },
-        },
-        required: ["source_id", "from_seq", "to_seq"],
-      },
-    },
-  },
-  {
-    type: "function",
-    function: {
-      name: "list_sources",
-      description: "List the notebook's sources with their summaries and topics.",
-      parameters: { type: "object", properties: {} },
-    },
-  },
-  {
-    type: "function",
-    function: {
-      name: "outline",
-      description: "The outline of one long source: its sections, each with a short summary and its passage range. Not citable; read the passages before stating anything.",
-      parameters: {
-        type: "object",
-        properties: { source_id: { type: "string", description: "The source, e.g. \"S3\"." } },
-        required: ["source_id"],
-      },
-    },
-  },
-] as const;
+/** The person's message for a retrieval answer: what the searches found, then the question. */
+export function retrievalQuestion(found: string, question: string): string {
+  return `Passages found in the sources for this question:\n${found}\n\nQuestion: ${question}`;
+}
+
+/** The most a plan may ask for; more is ignored. */
+export const PLAN_LIMITS = { queries: 4, read: 2, outline: 2 } as const;
+
+/**
+ * Plans the searches for one question (JSON mode). Retrieval is run by the Worker, not by the model:
+ * the model only says what to search and read next (Open WebUI's query generation, BUILD-PLAN-4 phase 1).
+ */
+export function planPrompt(sources: SourceForModel[]): string {
+  return `You plan the searches that answer one question about the sources in a research notebook. You do not answer the question.
+
+Reply with one JSON object only, no prose and no code fence, of exactly this shape:
+{"enough": boolean, "queries": string[], "sources": string[], "read": [{"source": "S3", "from": 40, "to": 52}], "outline": string[]}
+
+- "enough": true when the passages found so far are enough to answer the question fully, or when they show after a fair search that the sources do not answer it.
+- "queries": up to ${PLAN_LIMITS.queries} new searches, in words likely to appear in the sources (in the sources' language when it differs from the question's). Make each one self-contained: for a follow-up question, name what it refers to from the conversation. Do not repeat a search already made.
+- "sources": optional; limits the new searches to these sources, for example ["S2", "S5"]. Empty for all.
+- "read": up to ${PLAN_LIMITS.read} ranges of consecutive passages of one source to read, for example around a passage found (S3.41 is passage 41 of S3), at most 30 passages each.
+- "outline": up to ${PLAN_LIMITS.outline} long sources whose outline (sections with passage ranges) you need before choosing what to read, for example ["S4"].
+
+Sources in this notebook:
+${sourceList(sources)}`;
+}
+
+/** The planner's message: the recent conversation, the question, and what has been found so far. */
+export function planRequest(conversation: string, question: string, found: string, searched: string[], outlines: string): string {
+  return `${conversation ? `Conversation so far (most recent last):\n${conversation}\n\n` : ""}Question: ${question}\n\nSearches made: ${searched.map((q) => `"${escapeText(q)}"`).join("; ") || "none"}\n\nPassages found so far:\n${found}${outlines ? `\n\nOutlines (not citable):\n${outlines}` : ""}`;
+}
 
 /** Summary and topics of one source at ingest (JSON mode). */
 export function sourceSummaryMessages(title: string, text: string, outlined = false) {
@@ -167,7 +146,7 @@ export function sectionSummaryMessages(title: string, heading: string, text: str
   ];
 }
 
-/** The `outline` tool's reply: section lines under a warning that an outline is not citable. */
+/** A source's outline for the planner: section lines under a warning that an outline is not citable. */
 export function outlineBlock(n: number, sections: Array<{ idx: number; title: string; from_seq: number; to_seq: number; summary: string | null }>): string {
   if (!sections.length) return `S${n} has no outline (it is short enough to search or read directly).`;
   return [
