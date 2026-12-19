@@ -27,6 +27,13 @@ describe("answer rendering", () => {
     expect(chip?.getAttribute("aria-label")).toBe("Citation 5");
   });
 
+  it("drops a [[nosource]] mark from a heading, and marks no heading as uncited", () => {
+    const root = dom(renderAnswer("## Accessing OneRF after setup [[nosource]]\n\n**Signing in**\n\nSign in with your CUNY login [[cite:1]].", [citation(1, "S1.2")], { markUncited: true }));
+    expect(root.querySelector("h2")?.textContent).toBe("Accessing OneRF after setup");
+    expect(root.querySelector(".nosource")).toBeNull();
+    expect(root.querySelector(".uncited-mark")).toBeNull();
+  });
+
   it("marks [[nosource]]", () => {
     const mark = dom(renderAnswer("The sources do not say. [[nosource]]", [])).querySelector(".nosource");
     expect(mark?.textContent).toBe("not in sources");

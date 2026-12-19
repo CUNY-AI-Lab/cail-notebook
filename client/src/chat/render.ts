@@ -82,8 +82,15 @@ function uncitedCore(state: StateCore): void {
  * put it after: each paragraph shows it once, at its end.
  */
 function nosourceCore(state: StateCore): void {
-  for (const token of state.tokens) {
+  for (const [index, token] of state.tokens.entries()) {
     if (token.type !== "inline" || !token.children?.some((child) => child.type === "nosource")) continue;
+    // A heading states nothing: a mark the model put on one is dropped.
+    if (state.tokens[index - 1]?.type === "heading_open") {
+      token.children = token.children.filter((child) => child.type !== "nosource");
+      const last = token.children.at(-1);
+      if (last?.type === "text") last.content = last.content.replace(/\s+$/u, "");
+      continue;
+    }
     const rest: typeof token.children = [];
     let dropped = false;
     for (const child of token.children) {

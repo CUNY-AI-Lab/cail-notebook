@@ -52,6 +52,18 @@ describe("citation rewriting", () => {
     expect(chipsToIds(out, r.citations)).toBe("X [S1.2]. Y [no-source].");
   });
 
+  it("does not mark headings or lead-ins as uncited", () => {
+    const answer = [
+      "**Accessing OneRF after setup**",
+      "Sign in with your CUNY login and open the dashboard [[cite:1]].",
+      "Accessing OneRF after setup",
+      "### Accessing OneRF after setup",
+      "To reset a password, you need:",
+      "This sentence claims something about the setup without any citation at all.",
+    ].join("\n\n");
+    expect(uncitedParagraphs(answer)).toEqual([5]);
+  });
+
   it("finds uncited paragraphs", () => {
     expect(uncitedParagraphs("Cited [[cite:1]].\n\nThis paragraph states a claim without support.\n\nShort:\n\n## Heading\n\nNo source [[nosource]].")).toHaveLength(1);
   });
