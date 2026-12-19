@@ -5,7 +5,7 @@
 import type { SourceSummary } from "../../../shared/types";
 import { isAbort, messageOf } from "../api/client";
 import { endpoints } from "../api/endpoints";
-import { estimate, formatCost, formatDuration, openRecording, RecordingTranscription, type OpenedRecording } from "../ingest/audio";
+import { AudioError, estimate, formatCost, formatDuration, openRecording, RecordingTranscription, type OpenedRecording } from "../ingest/audio";
 import { scaleImage } from "../ingest/image";
 import { transcriptToText } from "../ingest/transcripts";
 import { checkLength, fileBytes, fileType, IngestError, isLegacyPpt, LIMITS, MIME, ocrPages, pdfSource, readPdf, readTextFile, submitSource, titleFromName, type PdfRead } from "../ingest/ingest";
@@ -251,7 +251,14 @@ export class UploadQueue {
     }
     if (type === "audio") {
       this.set(item, { detail: "Reading the recording" });
-      const opened = await openRecording(file, { signal: controller.signal, onDecoding: () => this.set(item, { detail: "Decoding the recording" }) });
+      let opened: OpenedRecording;
+      try {
+        opened = await openRecording(file, { signal: controller.signal, onDecoding: () => this.set(item, { detail: "Decoding the recording" }) });
+      } catch (error) {
+        // Too long, too large or undecodable: trying again would not help.
+        if (error instanceof AudioError) return this.fail(item, error.message, false);
+        throw error;
+      }
       item.opened = opened;
       const { parts, dollars, minutes } = estimate(opened.seconds);
       this.set(item, {

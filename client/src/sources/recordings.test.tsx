@@ -149,6 +149,7 @@ describe("recordings in the upload queue", () => {
     q.add([new File([new Uint8Array(33 * 1024 * 1024)], "talk.ogg", { type: "audio/ogg" })]);
     await waitFor(() => expect(latest()[0]?.state).toBe("failed"));
     expect(latest()[0]?.detail).toMatch(/read whole in your browser/u);
+    expect(latest()[0]?.retry).toBe(false);
   });
 });
 
