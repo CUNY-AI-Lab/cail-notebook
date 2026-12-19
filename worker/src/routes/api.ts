@@ -316,7 +316,8 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
     const caller = c.get("caller").subject;
     const sources = (await access.stub.listSources(access.viewer)).filter((s) => s.status === "ready");
     if (!sources.length) throw new AppError("no_sources", "This notebook has no ready sources to copy.", 409);
-    // Copies keep no original files, so they add no counted storage; the text must still fit what is left.
+    // A copy counts its text and vectors against the copier's storage once each source is copied;
+    // the text alone must already fit what is left.
     const text = sources.reduce((sum, s) => sum + s.char_count, 0);
     if ((await usedBytes(c.env.DB, caller, Date.now())) + text > l.storedBytes) throw new AppError("limit_reached", "There is not enough room left in your 500 MB for a copy of these sources.", 409);
     const notebook = await createNotebook(c.env.DB, caller, cleanTitle(`Copy of ${access.notebook.title}`, 200), l.notebooks, l.retentionDays);

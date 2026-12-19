@@ -20,6 +20,8 @@ export interface CopyPart {
   n: number;
   part: number;
   parts: number;
+  /** How many passages the original source has: the copy is ready only when it has them all. */
+  passage_total: number;
   /** In the first part: the source's details and outline. */
   source: {
     kind: string;
@@ -1126,7 +1128,7 @@ export class NotebookStore extends DurableObject {
     const passageCount = Number(this.sql.exec("SELECT COUNT(*) AS c FROM passages WHERE source_id = ?", id).one().c);
     const parts = textParts + Math.ceil(passageCount / COPY_PASSAGES);
     if (!Number.isInteger(part) || part < 0 || part >= parts) return null;
-    const base: CopyPart = { n, part, parts, source: null, text: null, passages: null };
+    const base: CopyPart = { n, part, parts, passage_total: passageCount, source: null, text: null, passages: null };
     if (part < textParts) {
       const text = this.text(id).slice(part * COPY_TEXT_CHARS, (part + 1) * COPY_TEXT_CHARS);
       if (part > 0) return { ...base, text };
@@ -1214,7 +1216,15 @@ export class NotebookStore extends DurableObject {
         }
         this.vectors = null;
       }
-      if (part.part === part.parts - 1) this.sql.exec("UPDATE sources SET status = 'ready' WHERE id = ?", id);
+      if (part.part === part.parts - 1) {
+        // Ready only when every part arrived: the whole text and every passage of the original.
+        const chars = Number(this.sql.exec("SELECT char_count FROM sources WHERE id = ?", id).one().char_count);
+        const have = Number(this.sql.exec("SELECT COUNT(*) AS c FROM passages WHERE source_id = ?", id).one().c);
+        if (this.text(id).length !== chars || have !== part.passage_total) throw new StoreError("copy_out_of_order");
+        // A copy keeps no original file, so the text and vectors it stores are what it counts
+        // against the copier's storage (original_bytes is the counted size; r2_key stays NULL).
+        this.sql.exec("UPDATE sources SET status = 'ready', original_bytes = ? WHERE id = ?", chars + have * DIMENSIONS, id);
+      }
     });
     return { done: part.part === part.parts - 1 };
   }

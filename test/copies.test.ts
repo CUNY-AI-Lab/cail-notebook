@@ -149,4 +149,22 @@ describe("personal copies", () => {
     const added = await addSource(env, copy, "Bob's own notes on the strike, added later.", { title: "Mine", as: BOB });
     expect(added.n).toBe(3);
   });
+
+  it("a source is ready only with every passage, and a finished copy counts its text and vectors against the copier's storage", async () => {
+    const { env, id } = await setup();
+    const { notebook } = await json(await start(env, id));
+    expect((await step(env, notebook.id, 1, 0)).status).toBe(200);
+    // A last part that leaves passages missing is refused, and the source stays unfinished.
+    const short = runInDurableObject(notebookStub(env, BOB, notebook.id), (instance: NotebookStore) =>
+      instance.importSource({ n: 1, part: 1, parts: 2, passage_total: 999, source: null, text: null, passages: [] }),
+    );
+    await expect(short).rejects.toThrow("copy_out_of_order");
+    expect((await json(await call(api(`/notebooks/${notebook.id}/copy`), { as: BOB, env }))).done).toEqual([]);
+    for (const n of [1, 2]) for (let part = 0; !(await json(await step(env, notebook.id, n, part))).done; part++);
+    await call(api(`/notebooks/${notebook.id}/copy/finish`), { method: "POST", as: BOB, env });
+    const copied = await json(await call(api(`/notebooks/${notebook.id}`), { as: BOB, env }));
+    const stats = await runInDurableObject(notebookStub(env, BOB, notebook.id), (instance: NotebookStore) => instance.stats());
+    const chars = copied.sources.reduce((sum: number, s: any) => sum + s.char_count, 0);
+    expect(copied.notebook.stored_bytes).toBe(chars + stats.passage_count * 1024);
+  });
 });
