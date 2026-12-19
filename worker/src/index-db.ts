@@ -217,6 +217,12 @@ export async function originalBytes(db: D1Database, subject: string, now: number
 }
 
 /** Evidence bytes one notebook holds, as last counted. */
+/** The owner's notebooks whose counts show stored evidence, most evidence first. */
+export async function notebooksWithEvidence(db: D1Database, subject: string): Promise<string[]> {
+  const { results } = await db.prepare("SELECT id FROM notebooks WHERE owner_subject = ? AND evidence_bytes > 0 ORDER BY evidence_bytes DESC").bind(subject).all<{ id: string }>();
+  return results.map((row) => row.id);
+}
+
 export async function evidenceBytes(db: D1Database, subject: string, id: string): Promise<number> {
   const row = await db.prepare("SELECT evidence_bytes FROM notebooks WHERE id = ? AND owner_subject = ?").bind(id, subject).first<{ evidence_bytes: number }>();
   return row?.evidence_bytes ?? 0;

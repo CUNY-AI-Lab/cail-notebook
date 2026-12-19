@@ -18,7 +18,7 @@ import { EMBED_BATCH, embed } from "../gateway/embeddings";
 import { cleanTitle, json, readJson, viaStore, type JsonObject } from "../http";
 import type { Caller } from "../identity";
 import { isId } from "../ids";
-import { accessibleNotebook, addShares, contacts, copiedFrom, createNotebook, setCopiedFrom, usedBytes, originalBytes, evidenceBytes, deleteNotebookRow, hasShares, leaveNotebook, listNotebooks, listSharedNotebooks, listSharedWith, rememberContacts, releaseUpload, forgetShareAuthor, recordShareAuthor, removeShare, sharePurgePlan, renameNotebook, setNotebookSettings, sharedWithClasses, type NotebookSettings, INVITE_TOKEN, newInviteToken, personShare, putInvitation, redeemInvitation, setDelivery, tokenHash, reserveUpload, setCounts, setOwnerIdentity, sharersWithMe, touchNotebook } from "../index-db";
+import { accessibleNotebook, addShares, contacts, copiedFrom, createNotebook, setCopiedFrom, usedBytes, originalBytes, evidenceBytes, deleteNotebookRow, hasShares, leaveNotebook, listNotebooks, listSharedNotebooks, notebooksWithEvidence, listSharedWith, rememberContacts, releaseUpload, forgetShareAuthor, recordShareAuthor, removeShare, sharePurgePlan, renameNotebook, setNotebookSettings, sharedWithClasses, type NotebookSettings, INVITE_TOKEN, newInviteToken, personShare, putInvitation, redeemInvitation, setDelivery, tokenHash, reserveUpload, setCounts, setOwnerIdentity, sharersWithMe, touchNotebook } from "../index-db";
 import { handlesFor, INVITE_DAYS, sendInvitation, SHARE_LIMITS, sharingAvailable, sharingProfile, splitEmails, taughtClasses, type SharingProfile } from "../sharing";
 import { limits as limitsOf, type Limits, DAY_MS, wholeContextLimit } from "../limits";
 import { logChatTurn, logger } from "../logging";
@@ -185,19 +185,29 @@ async function makeRoom(c: Ctx, subject: string, need: number, limit: number, on
   if (short <= 0) return true;
   if ((await originalBytes(c.env.DB, subject, now)) + need > limit) return false;
   if (only !== undefined && (await evidenceBytes(c.env.DB, subject, only)) < short) return false;
-  const ids = only !== undefined ? [only] : (await listNotebooks(c.env.DB, subject)).map((nb) => nb.id);
+  const ids = only !== undefined ? [only] : await notebooksWithEvidence(c.env.DB, subject);
+  // Every notebook asked is recounted afterwards, freed or not, so a count left stale by a
+  // concurrent request cannot keep refusing uploads; one store that cannot be reached is skipped.
+  const asked = new Set<string>();
   for (const membersOnly of [true, false]) {
     for (const id of ids) {
-      if (short <= 0) return true;
-      const stub = notebookStub(c.env, subject, id);
-      const freed = await viaStore(stub.trimEvidence(short, membersOnly));
-      if (freed > 0) {
-        await refreshCounts(c, subject, id, stub);
-        short -= freed;
+      if (short <= 0) break;
+      asked.add(id);
+      try {
+        short -= await viaStore(notebookStub(c.env, subject, id).trimEvidence(short, membersOnly));
+      } catch {
+        // Skipped: its evidence stays, and another notebook may free enough.
       }
     }
   }
-  return short <= 0;
+  for (const id of asked) {
+    try {
+      await refreshCounts(c, subject, id, notebookStub(c.env, subject, id));
+    } catch {
+      // Recounted by its next write.
+    }
+  }
+  return (await usedBytes(c.env.DB, subject, Date.now())) + need <= limit;
 }
 
 function sourceId(c: Ctx, name = "sid"): string {
@@ -1062,11 +1072,15 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
       await touchNotebook(c.env.DB, subject, notebook.id, l.retentionDays);
       return json({ artifact: saved }, 201);
     }
-    const made = await makeArtifact(await studioInput(c, access, body, body.kind as StudyKind, sourceIds));
-    const { dropped: _dropped, ...artifact } = made;
-    const saved = await viaStore(stub.addArtifact(artifact, access.viewer));
-    // Sources read for it now stored evidence, which counts toward storage.
-    await refreshCounts(c, subject, notebook.id, stub);
+    // Sources read for it store evidence, which counts toward storage, even when the study aid then fails.
+    let saved;
+    try {
+      const made = await makeArtifact(await studioInput(c, access, body, body.kind as StudyKind, sourceIds));
+      const { dropped: _dropped, ...artifact } = made;
+      saved = await viaStore(stub.addArtifact(artifact, access.viewer));
+    } finally {
+      await refreshCounts(c, subject, notebook.id, stub).catch(() => undefined);
+    }
     await touchNotebook(c.env.DB, subject, notebook.id, l.retentionDays);
     return json({ artifact: saved }, 201);
   });

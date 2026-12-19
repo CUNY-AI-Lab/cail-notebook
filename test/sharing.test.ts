@@ -589,6 +589,19 @@ describe("who sees notes and study aids", () => {
     expect(await ownStub.evidence(ownSource.id, key("m-own"))).toBeNull();
   });
 
+  it("a count left stale by a concurrent request does not keep refusing uploads", async () => {
+    const before = await usedBytes(testEnv.DB, ALICE, Date.now());
+    const { env, id } = await threePeople({ MAX_STORED_BYTES: String(before + 200) });
+    const source = await addSource(env, id, "A letter. ".repeat(10), { kind: "pdf", title: "a.pdf" });
+    const stub = notebookStub(env, ALICE, id);
+    // D1 still shows 150 bytes of evidence the store has already freed.
+    const stats = await stub.stats();
+    await setCounts(testEnv.DB, ALICE, id, { ...stats, stored_bytes: stats.stored_bytes + 150, evidence_bytes: 150 });
+    const put = await call(api(`/notebooks/${id}/sources/${source.id}/original`), { method: "PUT", env, body: new TextEncoder().encode(`%PDF-1.7\n${"x".repeat(91)}`), headers: { "content-type": "application/pdf", "content-length": "100" } });
+    expect(put.status).toBe(201);
+    expect(await storedBytes(id)).toBe((await stub.stats()).stored_bytes);
+  });
+
   it("a member with a second way in keeps their focused evidence, as their notes", async () => {
     const { env, id } = await threePeople();
     // Carol has the class and, now, her own email share; removing the email share leaves the class.
