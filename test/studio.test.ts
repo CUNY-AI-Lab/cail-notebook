@@ -134,7 +134,7 @@ describe("studio coverage and focus", () => {
   }, 120_000);
 
   it("draws topics from the sources in turn", () => {
-    const src = (n: number, topics: string[]) => ({ id: `s${n}`, n, title: "", language: null, summary: null, topics, token_estimate: 1, status: "ready" });
+    const src = (n: number, topics: string[]) => ({ id: `s${n}`, n, title: "", language: null, summary: null, topics, token_estimate: 1, status: "ready", sections: 0 });
     expect(topicQueries([src(2, ["b1", "b2"]), src(1, ["a1", "A1", "a2"])], 3)).toEqual(["a1", "b1", "b2"]);
   });
 

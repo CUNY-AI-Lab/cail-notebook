@@ -2,6 +2,7 @@
 // quiz in Brightspace's question-library format (plan section 6.1). RFC 4180 quoting, CRLF line
 // ends, UTF-8 with no byte-order mark (one in front of the first NewQuestion may stop Brightspace
 // recognising it).
+import { sourceRef } from "../lib/citeLabel";
 import type { Artifact } from "../../../shared/types";
 import { read, type Cites } from "./types";
 
@@ -54,7 +55,7 @@ export function brightspaceCsv(artifact: Artifact): string {
     cites
       .map((n) => byMarker.get(n))
       .filter((c) => c !== undefined)
-      .map((c) => `${c.id} (S${c.source_n} ${c.source_title}${c.page ? `, page ${c.page}` : ""})`);
+      .map((c) => `${c.id} (${sourceRef(c)}${c.page ? `, page ${c.page}` : ""})`);
   const lines: string[][] = [];
   read.quiz(artifact.body).questions.forEach((q, i) => {
     const question = plainText(q.question);

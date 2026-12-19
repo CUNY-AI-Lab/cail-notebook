@@ -1,3 +1,4 @@
+import { rememberSources } from "../lib/citeLabel";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import type { Note, NotebookSettings, NotebookSummary, SourceSummary, Thread } from "../../../shared/types";
 import { messageOf } from "../api/client";
@@ -278,6 +279,9 @@ export function NotebookView({ id }: { id: string }) {
   const composerRef = useRef<((text: string) => void) | null>(null);
   const narrowRef = useRef(narrow);
   narrowRef.current = narrow;
+
+  // Citation labels everywhere use the sources' authors and year.
+  rememberSources(sources);
 
   const state = useMemo<NotebookState>(
     () => ({

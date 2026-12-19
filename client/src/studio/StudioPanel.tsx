@@ -1,3 +1,4 @@
+import { sourceRef } from "../lib/citeLabel";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { Artifact, ArtifactKind, Citation } from "../../../shared/types";
 import { isAbort, messageOf } from "../api/client";
@@ -211,7 +212,7 @@ function ArtifactDoc({
             <ol>
               {artifact.citations.map((c) => (
                 <li key={c.marker} value={c.marker}>
-                  S{c.source_n} {c.source_title}
+                  {sourceRef(c)}
                   {c.page ? `, page ${c.page}` : ""}
                 </li>
               ))}

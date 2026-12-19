@@ -2,6 +2,7 @@
 // limited to http(s) and open in a new tab, images are off (the CSP allows none from elsewhere).
 // Answers get two inline rules: [[cite:n]] becomes a numbered chip button and [[nosource]] a small
 // "not in sources" mark. Paragraphs the Worker would count as uncited get an "uncited" mark.
+import { authoredLabel } from "../lib/citeLabel";
 import MarkdownIt, { type MarkdownIt as MarkdownItInstance, type StateCore, type StateInline } from "markdown-it";
 import type { Citation } from "../../../shared/types";
 import { CHIP, NO_SOURCE, uncitedParagraphs } from "../../../shared/citations";
@@ -52,6 +53,8 @@ function citeRule(state: StateInline, silent: boolean): boolean {
 /** The accessible name of a chip: number, source and page. */
 export function chipLabel(n: number, citation: Citation | undefined): string {
   if (!citation) return `Citation ${n}`;
+  const authored = authoredLabel(citation.source_id);
+  if (authored) return `Citation ${n}: ${authored}${citation.page ? `, page ${citation.page}` : ""} (S${citation.source_n})`;
   return `Citation ${n}: S${citation.source_n} ${citation.source_title}${citation.page ? `, page ${citation.page}` : ""}`;
 }
 

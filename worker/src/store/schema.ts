@@ -89,6 +89,21 @@ export const MIGRATIONS: readonly (readonly string[])[] = [
   // v5: up to three questions each source can answer, written with its summary; the empty
   // conversation offers them as starters.
   ["ALTER TABLE sources ADD COLUMN questions TEXT NOT NULL DEFAULT '[]'"],
+  // v6: outlines of long sources (sections, each a range of passages with a short summary) and the
+  // bibliographic details a source states about itself.
+  [
+    `CREATE TABLE sections (
+      source_id TEXT NOT NULL,
+      idx INTEGER NOT NULL,
+      title TEXT NOT NULL,
+      from_seq INTEGER NOT NULL,
+      to_seq INTEGER NOT NULL,
+      summary TEXT,
+      PRIMARY KEY (source_id, idx)
+    )`,
+    "ALTER TABLE sources ADD COLUMN authors TEXT NOT NULL DEFAULT '[]'",
+    "ALTER TABLE sources ADD COLUMN year TEXT",
+  ],
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

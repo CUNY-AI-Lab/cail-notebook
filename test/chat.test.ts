@@ -86,7 +86,7 @@ describe("chat", () => {
     const rounds = bodies.filter((b) => !b.stream);
     // The question is searched before the loop; that counts as the first round.
     expect(rounds).toHaveLength(MAX_TOOL_ROUNDS - 1);
-    expect(rounds[0].tools.map((t: any) => t.function.name)).toEqual(["search", "read_passages", "list_sources"]);
+    expect(rounds[0].tools.map((t: any) => t.function.name)).toEqual(["search", "read_passages", "list_sources", "outline"]);
     const final = bodies.at(-1);
     expect(final.stream).toBe(true);
     expect(final.tool_choice).toBe("none");

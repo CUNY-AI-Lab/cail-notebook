@@ -3,7 +3,7 @@
 export type SourceKind = "pdf" | "docx" | "text" | "url" | "transcript" | "pptx" | "image";
 export const SOURCE_KINDS: readonly SourceKind[] = ["pdf", "docx", "text", "url", "transcript", "pptx", "image"];
 export type SourceStatus = "received" | "ocr" | "indexing" | "ready" | "failed";
-export type JobStateName = "embedding" | "summarising" | "done";
+export type JobStateName = "embedding" | "outlining" | "summarising" | "done";
 
 export interface JobState {
   id: string;
@@ -33,6 +33,12 @@ export interface SourceSummary {
   topics: string[];
   /** Up to three questions the source can answer, written with its summary (none for older sources). */
   questions: string[];
+  /** Authors as the source states them, or as someone entered them (at most 10). */
+  authors: string[];
+  /** A four-digit year, or null. */
+  year: string | null;
+  /** Sections in the source's outline (0 when it has none: shorter sources). */
+  section_count: number;
   job: JobState | null;
   created_at: number;
   /** True when the viewer added this source (for the owner: the sources they added themselves). */
@@ -188,6 +194,15 @@ export interface FindResult {
   matched: "all" | "any";
 }
 
+/** One section of a long source's outline. */
+export interface Section {
+  idx: number;
+  title: string;
+  from_seq: number;
+  to_seq: number;
+  summary: string | null;
+}
+
 export interface TextWindow {
   source_id: string;
   page_count: number;
@@ -197,6 +212,8 @@ export interface TextWindow {
   offset: number;
   text: string;
   passages: Array<{ seq: number; start: number; end: number }>;
+  /** The source's outline, when it has one (for the reader's Sections list). */
+  sections?: Array<{ idx: number; title: string; from_seq: number }>;
 }
 
 export interface ModelOption {

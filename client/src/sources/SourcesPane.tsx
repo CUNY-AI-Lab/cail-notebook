@@ -10,6 +10,8 @@ import { useNotebook } from "../pages/notebookContext";
 import type { Upload } from "./uploads";
 import { useCommands, useQueryCommands } from "../lib/commands";
 import { FindInSources } from "./FindInSources";
+import { DetailsDialog } from "./DetailsDialog";
+import { citeLabel } from "../lib/citeLabel";
 import { progressSummary } from "./addresses";
 
 export const SUMMARY_EVERY_MS = 5000;
@@ -60,11 +62,13 @@ export function statusText(source: SourceSummary): string {
       return "Reading scanned pages";
     case "indexing": {
       const job = source.job;
+      if (job?.state === "outlining") return `Outlining ${Math.min(job.cursor, job.total)} of ${plural(job.total, "section")}`;
       if (job?.state === "summarising") return "Summarising";
       if (job && job.total > 0) return `Indexing ${Math.min(job.cursor, job.total)} of ${plural(job.total, "passage")}`;
       return "Indexing";
     }
     case "ready":
+      if (source.job?.state === "outlining") return `Outlining ${Math.min(source.job.cursor, source.job.total)} of ${plural(source.job.total, "section")}`;
       return source.job?.state === "summarising" ? "Refreshing the summary" : "Ready";
     case "failed":
       return "Needs attention";
@@ -87,6 +91,7 @@ function leave(row: HTMLElement | null, done: () => void) {
 function SourceItem({ source }: { source: SourceSummary }) {
   const { notebookId, sources, updateSource, openViewer, index, jobErrors, activeJob, removeWithUndo, notices, dismissNotice, ticks, setTick, role, canAdd, uploadUrls, newerCopies, dismissNewer } = useNotebook();
   const [renaming, setRenaming] = useState(false);
+  const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(source.title);
   const [error, setError] = useState<string | null>(null);
   const checkId = useId();
@@ -178,6 +183,7 @@ function SourceItem({ source }: { source: SourceSummary }) {
   const newerCopy = newerId ? sources.find((s) => s.id === newerId && s.status === "ready") : undefined;
   const items: MenuItem[] = [
     ...(mayChange ? [{ label: "Rename", onSelect: () => { setDraft(source.title); setRenaming(true); } }] : []),
+    ...(mayChange ? [{ label: "Edit details", onSelect: () => setEditing(true) }] : []),
     ...(web ? [{ label: "Open the web page", onSelect: () => window.open(web, "_blank", "noopener,noreferrer") }] : []),
     ...(web && canAdd && source.status === "ready" ? [{ label: "Fetch again", onSelect: () => uploadUrls([web], source.language ?? undefined, source.id) }] : []),
     ...(mayChange && source.status === "ready" ? [{ label: "Refresh summary", onSelect: () => void refresh(), disabled: Boolean(source.job) }] : []),
@@ -215,14 +221,16 @@ function SourceItem({ source }: { source: SourceSummary }) {
         {items.length ? <Menu label={`Actions for S${source.n}`} items={items} /> : <span className="menu-spacer" aria-hidden="true" />}
       </div>
       <p className="source-meta">
+        {source.authors.length ? <span className="source-cite">{citeLabel(source)}</span> : null}
         <span>{KIND_LABEL[source.kind]}</span>
         {source.page_count > 0 ? <span>{plural(source.page_count, source.kind === "transcript" ? "section" : source.kind === "pptx" ? "slide" : "page")}</span> : null}
         <span ref={pill} className={`status-pill status-pill-${source.status}`}>
           {statusText(source)}
         </span>
       </p>
-      {indexing && source.job && source.job.state === "embedding" && source.job.total > 0 ? (
-        <progress className="source-progress" max={source.job.total} value={source.job.cursor} aria-label={`Indexing S${source.n}`} />
+      {editing ? <DetailsDialog notebookId={notebookId} source={source} onSaved={updateSource} onClose={() => setEditing(false)} /> : null}
+      {source.job && (source.job.state === "embedding" || source.job.state === "outlining") && source.job.total > 0 && (indexing || source.job.state === "outlining") ? (
+        <progress className="source-progress" max={source.job.total} value={source.job.cursor} aria-label={`${source.job.state === "outlining" ? "Outlining" : "Indexing"} S${source.n}`} />
       ) : null}
       {source.status_detail ? <p className="source-detail">{source.status_detail}</p> : null}
       {notice ? (
@@ -261,7 +269,7 @@ function SourceItem({ source }: { source: SourceSummary }) {
       ) : null}
       {source.summary || source.topics.length ? (
         <details className="source-summary">
-          <summary>{source.token_estimate > SUMMARY_COVERS_TOKENS ? "Summary of the opening pages, and topics" : "Summary and topics"}</summary>
+          <summary>{source.token_estimate > SUMMARY_COVERS_TOKENS && !source.section_count ? "Summary of the opening pages, and topics" : "Summary and topics"}</summary>
           {source.summary ? <p>{source.summary}</p> : null}
           {source.topics.length ? (
             <ul className="topics" aria-label="Topics">

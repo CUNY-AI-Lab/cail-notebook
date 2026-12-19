@@ -9,7 +9,7 @@ const json = (data: unknown, status = 200) => new Response(JSON.stringify(data),
 const job = (cursor: number, state: JobState["state"]): JobState => ({ id: "job-1", source_id: "src-9", state, cursor, total: 40 });
 const source = (status: SourceSummary["status"], j: JobState | null, over: Partial<SourceSummary> = {}): SourceSummary => ({
   id: "src-9", n: 3, kind: "transcript", title: "Interview", origin: null, language: null, page_count: 2, char_count: 100, token_estimate: 25, status,
-  status_detail: null, included: true, has_original: false, original_type: null, summary: null, topics: [], questions: [], job: j, created_at: now, mine: true, ...over,
+  status_detail: null, included: true, has_original: false, original_type: null, summary: null, topics: [], questions: [], authors: [], year: null, section_count: 0, job: j, created_at: now, mine: true, ...over,
 });
 
 afterEach(() => vi.unstubAllGlobals());

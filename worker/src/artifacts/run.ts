@@ -8,7 +8,7 @@ import { AppError, errorShape } from "../errors";
 import { chatOnce, modelControls, type CatalogRow } from "../gateway/client";
 import { embed } from "../gateway/embeddings";
 import { estimateTokens } from "../passages";
-import { passageBlock, sourceList } from "../prompts/chat";
+import { escapeText, passageBlock, sourceList } from "../prompts/chat";
 import { STUDIO_QUERIES, studioSystemPrompt } from "../prompts/studio";
 import type { ContextPassage, SourceForModel } from "../store/NotebookStore";
 import type { notebookStub } from "../store/address";
@@ -19,6 +19,8 @@ const OUTPUT_TOKENS = 6_000;
 export const STUDIO_SEARCH_TOKENS = 40_000;
 /** The most of that budget the first pass gives each source. */
 const SHARE_PER_SOURCE = 1_500;
+/** An outlined source's share, when the budget allows: enough for a passage from many sections. */
+export const OUTLINED_SHARE = 4_000;
 /**
  * Above this many sources, a study aid gets the balanced plan (a share for every source, then the
  * best of the rest) even when everything would fit: given every passage of forty sources, models
@@ -154,10 +156,21 @@ async function searchedPassages(input: StudioInput, sources: SourceForModel[], b
     perSource.set(passage.source_n, held + tokens);
     return tokens;
   };
-  // Pass 1: a share for every source.
+  // Pass 1: a share for every source. An outlined source is covered section by section: each
+  // section's best passage for the queries, spread over the whole source when they do not all fit.
   const share = Math.min(SHARE_PER_SOURCE, Math.floor(budget / sources.length));
+  const outlinedShare = Math.min(OUTLINED_SHARE, Math.max(share, Math.floor(budget / sources.length)));
   for (const source of [...sources].sort((a, b) => a.n - b.n)) {
     let held = 0;
+    if (source.sections > 0) {
+      const picks = await stub.sectionPicks(source.id, vectors);
+      const spread = picks.map((p, i) => ({ p, key: (i * 0.6180339887) % 1 })).sort((a, b) => a.key - b.key).map(({ p }) => p);
+      for (const { passage } of spread) {
+        if (held >= outlinedShare) break;
+        held += take(passage);
+      }
+      continue;
+    }
     for (const [i, query] of queries.entries()) {
       if (held >= share) break;
       const { hits } = await stub.search({ query, vector: vectors[i] ?? null, sourceIds: [source.id], k: 4 });
@@ -183,6 +196,17 @@ async function searchedPassages(input: StudioInput, sources: SourceForModel[], b
   });
 }
 
+/** The outlines of outlined sources, for the prompt: section titles and summaries, marked not citable. */
+async function outlinesBlock(stub: StudioInput["stub"], sources: SourceForModel[]): Promise<string> {
+  const parts: string[] = [];
+  for (const source of sources) {
+    if (!source.sections) continue;
+    const outline = await stub.sections(source.id);
+    parts.push(outline.map((s) => `S${source.n} §${s.idx + 1} ${escapeText(s.title)} (passages ${s.from_seq}–${s.to_seq})${s.summary ? `: ${escapeText(s.summary)}` : ""}`).join("\n"));
+  }
+  return parts.length ? `\n\nOutlines (not citable):\n${parts.join("\n")}` : "";
+}
+
 export async function makeArtifact(input: StudioInput): Promise<Omit<Artifact, "id" | "created_at" | "mine" | "shared"> & { dropped: number }> {
   const { stub, env, credential, kind, signal, requestId, model } = input;
   const sources: SourceForModel[] = await stub.sourcesForModel(input.sourceIds);
@@ -202,7 +226,7 @@ export async function makeArtifact(input: StudioInput): Promise<Omit<Artifact, "
   const user =
     mode === "whole"
       ? `Sources:\n${sourceList(sources)}\n\nPassages:\n${passageBlock(passages)}`
-      : `Sources (too long to read whole; their summaries, then the most relevant passages):\n${sourceList(sources)}\n\nPassages:\n${passageBlock(passages)}`;
+      : `Sources (too long to read whole; their summaries, then the most relevant passages):\n${sourceList(sources)}${await outlinesBlock(stub, sources)}\n\nPassages:\n${passageBlock(passages)}`;
   const reply = await chatOnce(
     env,
     { model: model.id, temperature: 0.2, response_format: { type: "json_object" }, messages: [{ role: "system", content: studioSystemPrompt(kind, input.language, input.focus, sources.length) }, { role: "user", content: user }], ...modelControls(model, OUTPUT_TOKENS) },

@@ -14,7 +14,7 @@ const notebook = (over: Partial<NotebookSummary> = {}): NotebookSummary => ({
 });
 const source = (over: Partial<SourceSummary> = {}): SourceSummary => ({
   id: "src-1", n: 1, kind: "pdf", title: "Smith 2019", origin: null, language: null, page_count: 12, char_count: 1000, token_estimate: 250, status: "ready",
-  status_detail: null, included: true, has_original: true, original_type: "application/pdf", summary: "A history of the flood.", topics: ["floods"], questions: [], job: null, created_at: now, mine: true, ...over,
+  status_detail: null, included: true, has_original: true, original_type: "application/pdf", summary: "A history of the flood.", topics: ["floods"], questions: [], authors: [], year: null, section_count: 0, job: null, created_at: now, mine: true, ...over,
 });
 const citation: Citation = { marker: 1, id: "S1.4", source_id: "src-1", source_n: 1, source_title: "Smith 2019", page: "7", seq: 4 };
 
@@ -898,5 +898,58 @@ describe("fetching a web page again", () => {
     expect(await screen.findByText(/A newer copy was added as S2\. Remove this one\?/u)).toBeTruthy();
     await userEvent.click(screen.getByRole("button", { name: "Keep both, hide this note about S1" }));
     expect(screen.queryByText(/A newer copy was added/u)).toBeNull();
+  });
+});
+
+describe("long sources and bibliographic details", () => {
+  const routes = (sources: SourceSummary[]) => ({
+    ...base,
+    "GET /notebook/api/notebooks/nb-1": () => json({ notebook: notebook(), sources, threads: [] }),
+    "GET /notebook/api/notebooks/nb-1/notes": () => json({ notes: [] }),
+    "GET /notebook/api/notebooks/nb-1/artifacts": () => json({ artifacts: [] }),
+  });
+  beforeEach(() => {
+    localStorage.clear();
+    history.replaceState(null, "", "/notebook/n/nb-1");
+  });
+
+  it("says how far outlining has gone", async () => {
+    mockApi(routes([source({ status: "indexing", job: { id: "j", source_id: "src-1", state: "outlining", cursor: 3, total: 14 } })]));
+    render(<App />);
+    expect(await screen.findByText("Outlining 3 of 14 sections")).toBeTruthy();
+  });
+
+  it("the Sections list moves the reader to a section's first passage", async () => {
+    const calls = mockApi({
+      ...routes([source({ section_count: 3 })]),
+      "GET /notebook/api/notebooks/nb-1/sources/src-1/text": () =>
+        json({ source_id: "src-1", page_count: 12, from: 0, to: 2, pages: [{ index: 0, label: "1", start: 0, end: 40 }], offset: 0, text: "Opening words of the long book go here.", passages: [{ seq: 1, start: 0, end: 40 }], sections: [{ idx: 0, title: "Arrival", from_seq: 1 }, { idx: 1, title: "Strike", from_seq: 40 }, { idx: 2, title: "Aftermath", from_seq: 90 }] }),
+    });
+    render(<App />);
+    await userEvent.click(await screen.findByRole("button", { name: /Open S1: Smith 2019/u }));
+    const reader = await screen.findByRole("complementary", { name: "Source reader" });
+    const select = await within(reader).findByRole("combobox", { name: "Sections" });
+    await userEvent.selectOptions(select, "2. Strike");
+    await waitFor(() => expect(calls.some((c) => c.url.endsWith("/sources/src-1/text?around=40"))).toBe(true));
+  });
+
+  it("Edit details saves title, authors and year, and the row names the source by them", async () => {
+    const calls = mockApi({
+      ...routes([source()]),
+      "PATCH /notebook/api/notebooks/nb-1/sources/src-1": (init) => {
+        const body = JSON.parse(String(init?.body));
+        return json({ source: source({ ...body }) });
+      },
+    });
+    render(<App />);
+    await userEvent.click(await screen.findByRole("button", { name: "Actions for S1" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Edit details" }));
+    const dialog = await screen.findByRole("dialog", { name: "Details of S1" });
+    await userEvent.type(within(dialog).getByRole("textbox", { name: "Authors" }), "W. E. B. Du Bois{Enter}Booker T. Washington");
+    await userEvent.type(within(dialog).getByRole("textbox", { name: "Year" }), "1903");
+    expect(within(dialog).getByText("Citations will name it “Du Bois and Washington 1903”.")).toBeTruthy();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Save details" }));
+    await waitFor(() => expect(calls.find((c) => c.method === "PATCH")?.body).toEqual({ title: "Smith 2019", authors: ["W. E. B. Du Bois", "Booker T. Washington"], year: "1903" }));
+    expect(await screen.findByText("Du Bois and Washington 1903")).toBeTruthy();
   });
 });

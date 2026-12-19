@@ -3,6 +3,7 @@
 // the pointer can move onto the card without it closing, Escape dismisses it without moving focus,
 // and it stays until the pointer or focus leaves. It is tied to the chip with aria-describedby.
 // Not shown for touch, where a tap goes straight to the reader.
+import { authoredLabel } from "../lib/citeLabel";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { Citation } from "../../../shared/types";
 import { useNotebook } from "../pages/notebookContext";
@@ -130,7 +131,7 @@ export function CitationPreview({ target, onEnter, onLeave, onDismiss }: { targe
       onPointerLeave={onLeave}
     >
       <p className="preview-source">
-        S{citation.source_n} · {citation.source_title}
+        S{citation.source_n} · {authoredLabel(citation.source_id) ? `${authoredLabel(citation.source_id)}, ${citation.source_title}` : citation.source_title}
       </p>
       {citation.page ? (
         <p className="preview-page">

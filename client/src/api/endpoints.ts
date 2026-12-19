@@ -59,7 +59,7 @@ export const endpoints = {
 
   listSources: (id: string) => api.get<{ sources: SourceSummary[] }>(`${nb(id)}/sources`),
   addSource: (id: string, source: NewSource) => api.post<{ source: SourceSummary }>(`${nb(id)}/sources`, source),
-  updateSource: (id: string, sid: string, patch: { title?: string; included?: boolean }) => api.patch<{ source: SourceSummary }>(`${nb(id)}/sources/${sid}`, patch),
+  updateSource: (id: string, sid: string, patch: { title?: string; included?: boolean; authors?: string[]; year?: string | null }) => api.patch<{ source: SourceSummary }>(`${nb(id)}/sources/${sid}`, patch),
   deleteSource: (id: string, sid: string) => api.del(`${nb(id)}/sources/${sid}`),
   find: (id: string, q: string, signal?: AbortSignal) => api.get<FindResult>(`${nb(id)}/find?q=${encodeURIComponent(q)}`, signal ? { signal } : {}),
   resummarise: (id: string, sid: string) => api.post<{ source: SourceSummary }>(`${nb(id)}/sources/${sid}/resummarise`, {}),

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { TextWindow } from "../../../shared/types";
 import { messageOf } from "../api/client";
 import { endpoints } from "../api/endpoints";
@@ -119,8 +119,30 @@ export function slicePages(window: TextWindow, seq: number | undefined, unit = "
 }
 
 /** The reader's content: page tools, then the text with the cited passage marked and centred. */
+/** "Sections": jumps to the first passage of a section of a long source's outline. */
+function SectionPicker({ sections, current, onPick }: { sections: NonNullable<TextWindow["sections"]>; current: number | undefined; onPick: (seq: number) => void }) {
+  const id = useId();
+  const at = current === undefined ? undefined : [...sections].reverse().find((s) => s.from_seq <= current);
+  return (
+    <span className="section-picker">
+      <label htmlFor={id}>Sections</label>
+      <select id={id} value={at ? String(at.idx) : ""} onChange={(e) => {
+        const section = sections.find((s) => String(s.idx) === e.target.value);
+        if (section) onPick(section.from_seq);
+      }}>
+        {at ? null : <option value="">Choose a section</option>}
+        {sections.map((s) => (
+          <option key={s.idx} value={String(s.idx)}>
+            {s.idx + 1}. {s.title}
+          </option>
+        ))}
+      </select>
+    </span>
+  );
+}
+
 function SourceReader({ target }: { target: ViewerTarget }) {
-  const { notebookId, sources } = useNotebook();
+  const { notebookId, sources, openViewer } = useNotebook();
   const source = sources.find((s) => s.id === target.sourceId);
   const [view, setView] = useState<TextWindow | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -222,6 +244,7 @@ function SourceReader({ target }: { target: ViewerTarget }) {
           </p>
         ) : null}
         <div className="viewer-buttons">
+          {view?.sections?.length && original === null ? <SectionPicker sections={view.sections} current={target.seq ?? view.passages[0]?.seq} onPick={(seq) => openViewer({ sourceId: target.sourceId, seq })} /> : null}
           {original === null ? (
             <>
               <button type="button" className="button secondary small" disabled={!view || view.from === 0 || loading} onClick={() => view && load({ from: Math.max(0, view.from - 3), to: view.from - 1 })}>

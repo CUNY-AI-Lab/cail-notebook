@@ -9,7 +9,7 @@ import { AppError, errorBody, errorShape } from "./errors";
 import { chatOnce, chatStream, modelControls, type CatalogRow, type ToolCall } from "./gateway/client";
 import { embed } from "./gateway/embeddings";
 import { estimateTokens } from "./passages";
-import { escapeText, passageBlock, retrievalPrompt, sourceList, TOOLS, wholeContextPrompt, type AnswerStyle } from "./prompts/chat";
+import { escapeText, outlineBlock, passageBlock, retrievalPrompt, sourceList, TOOLS, wholeContextPrompt, type AnswerStyle } from "./prompts/chat";
 import type { ContextPassage, Hit, SourceForModel } from "./store/NotebookStore";
 import type { notebookStub } from "./store/address";
 
@@ -313,6 +313,14 @@ async function runTool(
   }
   if (call.function.name === "list_sources") {
     return { text: sourceList(sources), passages: [] };
+  }
+  if (call.function.name === "outline") {
+    const n = typeof args.source_id === "string" ? sourceTag(args.source_id) : typeof args.source_id === "number" ? args.source_id : null;
+    const source = n === null ? undefined : byN.get(n);
+    if (!source) return { text: "No such source.", passages: [] };
+    await send("status", { text: `Reading the outline of ${source.title.slice(0, 60)}` });
+    const outline = await input.stub.outlineOf(source.n, input.sourceIds);
+    return { text: outline ? outlineBlock(source.n, outline.sections) : "No such source.", passages: [] };
   }
   return { text: `Unknown tool ${call.function.name.slice(0, 40)}.`, passages: [] };
 }

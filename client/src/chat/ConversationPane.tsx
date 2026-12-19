@@ -1,3 +1,4 @@
+import { sourceRef } from "../lib/citeLabel";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import type { Citation, Message, Thread } from "../../../shared/types";
 import { isAbort, messageOf } from "../api/client";
@@ -47,7 +48,7 @@ type AnswerPreview = (target: { citation: Citation; chip: HTMLElement } | null, 
 
 /** Answer text for notes and the clipboard: chips become passage IDs, with a list of the passages. */
 function answerText(message: Message): string {
-  return `${chipsToIds(message.content, message.citations)}${message.citations.length ? `\n\n${message.citations.map((c) => `- [${c.id}] S${c.source_n} ${c.source_title}${c.page ? `, page ${c.page}` : ""}`).join("\n")}` : ""}`;
+  return `${chipsToIds(message.content, message.citations)}${message.citations.length ? `\n\n${message.citations.map((c) => `- [${c.id}] ${sourceRef(c)}${c.page ? `, page ${c.page}` : ""}`).join("\n")}` : ""}`;
 }
 
 function SaveToNotes({ message, question }: { message: Message; question: string | undefined }) {

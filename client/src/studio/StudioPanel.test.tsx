@@ -8,7 +8,7 @@ const now = Date.now();
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json" } });
 const source: SourceSummary = {
   id: "src-1", n: 1, kind: "text", title: "Smith 2019", origin: null, language: null, page_count: 0, char_count: 100, token_estimate: 25, status: "ready",
-  status_detail: null, included: true, has_original: false, original_type: null, summary: null, topics: [], questions: [], job: null, created_at: now, mine: true,
+  status_detail: null, included: true, has_original: false, original_type: null, summary: null, topics: [], questions: [], authors: [], year: null, section_count: 0, job: null, created_at: now, mine: true,
 };
 const artifact: Artifact = {
   id: "art-1", kind: "summary", title: "Floods in the valley", model: "m-1", mode: "whole", created_at: now, mine: true, shared: true,

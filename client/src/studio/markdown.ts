@@ -1,5 +1,6 @@
 // "Copy as Markdown": a saved studio output as Markdown, chips written as passage IDs ("[S2.14]"),
 // with a list of the cited passages at the end.
+import { sourceRef } from "../lib/citeLabel";
 import type { Artifact } from "../../../shared/types";
 import { orderedEvents, read, type Cites } from "./types";
 
@@ -92,7 +93,7 @@ export function artifactToMarkdown(artifact: Artifact, options: MarkdownOptions 
   if (options.print) return `${lines.join("\n").replace(/^# .*\n/u, "").trim()}\n`;
   if (artifact.citations.length) {
     lines.push("", "---", "", "Sources cited:", "");
-    for (const c of artifact.citations) lines.push(`- [${c.id}] S${c.source_n} ${c.source_title}${c.page ? `, page ${c.page}` : ""}`);
+    for (const c of artifact.citations) lines.push(`- [${c.id}] ${sourceRef(c)}${c.page ? `, page ${c.page}` : ""}`);
   }
   return `${lines.join("\n").trim()}\n`;
 }

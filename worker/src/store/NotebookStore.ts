@@ -2,7 +2,8 @@
 // built only in store/address.ts. This class makes no network calls: the Worker embeds and calls
 // models, and hands this object text, vectors and results.
 import { DurableObject } from "cloudflare:workers";
-import type { Artifact, ArtifactKind, Citation, FindHit, FindResult, JobState, Message, Note, SourceKind, SourceSummary, TextWindow, Thread } from "../../../shared/types";
+import type { Artifact, ArtifactKind, Citation, FindHit, FindResult, JobState, Message, Note, Section, SourceKind, SourceSummary, TextWindow, Thread } from "../../../shared/types";
+import { OUTLINE_FROM_TOKENS, planSections, SECTION_INPUT_TOKENS } from "./sections";
 import { estimateTokens, normalise, pageAt, splitPassages, type PageRange } from "../passages";
 import { DIMENSIONS, ftsQuery, fuse, normalised, queryTerms, topRows } from "./search";
 import { snippetFor } from "./find";
@@ -75,6 +76,8 @@ export interface SourceForModel {
   topics: string[];
   token_estimate: number;
   status: string;
+  /** Sections in its outline (0 when it has none). */
+  sections: number;
 }
 
 export interface Stats {
@@ -240,6 +243,9 @@ export class NotebookStore extends DurableObject {
       summary: row.summary === null ? null : String(row.summary),
       topics: JSON.parse(String(row.topics ?? "[]")) as string[],
       questions: JSON.parse(String(row.questions ?? "[]")) as string[],
+      authors: JSON.parse(String(row.authors ?? "[]")) as string[],
+      year: row.year === null || row.year === undefined ? null : String(row.year),
+      section_count: Number(this.sql.exec("SELECT COUNT(*) AS c FROM sections WHERE source_id = ?", String(row.id)).one().c),
       job: job && job.state !== "done" ? job : null,
       created_at: Number(row.created_at),
       mine: isMine(row.author ?? null, viewer),
@@ -261,9 +267,11 @@ export class NotebookStore extends DurableObject {
     return this.summary(id, viewer);
   }
 
-  async updateSource(id: string, patch: { title?: string; included?: boolean }, viewer?: ThreadViewer): Promise<SourceSummary> {
+  async updateSource(id: string, patch: { title?: string; included?: boolean; authors?: string[]; year?: string | null }, viewer?: ThreadViewer): Promise<SourceSummary> {
     this.summary(id);
     if (patch.title !== undefined) this.sql.exec("UPDATE sources SET title = ? WHERE id = ?", patch.title, id);
+    if (patch.authors !== undefined) this.sql.exec("UPDATE sources SET authors = ? WHERE id = ?", JSON.stringify(patch.authors), id);
+    if (patch.year !== undefined) this.sql.exec("UPDATE sources SET year = ? WHERE id = ?", patch.year, id);
     if (patch.included !== undefined) this.sql.exec("UPDATE sources SET included = ? WHERE id = ?", patch.included ? 1 : 0, id);
     return this.summary(id, viewer);
   }
@@ -290,6 +298,7 @@ export class NotebookStore extends DurableObject {
       this.sql.exec("DELETE FROM passages WHERE source_id = ?", id);
       this.sql.exec("DELETE FROM source_text WHERE source_id = ?", id);
       this.sql.exec("DELETE FROM jobs WHERE source_id = ?", id);
+      this.sql.exec("DELETE FROM sections WHERE source_id = ?", id);
       this.sql.exec("DELETE FROM sources WHERE id = ?", id);
     });
     this.texts.delete(id);
@@ -357,6 +366,10 @@ export class NotebookStore extends DurableObject {
       offset: startChar,
       text: text.slice(startChar, endChar),
       passages,
+      ...(() => {
+        const sections = this.sql.exec("SELECT idx, title, from_seq FROM sections WHERE source_id = ? ORDER BY idx", id).toArray();
+        return sections.length ? { sections: sections.map((r) => ({ idx: Number(r.idx), title: String(r.title), from_seq: Number(r.from_seq) })) } : {};
+      })(),
     };
   }
 
@@ -404,16 +417,95 @@ export class NotebookStore extends DurableObject {
         written += this.sql.exec("UPDATE passages SET vector = ?, embedded = 1 WHERE id = ? AND source_id = ? AND embedded = 0", row.vector, row.id, job.source_id).rowsWritten;
       }
       const embedded = Number(this.sql.exec("SELECT COUNT(*) AS c FROM passages WHERE source_id = ? AND embedded = 1", job.source_id).one().c);
-      this.sql.exec("UPDATE jobs SET cursor = ?, state = CASE WHEN ? >= total THEN 'summarising' ELSE state END, updated_at = ? WHERE id = ?", embedded, embedded, Date.now(), jobId);
+      if (embedded >= job.total) this.afterEmbedding(jobId, job.source_id);
+      else this.sql.exec("UPDATE jobs SET cursor = ?, updated_at = ? WHERE id = ?", embedded, Date.now(), jobId);
       if (written > 0) this.vectors = null;
     });
     return this.job(jobId);
   }
 
-  /** Passages the summary step reads: the first ones of the source, up to a token budget. */
-  async summaryInput(jobId: string, budgetTokens: number): Promise<{ title: string; text: string }> {
+  /**
+   * After embedding (or when a refresh starts): a long source gets an outline first, its sections
+   * computed now with no summaries yet; a shorter one goes straight to the summary. Runs inside the
+   * caller's transaction.
+   */
+  private afterEmbedding(jobId: string, sourceId: string): void {
+    const tokens = Number(this.sql.exec("SELECT token_estimate FROM sources WHERE id = ?", sourceId).one().token_estimate);
+    if (tokens <= OUTLINE_FROM_TOKENS) {
+      this.sql.exec("UPDATE jobs SET cursor = total, state = 'summarising', updated_at = ? WHERE id = ?", Date.now(), jobId);
+      return;
+    }
+    const rows = this.sql.exec("SELECT seq, heading, token_estimate FROM passages WHERE source_id = ? ORDER BY seq", sourceId).toArray();
+    const plan = planSections(rows.map((r) => ({ seq: Number(r.seq), heading: r.heading === null ? null : String(r.heading), tokens: Number(r.token_estimate) })));
+    this.sql.exec("DELETE FROM sections WHERE source_id = ?", sourceId);
+    plan.forEach((section, idx) => this.sql.exec("INSERT INTO sections (source_id, idx, title, from_seq, to_seq, summary) VALUES (?, ?, ?, ?, ?, NULL)", sourceId, idx, section.title, section.from_seq, section.to_seq));
+    this.sql.exec("UPDATE jobs SET cursor = 0, total = ?, state = 'outlining', updated_at = ? WHERE id = ?", plan.length, Date.now(), jobId);
+  }
+
+  /** The section the outlining step summarises next: its heading and its text, up to 6,000 tokens. */
+  async sectionInput(jobId: string): Promise<{ title: string; heading: string; idx: number; text: string } | null> {
+    const job = await this.job(jobId);
+    if (job.state !== "outlining") return null;
+    const section = this.sql.exec("SELECT idx, title, from_seq, to_seq FROM sections WHERE source_id = ? AND idx = ?", job.source_id, job.cursor).toArray()[0];
+    if (!section) return null;
+    const text = this.text(job.source_id);
+    let used = 0;
+    let start = -1;
+    let end = 0;
+    for (const row of this.sql.exec("SELECT start_char, end_char, token_estimate FROM passages WHERE source_id = ? AND seq BETWEEN ? AND ? ORDER BY seq", job.source_id, section.from_seq, section.to_seq)) {
+      if (start < 0) start = Number(row.start_char);
+      else if (used + Number(row.token_estimate) > SECTION_INPUT_TOKENS) break;
+      used += Number(row.token_estimate);
+      end = Number(row.end_char);
+    }
+    return { title: this.summary(job.source_id).title, heading: String(section.title), idx: Number(section.idx), text: text.slice(Math.max(0, start), end) };
+  }
+
+  /**
+   * Stores one section's title and summary (either may be null: the heading stays, the summary stays
+   * empty) and moves on; after the last section, the job goes to the summary step.
+   */
+  async storeSection(jobId: string, cursor: number, title: string | null, summary: string | null): Promise<JobState> {
+    const job = await this.job(jobId);
+    if (job.state !== "outlining" || job.cursor !== cursor) return job;
+    this.ctx.storage.transactionSync(() => {
+      if (title) this.sql.exec("UPDATE sections SET title = ? WHERE source_id = ? AND idx = ?", title, job.source_id, cursor);
+      this.sql.exec("UPDATE sections SET summary = ? WHERE source_id = ? AND idx = ?", summary, job.source_id, cursor);
+      const next = cursor + 1;
+      this.sql.exec("UPDATE jobs SET cursor = ?, state = CASE WHEN ? >= total THEN 'summarising' ELSE state END, updated_at = ? WHERE id = ?", next, next, Date.now(), jobId);
+    });
+    return this.job(jobId);
+  }
+
+  /** A source's outline, in order (empty when it has none). */
+  async sections(sourceId: string): Promise<Section[]> {
+    return this.sql
+      .exec("SELECT idx, title, from_seq, to_seq, summary FROM sections WHERE source_id = ? ORDER BY idx", sourceId)
+      .toArray()
+      .map((r) => ({ idx: Number(r.idx), title: String(r.title), from_seq: Number(r.from_seq), to_seq: Number(r.to_seq), summary: r.summary === null ? null : String(r.summary) }));
+  }
+
+  /** The outline of a source by its number, for the chat's `outline` tool (allowed sources only). */
+  async outlineOf(n: number, sourceIds?: string[]): Promise<{ n: number; sections: Section[] } | null> {
+    const row = this.sql.exec("SELECT id FROM sources WHERE n = ?", n).toArray()[0];
+    if (!row) return null;
+    const id = String(row.id);
+    if (!this.allowedSources(sourceIds).has(id)) return null;
+    return { n, sections: await this.sections(id) };
+  }
+
+  /**
+   * What the summary step reads: for an outlined source, its section titles and summaries; otherwise
+   * the first passages, up to a token budget.
+   */
+  async summaryInput(jobId: string, budgetTokens: number): Promise<{ title: string; text: string; outlined: boolean }> {
     const job = await this.job(jobId);
     const source = this.summary(job.source_id);
+    const outline = await this.sections(job.source_id);
+    if (outline.some((s) => s.summary)) {
+      const lines = outline.map((s) => `§${s.idx + 1} ${s.title}${s.summary ? `: ${s.summary}` : ""}`).join("\n");
+      return { title: source.title, text: lines.slice(0, budgetTokens * 4), outlined: true };
+    }
     const text = this.text(job.source_id);
     let used = 0;
     let end = 0;
@@ -422,7 +514,7 @@ export class NotebookStore extends DurableObject {
       used += Number(row.token_estimate);
       end = Number(row.end_char);
     }
-    return { title: source.title, text: text.slice(0, end || Math.min(text.length, budgetTokens * 4)) };
+    return { title: source.title, text: text.slice(0, end || Math.min(text.length, budgetTokens * 4)), outlined: false };
   }
 
   /**
@@ -437,12 +529,14 @@ export class NotebookStore extends DurableObject {
     this.ctx.storage.transactionSync(() => {
       this.sql.exec("INSERT INTO jobs (id, source_id, kind, cursor, total, state, updated_at) VALUES (?, ?, 'summary', 0, 0, 'summarising', ?)", jobId, sourceId, Date.now());
       this.sql.exec("UPDATE sources SET job_id = ? WHERE id = ?", jobId, sourceId);
+      // A long source is outlined (again) first.
+      this.afterEmbedding(jobId, sourceId);
     });
     return this.summary(sourceId, viewer);
   }
 
   /** Ends a job: stores the summary, topics and questions (when the model gave them) and marks the source ready. */
-  async finishJob(jobId: string, summary: string | null, topics: string[], questions: string[] = []): Promise<SourceSummary> {
+  async finishJob(jobId: string, summary: string | null, topics: string[], questions: string[] = [], details?: { authors: string[]; year: string | null }): Promise<SourceSummary> {
     const job = await this.job(jobId);
     if (job.state === "done") return this.summary(job.source_id);
     this.ctx.storage.transactionSync(() => {
@@ -457,6 +551,9 @@ export class NotebookStore extends DurableObject {
           JSON.stringify(questions),
           job.source_id,
         );
+      // Bibliographic details the model found fill only what nobody has entered.
+      if (details?.authors.length) this.sql.exec("UPDATE sources SET authors = ? WHERE id = ? AND authors = '[]'", JSON.stringify(details.authors), job.source_id);
+      if (details?.year) this.sql.exec("UPDATE sources SET year = ? WHERE id = ? AND year IS NULL", details.year, job.source_id);
       this.sql.exec("UPDATE jobs SET state = 'done', updated_at = ? WHERE id = ?", Date.now(), jobId);
     });
     return this.summary(job.source_id);
@@ -490,7 +587,6 @@ export class NotebookStore extends DurableObject {
     return new Set(this.sql.exec("SELECT id FROM sources WHERE status != 'failed'").toArray().map((row) => String(row.id)).filter((id) => wanted.has(id)));
   }
 
-  /** Hybrid search: int8 vector scan plus FTS5 BM25, fused by reciprocal rank. */
   /**
    * "Find in sources": exact words, no model. Every source that has not failed (or `sourceIds`),
    * whatever is ticked. Passages with all the words; when none has them all, passages with any.
@@ -529,6 +625,7 @@ export class NotebookStore extends DurableObject {
     return { hits: [], total: 0, matched: "any" };
   }
 
+  /** Hybrid search: int8 vector scan plus FTS5 BM25, fused by reciprocal rank. */
   async search(request: { query: string; vector: number[] | null; sourceIds?: string[]; k?: number }): Promise<{ hits: Hit[]; vector_used: boolean }> {
     const allowed = this.allowedSources(request.sourceIds);
     if (allowed.size === 0) return { hits: [], vector_used: false };
@@ -628,7 +725,7 @@ export class NotebookStore extends DurableObject {
   async sourcesForModel(sourceIds?: string[]): Promise<SourceForModel[]> {
     const allowed = this.allowedSources(sourceIds);
     return this.sql
-      .exec("SELECT id, n, title, language, summary, topics, token_estimate, status FROM sources ORDER BY n")
+      .exec("SELECT id, n, title, language, summary, topics, token_estimate, status, (SELECT COUNT(*) FROM sections x WHERE x.source_id = sources.id) AS sections FROM sources ORDER BY n")
       .toArray()
       .filter((row) => allowed.has(String(row.id)))
       .map((row) => ({
@@ -640,10 +737,46 @@ export class NotebookStore extends DurableObject {
         topics: JSON.parse(String(row.topics ?? "[]")) as string[],
         token_estimate: Number(row.token_estimate),
         status: String(row.status),
+        sections: Number(row.sections),
       }));
   }
 
   /** Every passage of the given sources, in order (whole-context mode). */
+  /**
+   * For a study aid over an outlined source: the best passage of each section for any of the query
+   * vectors (the section's first passage when there are no vectors), in section order.
+   */
+  async sectionPicks(sourceId: string, vectors: Array<number[] | null>): Promise<Array<{ section: number; passage: ContextPassage }>> {
+    const source = this.sql.exec("SELECT n FROM sources WHERE id = ?", sourceId).toArray()[0];
+    if (!source) return [];
+    const outline = await this.sections(sourceId);
+    if (!outline.length) return [];
+    const seqOf = new Map<number, number>();
+    for (const row of this.sql.exec("SELECT id, seq FROM passages WHERE source_id = ?", sourceId)) seqOf.set(Number(row.id), Number(row.seq));
+    const cache = this.loadVectors();
+    const queries = vectors.filter((v): v is number[] => Array.isArray(v) && v.length === DIMENSIONS).map((v) => normalised(v));
+    const text = this.text(sourceId);
+    const out: Array<{ section: number; passage: ContextPassage }> = [];
+    for (const section of outline) {
+      let bestSeq = section.from_seq;
+      let bestScore = -Infinity;
+      for (const query of queries) {
+        const [top] = topRows(cache.matrix, DIMENSIONS, query, (row) => {
+          const seq = seqOf.get(cache.ids[row] as number);
+          return seq !== undefined && seq >= section.from_seq && seq <= section.to_seq;
+        }, 1);
+        if (top && top.score > bestScore) {
+          bestScore = top.score;
+          bestSeq = seqOf.get(cache.ids[top.row] as number) ?? bestSeq;
+        }
+      }
+      const row = this.sql.exec("SELECT seq, start_char, end_char, page_label FROM passages WHERE source_id = ? AND seq = ?", sourceId, bestSeq).toArray()[0];
+      if (!row) continue;
+      out.push({ section: section.idx, passage: { id: `S${Number(source.n)}.${Number(row.seq)}`, source_n: Number(source.n), page: row.page_label === null ? null : String(row.page_label), text: text.slice(Number(row.start_char), Number(row.end_char)).trim() } });
+    }
+    return out;
+  }
+
   async allPassages(sourceIds: string[]): Promise<ContextPassage[]> {
     const result: ContextPassage[] = [];
     for (const id of sourceIds) {

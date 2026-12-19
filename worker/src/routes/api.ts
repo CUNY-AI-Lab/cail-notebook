@@ -20,7 +20,7 @@ import { handlesFor, INVITE_DAYS, sendInvitation, SHARE_LIMITS, sharingAvailable
 import { limits as limitsOf, type Limits, DAY_MS, wholeContextLimit } from "../limits";
 import { logChatTurn, logger } from "../logging";
 import { validPages, type PageRange } from "../passages";
-import { sourceSummaryMessages } from "../prompts/chat";
+import { sectionSummaryMessages, sourceSummaryMessages } from "../prompts/chat";
 import { deleteNotebook } from "../retention";
 import { notebookStub, originalKey, subjectHash } from "../store/address";
 import type { AuthoredKind, ThreadViewer } from "../store/NotebookStore";
@@ -490,8 +490,14 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
     const { stub } = access;
     await mayChange(access, "source", sourceId(c));
     const body = await readJson(c.req.raw, 16 * 1024);
-    const patch: { title?: string; included?: boolean } = {};
+    const patch: { title?: string; included?: boolean; authors?: string[]; year?: string | null } = {};
     if (body.title !== undefined) patch.title = cleanTitle(body.title, 300);
+    if (body.authors !== undefined || body.year !== undefined) {
+      const details = bibliographic(body.authors ?? [], body.year === "" ? null : body.year ?? null);
+      if (!details) throw new AppError("invalid_request", "Give up to 10 authors of up to 100 characters each, and a four-digit year or none.", 400);
+      if (body.authors !== undefined) patch.authors = details.authors;
+      if (body.year !== undefined) patch.year = details.year;
+    }
     if (body.included !== undefined) {
       if (typeof body.included !== "boolean") throw new AppError("invalid_request", "included must be true or false.", 400);
       patch.included = body.included;
@@ -628,15 +634,36 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
         job = await viaStore(stub.storeVectors(jobId, job.cursor, rows));
         embedded = rows.length;
       }
+    } else if (job.state === "outlining") {
+      const section = await viaStore(stub.sectionInput(jobId));
+      let title: string | null = null;
+      let summary: string | null = null;
+      if (section) {
+        const model = await resolveChatModel(c.env, undefined);
+        try {
+          const reply = await chatOnce(c.env, { model: model.id, temperature: 0.2, response_format: { type: "json_object" }, messages: sectionSummaryMessages(section.title, section.heading, section.text), ...modelControls(model, 400) }, credential, signal, requestId);
+          const parsed = JSON.parse(reply.content.replace(/^```(?:json)?\s*|\s*```$/gu, "")) as { title?: unknown; summary?: unknown };
+          if (typeof parsed.title === "string") title = parsed.title.replace(/\s+/gu, " ").trim().slice(0, 200) || null;
+          if (typeof parsed.summary === "string") summary = wordsAtMost(parsed.summary, 80) || null;
+        } catch (error) {
+          // As the summary step: sign-in, allowance and cancel stop (the job resumes here later);
+          // a reply that cannot be used keeps the heading and moves on.
+          const status = error instanceof AppError ? error.status : (error as { status?: number })?.status;
+          if (status === 401 || status === 403 || status === 429 || signal.aborted || (error as { code?: string })?.code === "quota_exceeded") throw error;
+        }
+      }
+      job = await viaStore(stub.storeSection(jobId, job.cursor, title, summary));
     } else if (job.state === "summarising") {
-      const { title, text } = await viaStore(stub.summaryInput(jobId, SUMMARY_INPUT_TOKENS));
+      const { title, text, outlined } = await viaStore(stub.summaryInput(jobId, SUMMARY_INPUT_TOKENS));
       let summary: string | null = null;
       let topics: string[] = [];
       let questions: string[] = [];
+      let details: { authors: string[]; year: string | null } = { authors: [], year: null };
       const model = await resolveChatModel(c.env, undefined);
       try {
-        const reply = await chatOnce(c.env, { model: model.id, temperature: 0.2, response_format: { type: "json_object" }, messages: sourceSummaryMessages(title, text), ...modelControls(model, 800) }, credential, signal, requestId);
-        const parsed = JSON.parse(reply.content.replace(/^```(?:json)?\s*|\s*```$/gu, "")) as { summary?: unknown; topics?: unknown; questions?: unknown };
+        const reply = await chatOnce(c.env, { model: model.id, temperature: 0.2, response_format: { type: "json_object" }, messages: sourceSummaryMessages(title, text, outlined), ...modelControls(model, 800) }, credential, signal, requestId);
+        const parsed = JSON.parse(reply.content.replace(/^```(?:json)?\s*|\s*```$/gu, "")) as { summary?: unknown; topics?: unknown; questions?: unknown; authors?: unknown; year?: unknown };
+        details = bibliographic(parsed.authors, parsed.year) ?? details;
         if (typeof parsed.summary === "string") summary = parsed.summary.trim().slice(0, 2000) || null;
         if (Array.isArray(parsed.topics)) topics = parsed.topics.filter((t): t is string => typeof t === "string").map((t) => t.trim().slice(0, 80)).filter(Boolean).slice(0, 5);
         if (Array.isArray(parsed.questions)) questions = parsed.questions.filter((q): q is string => typeof q === "string").map((q) => q.replace(/\s+/gu, " ").trim()).filter((q) => q && q.length <= 160).slice(0, 3);
@@ -646,7 +673,7 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
         const status = error instanceof AppError ? error.status : (error as { status?: number })?.status;
         if (status === 401 || status === 403 || status === 429 || signal.aborted || (error as { code?: string })?.code === "quota_exceeded") throw error;
       }
-      await viaStore(stub.finishJob(jobId, summary, topics, questions));
+      await viaStore(stub.finishJob(jobId, summary, topics, questions, details));
       job = await viaStore(stub.job(jobId));
       await refreshCounts(c, subject, notebook.id, stub);
     }
@@ -845,4 +872,22 @@ async function addSourceFrom(c: Ctx, l: Limits, stub: ReturnType<typeof notebook
   const origin = body.origin === undefined || body.origin === null ? null : cleanTitle(body.origin, 500);
   const title = cleanTitle(body.title, 300, origin ?? "Untitled source");
   return viaStore(stub.addSource({ kind: kind as SourceKind, title, origin, language: optionalLanguage(body.language), text: body.text, pages: pages as PageRange[] }, { sources: l.sources, passages: l.passages, sourceChars: l.sourceChars }, viewer));
+}
+
+/** At most `max` words, whitespace collapsed. */
+function wordsAtMost(text: string, max: number): string {
+  const words = text.replace(/\s+/gu, " ").trim().split(" ").filter(Boolean);
+  return words.slice(0, max).join(" ");
+}
+
+/**
+ * Authors and year when well-formed: at most 10 names of 1–100 characters, and a four-digit year or
+ * null. Anything else is not stored (null).
+ */
+export function bibliographic(authors: unknown, year: unknown): { authors: string[]; year: string | null } | null {
+  if (authors !== undefined && !Array.isArray(authors)) return null;
+  const names = (authors ?? []) as unknown[];
+  if (names.length > 10 || names.some((a) => typeof a !== "string" || !a.trim() || a.trim().length > 100 || /[\u0000-\u001f]/u.test(a))) return null;
+  if (year !== undefined && year !== null && (typeof year !== "string" || !/^\d{4}$/u.test(year.trim()))) return null;
+  return { authors: (names as string[]).map((a) => a.replace(/\s+/gu, " ").trim()), year: typeof year === "string" ? year.trim() : null };
 }
