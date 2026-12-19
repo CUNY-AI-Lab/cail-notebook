@@ -40,7 +40,7 @@ if (!stressDir || !fixturesDir) throw new Error("--stress and --fixtures are req
 mkdirSync(outDir, { recursive: true });
 
 const STRESS = ["dh", "punk", "kb", "analysis"].filter((n) => !onlyNotebooks || onlyNotebooks.has(n));
-const KINDS = ["summary", "study_guide", "faq", "timeline", "quiz", "flashcards", "discussion"];
+const KINDS = ["summary", "study_guide", "faq", "timeline", "quiz", "flashcards", "discussion"].filter((k) => !arg("--kinds") || arg("--kinds").split(",").includes(k));
 const manifest = JSON.parse(readFileSync(join(fixturesDir, "fixtures.json"), "utf8"));
 const byFile = new Map(manifest.files.map((f) => [f.file, f]));
 const state = statePath && existsSync(statePath) ? JSON.parse(readFileSync(statePath, "utf8")) : { notebooks: {} };

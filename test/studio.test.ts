@@ -180,6 +180,36 @@ describe("studio", () => {
     expect(again.artifact.body.items.at(-1).question).toMatch(/^About S3\./u);
   });
 
+  // Release harness (docs/eval/release-2026-12-19.md): on a 50-source notebook the FAQ failed every
+  // time (the reduce reply plus one item for each source it left out passed the 80-item limit), and
+  // discussion questions reached only 30 of 50 sources (the top-up stopped at 20).
+  it("over fifty sources, the top-up keeps within the limits and reaches every source", async () => {
+    const env = await studioEnv(
+      (body, passages) => perPassage(isFaq(body) ? "items" : "questions", (p) => ({ question: `About ${p.id}?`, answer: "An answer.", draws_on: "The letter." }), 2)(body, passages),
+      (body) => {
+        const keys = keysOf(body);
+        const few = keys.filter((k) => k.source <= 5);
+        if (String(body.messages[0].content).includes("discussion")) return { groups: [{ heading: "Wages", questions: few.slice(0, 10).map((k) => ({ question: `Q ${k.key}?`, draws_on: "Letters.", keys: [k.key] })) }] };
+        return { items: Array.from({ length: 80 }, (_, i) => ({ question: `Q${i}?`, answer: "A.", keys: [few[i % few.length]!.key] })) };
+      },
+    );
+    const id = await createNotebook(env);
+    for (let n = 1; n <= 50; n++) await addSource(env, id, `Letter ${n} from the harbour office.\n\nThe dockers of pier ${n} met on a Tuesday to talk about wages.`, { title: `Letter ${n}` });
+    for (const kind of ["faq", "discussion"]) {
+      const plan = await json(await call(api(`/notebooks/${id}/evidence/plan`), { method: "POST", body: { kind }, env }));
+      for (const sid of plan.uncached) await call(api(`/notebooks/${id}/evidence`), { method: "POST", body: { kind, source_id: sid }, env });
+      const res = await make(env, id, { kind });
+      expect(res.status).toBe(201);
+      const { artifact } = await json(res);
+      expect(artifact.sources_used).toHaveLength(50);
+      if (kind === "faq") expect(artifact.body.items.length).toBeLessThanOrEqual(80);
+      else {
+        expect(artifact.body.groups.length).toBeLessThanOrEqual(20);
+        expect(artifact.body.groups.every((g: any) => g.questions.length <= 20)).toBe(true);
+      }
+    }
+  }, 240_000);
+
   it("a reduce reply it cannot use falls back to the candidates themselves", async () => {
     const env = await studioEnv((body, passages) => perPassage(isFaq(body) ? "items" : "questions", (p) => ({ question: `About ${p.id}?`, answer: "An answer.", draws_on: "The letter." }), 1)(body, passages), () => "garbage");
     const id = await createNotebook(env);

@@ -146,22 +146,50 @@ function citedSources(value: unknown): Set<number> {
 }
 
 /** Adds, for every source with candidates that the composed output leaves out, its first candidate. */
+/** The schema limits a top-up must keep within: items in a flat list, or groups and items per group. */
+const TOP_UP_LIMITS = { faq: { items: 80 }, discussion: { groups: 20, perGroup: 20 }, summary: { groups: 30, perGroup: 20 } } as const;
+
+/**
+ * Removes items, last first, whose sources are all cited by another item, until `need` more fit
+ * under `max`. Returns how many now fit.
+ */
+function makeRoom(items: Array<Record<string, unknown>>, need: number, max: number): number {
+  for (let i = items.length - 1; i >= 0 && items.length + need > max; i--) {
+    const own = citedSources(items[i]);
+    const others = citedSources(items.filter((_, j) => j !== i));
+    if ([...own].every((n) => others.has(n))) items.splice(i, 1);
+  }
+  return Math.max(0, Math.min(need, max - items.length));
+}
+
+/**
+ * Adds a candidate of each source the reduce reply left out, within the kind's schema limits. On a
+ * notebook of fifty sources a reply can fill the FAQ's 80 items from a few sources; items of sources
+ * cited elsewhere then make way. Release harness, docs/eval/release-2026-12-19.md.
+ */
 function topUp(kind: ReducedKind, value: Record<string, unknown>, bySource: Array<{ source_n: number; candidates: Candidate[] }>, parts: string[]): number {
   const cited = citedSources(value);
   const missing = bySource.filter((s) => !cited.has(s.source_n)).map((s) => ({ s, c: s.candidates.find((c) => parts.includes(c.part)) })).filter((x): x is { s: (typeof bySource)[number]; c: Candidate } => Boolean(x.c));
   if (!missing.length) return 0;
   if (kind === "faq") {
-    const items = (value.items as unknown[]) ?? (value.items = []);
-    for (const { c } of missing) items.push({ question: c.fields.question, answer: c.fields.answer, citations: c.citations });
-  } else if (kind === "discussion") {
-    const groups = (value.groups as Array<Record<string, unknown>>) ?? (value.groups = []);
-    groups.push({ heading: "More from the sources", questions: missing.slice(0, 10).map(({ c }) => ({ question: c.fields.question, draws_on: c.fields.draws_on, citations: c.citations })) });
-    if (missing.length > 10) groups.push({ heading: "More from the sources (continued)", questions: missing.slice(10, 20).map(({ c }) => ({ question: c.fields.question, draws_on: c.fields.draws_on, citations: c.citations })) });
-  } else if (kind === "summary") {
-    const sections = (value.sections as Array<Record<string, unknown>>) ?? (value.sections = []);
-    for (let at = 0; at < missing.length; at += 20) sections.push({ heading: at ? "Also in the sources (continued)" : "Also in the sources", points: missing.slice(at, at + 20).map(({ c }) => ({ text: c.fields.text, citations: c.citations })) });
+    const items = (value.items as Array<Record<string, unknown>>) ?? (value.items = []);
+    const fit = makeRoom(items, missing.length, TOP_UP_LIMITS.faq.items);
+    for (const { c } of missing.slice(0, fit)) items.push({ question: c.fields.question, answer: c.fields.answer, citations: c.citations });
+    return fit;
   }
-  return missing.length;
+  if (kind !== "discussion" && kind !== "summary") return 0;
+  const { groups: maxGroups, perGroup } = TOP_UP_LIMITS[kind];
+  const key = kind === "discussion" ? "groups" : "sections";
+  const groups = (value[key] as Array<Record<string, unknown>>) ?? (value[key] = []);
+  const heading = kind === "discussion" ? "More from the sources" : "Also in the sources";
+  const item = ({ c }: (typeof missing)[number]) => (kind === "discussion" ? { question: c.fields.question, draws_on: c.fields.draws_on, citations: c.citations } : { text: c.fields.text, citations: c.citations });
+  const list = kind === "discussion" ? "questions" : "points";
+  // Make room by dropping whole groups of the reply only if every source they cite is cited elsewhere.
+  const needGroups = Math.ceil(missing.length / perGroup);
+  makeRoom(groups, needGroups, maxGroups);
+  const fit = Math.min(missing.length, Math.max(0, maxGroups - groups.length) * perGroup);
+  for (let at = 0; at < fit; at += perGroup) groups.push({ heading: at ? `${heading} (continued)` : heading, [list]: missing.slice(at, Math.min(fit, at + perGroup)).map(item) });
+  return fit;
 }
 
 /** What a reduce call composed, keys expanded, as the kind's schema reads it (closed at its last whole item if cut off). */

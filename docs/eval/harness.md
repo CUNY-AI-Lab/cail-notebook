@@ -10,7 +10,7 @@ CAIL_API_KEY=… npm run eval:all -- \
   --models deepseek-v4.1-flash-1214,gpt-oss-120b \
   --parts ingest,retrieval,chat,studio --runs 5 \
   --persist <state dir> --ocr-cache <file> --out <dir> --label <name> \
-  [--notebooks dh,punk] [--sets dh,public-en] [--var WHOLE_CONTEXT_CAP=60000] [--judge glm-5.3]
+  [--notebooks dh,punk] [--sets dh,public-en] [--kinds faq,discussion] [--var WHOLE_CONTEXT_CAP=60000] [--judge glm-5.3]
 node scripts/eval/rejudge.mjs --in <run.json>   # judge a finished run's citations again
 ```
 
