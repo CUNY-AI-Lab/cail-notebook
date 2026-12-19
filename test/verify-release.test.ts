@@ -23,6 +23,8 @@ describe("release check", () => {
     const newer = { name: "release-2026-02-01.md", text: "## Chat\n<!-- verified-models: deepseek-v4.1-flash-1214@2026-02-01 -->" };
     expect(verifyModels(two, [older, newer])).toEqual(["gpt-oss-120b is in CHAT_MODELS_VERIFIED but has no passing chat table (verified-models line) in release-2026-02-01.md"]);
     expect(verifyModels(two, [older])).toEqual([]);
+    // A second report on one day is named with a letter, and sorts after the first.
+    expect(verifyModels(two, [{ ...older, name: "release-2026-02-01b.md" }, newer])).toEqual([]);
     expect(verifyModels(raw, [])).not.toEqual([]);
     expect(verifyModels(mutate('"CHAT_MODELS_VERIFIED": "deepseek-v4.1-flash-1214"', '"CHAT_MODELS_VERIFIED": ""'), [newer])).not.toEqual([]);
   });

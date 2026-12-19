@@ -91,7 +91,7 @@ export function verifyModels(text, releases) {
   }
   const ids = String(vars.CHAT_MODELS_VERIFIED ?? "").split(",").map((id) => id.trim()).filter(Boolean);
   if (!ids.length) return ["CHAT_MODELS_VERIFIED must list at least one model"];
-  const newest = [...releases].filter((r) => /^release-\d{4}-\d{2}-\d{2}[\w-]*\.md$/u.test(r.name)).sort((a, b) => b.name.localeCompare(a.name))[0];
+  const newest = [...releases].filter((r) => /^release-\d{4}-\d{2}-\d{2}[\w-]*\.md$/u.test(r.name)).sort((a, b) => (a.name < b.name ? 1 : a.name > b.name ? -1 : 0))[0];
   if (!newest) return ["no docs/eval/release-*.md to verify CHAT_MODELS_VERIFIED against"];
   const listed = new Set(
     [...newest.text.matchAll(/<!--\s*verified-models:\s*([^>]*?)\s*-->/gu)].flatMap((m) => m[1].split(/[\s,]+/u)).map((entry) => entry.split("@")[0]).filter(Boolean),
