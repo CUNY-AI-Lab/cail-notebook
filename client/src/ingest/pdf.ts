@@ -70,6 +70,35 @@ export async function renderPage(doc: PDFDocumentProxy, pageNumber: number, canv
   page.cleanup();
 }
 
+/** One text item of a drawn page: its text and its box in canvas pixels [left, top, right, bottom]. */
+export interface PageItem {
+  str: string;
+  hasEOL: boolean;
+  box: [number, number, number, number];
+}
+
+/**
+ * A page's text items with their boxes, in the coordinates of a canvas drawn by renderPage with the
+ * same `longSide`, and that canvas's size (phase 10: marking the cited passage on the page).
+ */
+export async function pageTextItems(doc: PDFDocumentProxy, pageNumber: number, longSide: number): Promise<{ items: PageItem[]; width: number; height: number }> {
+  const page = await doc.getPage(pageNumber);
+  const base = page.getViewport({ scale: 1 });
+  const viewport = page.getViewport({ scale: longSide / Math.max(base.width, base.height) });
+  const content = await page.getTextContent();
+  const items: PageItem[] = [];
+  for (const raw of content.items as Array<{ str?: string; hasEOL?: boolean; transform?: number[]; width?: number; height?: number }>) {
+    if (typeof raw.str !== "string" || !raw.transform) continue;
+    const [, , c = 0, d = 0, x = 0, y = 0] = raw.transform;
+    const size = raw.height || Math.hypot(c, d) || 10;
+    const [x1 = 0, y1 = 0] = viewport.convertToViewportPoint(x, y - 0.25 * size) as number[];
+    const [x2 = 0, y2 = 0] = viewport.convertToViewportPoint(x + (raw.width ?? 0), y + 0.95 * size) as number[];
+    items.push({ str: raw.str, hasEOL: Boolean(raw.hasEOL), box: [Math.min(x1, x2), Math.min(y1, y2), Math.max(x1, x2), Math.max(y1, y2)] });
+  }
+  page.cleanup();
+  return { items, width: Math.max(1, Math.floor(viewport.width)), height: Math.max(1, Math.floor(viewport.height)) };
+}
+
 /** A scanned page as a base64 JPEG (long side ≤ 1600 px), small enough for POST /api/ocr. */
 export async function pageImage(doc: PDFDocumentProxy, pageNumber: number): Promise<string> {
   const canvas = document.createElement("canvas");

@@ -109,3 +109,34 @@ test("a PowerPoint deck becomes a source with one page per slide; a passage on s
   const reader = page.getByRole("complementary", { name: "Source reader" });
   await expect(reader.getByRole("region", { name: "Slide 2" }).locator("mark.cited-passage")).toContainText("Recovery took a decade");
 });
+
+test("a cited passage in a PDF is marked on the original page; the choice of page is remembered", async ({ page }) => {
+  const { HARBOUR_PDF } = await import("./fixtures/pdf");
+  await newNotebook(page, `PDF page ${Date.now()}`);
+  await page.getByRole("button", { name: "Add source" }).click();
+  await page.getByRole("dialog", { name: "Add a source" }).getByLabel("Files", { exact: true }).setInputFiles([{ name: "harbour.pdf", mimeType: "application/pdf", buffer: HARBOUR_PDF() }]);
+  const list = page.getByRole("list", { name: "Sources" });
+  await expect(list.getByText("Ready")).toBeVisible({ timeout: 20_000 });
+  await page.getByRole("searchbox", { name: "Find in sources" }).fill("minutes survive");
+  await page.getByRole("button", { name: /minutes survive/u }).first().click();
+  const reader = page.getByRole("complementary", { name: "Source reader" });
+  await expect(reader.locator("mark.cited-passage")).toContainText("minutes survive");
+  await reader.getByRole("button", { name: "Show original page" }).click();
+  await expect(reader.getByText(/The cited passage is marked on this page\./u)).toBeVisible({ timeout: 15_000 });
+  const canvas = reader.getByRole("img", { name: /with the cited passage marked/u });
+  const box = await canvas.boundingBox();
+  const marks = reader.locator(".page-mark");
+  expect(await marks.count()).toBeGreaterThan(0);
+  const mark = await marks.first().boundingBox();
+  expect(box && mark).toBeTruthy();
+  expect(mark!.x).toBeGreaterThanOrEqual(box!.x - 1);
+  expect(mark!.y).toBeGreaterThanOrEqual(box!.y - 1);
+  expect(mark!.x + mark!.width).toBeLessThanOrEqual(box!.x + box!.width + 1);
+  expect(mark!.y + mark!.height).toBeLessThanOrEqual(box!.y + box!.height + 1);
+  expect(await seriousViolations(page)).toEqual([]);
+  // Closing and opening the source again shows the page.
+  await page.keyboard.press("Escape");
+  await page.getByRole("search", { name: "Find in sources" }).getByRole("button", { name: "Clear" }).click();
+  await page.getByRole("button", { name: /^Open S1/u }).click();
+  await expect(page.getByRole("complementary", { name: "Source reader" }).getByRole("button", { name: "Show text" })).toBeVisible();
+});

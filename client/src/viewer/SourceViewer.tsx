@@ -141,6 +141,23 @@ function SectionPicker({ sections, current, onPick }: { sections: NonNullable<Te
   );
 }
 
+/** "Page or text": remembered per source for the session, for PDFs with their original kept. */
+const VIEW_KEY = (sourceId: string) => `cail-notebook:reader-view:${sourceId}`;
+export function preferredView(sourceId: string): "page" | "text" {
+  try {
+    return sessionStorage.getItem(VIEW_KEY(sourceId)) === "page" ? "page" : "text";
+  } catch {
+    return "text";
+  }
+}
+function preferView(sourceId: string, view: "page" | "text"): void {
+  try {
+    sessionStorage.setItem(VIEW_KEY(sourceId), view);
+  } catch {
+    // Storage may be off; the choice then lasts only while the reader is open.
+  }
+}
+
 function SourceReader({ target }: { target: ViewerTarget }) {
   const { notebookId, sources, openViewer } = useNotebook();
   const source = sources.find((s) => s.id === target.sourceId);
@@ -151,6 +168,7 @@ function SourceReader({ target }: { target: ViewerTarget }) {
   const markRef = useRef<HTMLElement | null>(null);
   const textRef = useRef<HTMLDivElement | null>(null);
   const scrolled = useRef(false);
+  const viewApplied = useRef(false);
   // The source shown before this target: moving within one source scrolls smoothly.
   const shown = useRef<string | null>(null);
   const smooth = useRef(false);
@@ -177,6 +195,7 @@ function SourceReader({ target }: { target: ViewerTarget }) {
     smooth.current = shown.current === target.sourceId && !reducedMotion();
     shown.current = target.sourceId;
     setOriginal(null);
+    viewApplied.current = false;
     settle(target.seq !== undefined ? windowAround(notebookId, target.sourceId, target.seq) : endpoints.sourceText(notebookId, target.sourceId, { from: 0, to: 2 }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [notebookId, target.sourceId, target.seq]);
@@ -194,6 +213,16 @@ function SourceReader({ target }: { target: ViewerTarget }) {
   const canShowOriginal = Boolean(source?.has_original && source.original_type === "application/pdf");
   const canShowImage = Boolean(source?.has_original && source.kind === "image");
   const citedPage = view?.pages.find((p) => p.index === highlightedPage);
+  // The part of the cited passage on its page: what is marked on the drawn page.
+  const citedText = target.seq !== undefined ? (pages.find((p) => p.index === highlightedPage)?.pieces.filter((piece) => piece.mark).map((piece) => piece.text).join("") ?? null) : null;
+
+  // Opens on the page when that was the last choice for this source.
+  useEffect(() => {
+    if (!view || viewApplied.current) return;
+    viewApplied.current = true;
+    if (canShowOriginal && preferredView(target.sourceId) === "page") setOriginal(highlightedPage);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view]);
 
   let content: ReactNode;
   if (error) content = <p className="error-text" role="alert">{error}</p>;
@@ -256,7 +285,15 @@ function SourceReader({ target }: { target: ViewerTarget }) {
             </>
           ) : null}
           {canShowOriginal && view ? (
-            <button type="button" className="button secondary small" aria-pressed={original !== null} onClick={() => setOriginal((o) => (o === null ? highlightedPage : null))}>
+            <button
+              type="button"
+              className="button secondary small"
+              aria-pressed={original !== null}
+              onClick={() => {
+                preferView(target.sourceId, original === null ? "page" : "text");
+                setOriginal((o) => (o === null ? highlightedPage : null));
+              }}
+            >
               {original === null ? "Show original page" : "Show text"}
             </button>
           ) : null}
@@ -271,7 +308,7 @@ function SourceReader({ target }: { target: ViewerTarget }) {
       {original !== null && canShowImage && source ? (
         <OriginalImage notebookId={notebookId} sourceId={target.sourceId} title={source.title} />
       ) : original !== null && canShowOriginal ? (
-        <OriginalPage notebookId={notebookId} sourceId={target.sourceId} pageIndex={original} pageLabel={citedPage?.label ?? null} />
+        <OriginalPage notebookId={notebookId} sourceId={target.sourceId} pageIndex={original} pageLabel={citedPage?.label ?? null} passage={original === highlightedPage ? citedText : null} />
       ) : (
         content
       )}

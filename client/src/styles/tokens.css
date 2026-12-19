@@ -91,6 +91,9 @@
   --warn-ink: #5c4200;
   --warn-soft: #fff3d6;
   --mark: #ffe9a3;
+  /* The cited passage marked on a drawn PDF page, which is white in both themes. */
+  --page-mark-fill: rgba(255, 210, 60, 0.45);
+  --page-mark-line: #8a6100;
   --scrim: rgba(8, 14, 28, 0.45);
   /* Kinds: studio outputs and source types */
   --k-summary: #e1e9f9;  --k-summary-ink: #002d72;
