@@ -79,3 +79,53 @@ test("a member ticks their own sources, keeps their notes to themselves, and the
     await bobContext.close();
   }
 });
+
+test("the owner sets a description and tutor mode; a member reads both @theme", async ({ page, browser }, info) => {
+  await newNotebook(page, `Seminar ${Date.now()}`);
+  const url = page.url();
+  // On a phone the panes are tabs.
+  const show = async (p: Page, name: string) => {
+    const tabs = p.getByRole("tablist", { name: "Notebook sections" });
+    if (await tabs.isVisible()) await tabs.getByRole("tab", { name: new RegExp(`^${name}`, "u") }).click();
+  };
+  await show(page, "Sources");
+  await pasteSource(page);
+  await page.getByRole("button", { name: "Share" }).click();
+  const share = page.getByRole("dialog", { name: /^Share/u });
+  await share.getByRole("textbox", { name: "Add people by CUNY email" }).fill("bob@example.cuny.edu");
+  await share.getByRole("button", { name: "Share", exact: true }).click();
+  await expect(share.getByRole("status")).toContainText("Shared with 1 more person.");
+  await share.getByRole("button", { name: "Close" }).click();
+
+  await page.getByRole("button", { name: "Notebook options" }).click();
+  await page.getByRole("menuitem", { name: "Edit description" }).click();
+  const describe = page.getByRole("dialog", { name: "Edit description" });
+  await describe.getByRole("textbox", { name: "Description" }).fill("Week 5: read Madison first, then ask about faction.");
+  await describe.getByRole("button", { name: "Save description" }).click();
+  await expect(describe).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Notebook options" }).click();
+  await page.getByRole("menuitem", { name: "How this notebook answers" }).click();
+  const sheet = page.getByRole("dialog", { name: "How this notebook answers" });
+  await sheet.getByRole("radio", { name: /^Tutor/u }).check();
+  await sheet.getByRole("textbox", { name: "Instructions for answers (optional)" }).fill("Relate answers to this week's question.");
+  expect(await seriousViolations(page)).toEqual([]);
+  await sheet.getByRole("button", { name: "Save" }).click();
+  await expect(sheet).toHaveCount(0);
+
+  const bobContext = await browser.newContext({ ...info.project.use, extraHTTPHeaders: { "x-dev-as": "bob" } });
+  const bob = await bobContext.newPage();
+  try {
+    await bob.goto(url);
+    await expect(bob.getByRole("heading", { level: 1 })).toBeVisible();
+    await show(bob, "Chat");
+    await expect(bob.getByRole("region", { name: "Start here" })).toContainText("Week 5: read Madison first");
+    await bob.getByRole("button", { name: "Tutor mode" }).click();
+    const read = bob.getByRole("dialog", { name: "How this notebook answers" });
+    await expect(read).toContainText("Relate answers to this week's question.");
+    await expect(read.getByRole("radio")).toHaveCount(0);
+    expect(await seriousViolations(bob)).toEqual([]);
+  } finally {
+    await bobContext.close();
+  }
+});

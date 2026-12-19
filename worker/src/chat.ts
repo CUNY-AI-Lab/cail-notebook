@@ -9,7 +9,7 @@ import { AppError, errorBody, errorShape } from "./errors";
 import { chatOnce, chatStream, modelControls, type CatalogRow, type ToolCall } from "./gateway/client";
 import { embed } from "./gateway/embeddings";
 import { estimateTokens } from "./passages";
-import { escapeText, passageBlock, retrievalPrompt, sourceList, TOOLS, wholeContextPrompt } from "./prompts/chat";
+import { escapeText, passageBlock, retrievalPrompt, sourceList, TOOLS, wholeContextPrompt, type AnswerStyle } from "./prompts/chat";
 import type { ContextPassage, Hit, SourceForModel } from "./store/NotebookStore";
 import type { notebookStub } from "./store/address";
 
@@ -35,6 +35,8 @@ export interface TurnInput {
   signal: AbortSignal;
   wholeContextTokens: number;
   embeddingModel: string;
+  /** The owner's answer mode and instructions; standard with none when absent. */
+  style?: AnswerStyle;
 }
 
 export interface TurnOutcome {
@@ -158,7 +160,7 @@ export async function runTurn(input: TurnInput, send: Send): Promise<TurnOutcome
       await send("status", { text: sources.length === 1 ? "Reading the source" : `Reading ${sources.length} sources` });
       const passages: ContextPassage[] = await stub.allPassages(sources.map((s: SourceForModel) => s.id));
       await register(passages);
-      messages.push({ role: "system", content: wholeContextPrompt(sources, passages) }, ...historyMessages, { role: "user", content: input.content });
+      messages.push({ role: "system", content: wholeContextPrompt(sources, passages, input.style) }, ...historyMessages, { role: "user", content: input.content });
       finalPayload = { model: model.id, messages, ...controls };
     } else {
       // A follow-up often builds on passages cited before. They go back in with their text, and count
@@ -166,7 +168,7 @@ export async function runTurn(input: TurnInput, send: Send): Promise<TurnOutcome
       const earlierIds = [...new Set(history.flatMap((m: Message) => (m.role === "assistant" ? m.citations.map((c) => c.id) : [])).reverse())].slice(0, EARLIER_PASSAGES);
       const earlier: ContextPassage[] = earlierIds.length ? await stub.passagesByIds(earlierIds, input.sourceIds) : [];
       await register(earlier);
-      messages.push({ role: "system", content: retrievalPrompt(sources, earlier) }, ...historyMessages, { role: "user", content: input.content });
+      messages.push({ role: "system", content: retrievalPrompt(sources, earlier, input.style) }, ...historyMessages, { role: "user", content: input.content });
       let vectorFailed = false;
       const tool = async (call: ToolCall, budget: number, quiet = false) => {
         const result = await runTool(call, input, sources, quiet ? async () => undefined : send, (failed) => (vectorFailed ||= failed), budget);

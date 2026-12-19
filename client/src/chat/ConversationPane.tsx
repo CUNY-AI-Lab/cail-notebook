@@ -163,6 +163,45 @@ function Answer({
   );
 }
 
+/**
+ * Up to three questions to start with: one each from different ticked sources, the most recently
+ * added first, made up with the general ones when there are fewer.
+ */
+export function starterQuestions(sources: SourceSummary[], ticks: ReadonlySet<string>): string[] {
+  const fromSources = sources
+    .filter((s) => ticks.has(s.id) && s.status === "ready" && s.questions.length)
+    .sort((a, b) => b.created_at - a.created_at || b.n - a.n)
+    .map((s) => s.questions[0]!)
+    .slice(0, 3);
+  return [...fromSources, ...STARTERS].filter((q, i, all) => all.indexOf(q) === i).slice(0, 3);
+}
+
+/** The owner's description: a paragraph above an empty conversation, one line with More otherwise. */
+function Description({ text, full }: { text: string; full: boolean }) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  if (full) {
+    return (
+      <section className="notebook-description" aria-labelledby={id}>
+        <h3 id={id}>Start here</h3>
+        <p>{text}</p>
+      </section>
+    );
+  }
+  return (
+    <section className={`notebook-description compact${open ? " open" : ""}`} aria-labelledby={id}>
+      <h3 id={id} className="sr-only">
+        Start here
+      </h3>
+      <p id={`${id}-text`}>{text}</p>
+      <button type="button" className="text-button" aria-expanded={open} aria-controls={`${id}-text`} onClick={() => setOpen((o) => !o)}>
+        {open ? "Less" : "More"}
+        <span className="sr-only"> of the description</span>
+      </button>
+    </section>
+  );
+}
+
 function EmptyState({ onStarter }: { onStarter: (text: string) => void }) {
   const { sources, addSource, ticks, canAdd } = useNotebook();
   const ready = sources.some((s) => ticks.has(s.id) && s.status === "ready");
@@ -209,7 +248,7 @@ function EmptyState({ onStarter }: { onStarter: (text: string) => void }) {
       <h3>Ask about your sources</h3>
       <p>Answers cite numbered passages. Select a number to read the passage in its source.</p>
       <div className="starters" role="group" aria-label="Questions to start with">
-        {STARTERS.map((text) => (
+        {starterQuestions(sources, ticks).map((text) => (
           <button key={text} type="button" className="starter" onClick={() => onStarter(text)}>
             {text}
           </button>
@@ -220,7 +259,7 @@ function EmptyState({ onStarter }: { onStarter: (text: string) => void }) {
 }
 
 export function ConversationPane({ initialThreads }: { initialThreads: Thread[] }) {
-  const { notebookId, sources, openViewer, touched, showPane, sourceScope, ticks } = useNotebook();
+  const { notebookId, sources, openViewer, touched, showPane, sourceScope, ticks, settings, openAnswering } = useNotebook();
   const { model, refreshQuota } = useApp();
   const [threads, setThreads] = useState<Thread[]>(initialThreads);
   const [threadId, setThreadId] = useState<string | null>(initialThreads[0]?.id ?? null);
@@ -406,6 +445,11 @@ export function ConversationPane({ initialThreads }: { initialThreads: Thread[] 
     <div className="conversation">
       <div className="pane-head">
         <h2 id="conversation-heading">Conversation</h2>
+        {settings.answer_mode === "tutor" || settings.instructions ? (
+          <button type="button" className="text-button answering-button" onClick={openAnswering}>
+            {settings.answer_mode === "tutor" ? "Tutor mode" : "Owner's instructions"}
+          </button>
+        ) : null}
         <div className="thread-controls">
           {threads.length ? (
             <>
@@ -433,6 +477,7 @@ export function ConversationPane({ initialThreads }: { initialThreads: Thread[] 
       </div>
 
       <div className="thread" ref={stick.ref}>
+        {settings.description ? <Description text={settings.description} full={!loading && !messages.length && !pending} /> : null}
         {loading ? <p className="loading">Loading the conversation…</p> : null}
         {!loading && !messages.length && !pending ? <EmptyState onStarter={startWith} /> : null}
         <ol className="messages" aria-labelledby="conversation-heading">

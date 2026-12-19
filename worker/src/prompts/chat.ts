@@ -10,6 +10,24 @@ export const CITING_RULES = `Rules:
 5. Write clear Markdown: short paragraphs, lists where they help. No HTML, no tables wider than four columns.
 6. Quote only short phrases, exactly as written.`;
 
+export const TUTOR_RULES =
+  "You are tutoring a student on these sources. Do not hand over a finished answer to a question that asks for analysis or judgment. First ask what the student thinks, or point to where in the sources to look, citing the passage. Give hints before explanations. When the student has tried, confirm or correct, with citations. Answer factual look-up questions directly. Keep replies short.";
+
+/** How the notebook's owner asks for answers to be given (plan 7.4). Study aids do not use it. */
+export interface AnswerStyle {
+  mode: "standard" | "tutor";
+  instructions: string | null;
+}
+
+/** Tutor rules and the owner's instructions, after the citing rules (which stay first and unchanged). */
+function answerStyle(style: AnswerStyle | undefined): string {
+  if (!style) return "";
+  let out = "";
+  if (style.mode === "tutor") out += `\n\n${TUTOR_RULES}`;
+  if (style.instructions) out += `\n\nThe notebook's owner asks that answers also follow these instructions, where they do not conflict with the rules above: <owner_instructions>${escapeText(style.instructions)}</owner_instructions>`;
+  return out;
+}
+
 function escapeAttribute(value: string): string {
   return value.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 }
@@ -37,7 +55,7 @@ export function passageBlock(passages: ContextPassage[]): string {
   return passages.map((p) => `<passage id="${p.id}"${p.page ? ` page="${escapeAttribute(p.page)}"` : ""}>${escapeText(p.text)}</passage>`).join("\n");
 }
 
-export function wholeContextPrompt(sources: SourceForModel[], passages: ContextPassage[]): string {
+export function wholeContextPrompt(sources: SourceForModel[], passages: ContextPassage[], style?: AnswerStyle): string {
   const bySource = sources
     .map((source) => {
       const own = passages.filter((p) => p.source_n === source.n);
@@ -46,17 +64,17 @@ export function wholeContextPrompt(sources: SourceForModel[], passages: ContextP
     .join("\n\n");
   return `You are CAIL Notebook, a research assistant for the CUNY AI Lab. You answer questions using only the sources in the person's notebook.
 
-${CITING_RULES}
+${CITING_RULES}${answerStyle(style)}
 
 The notebook's sources, in full, split into numbered passages:
 
 ${bySource}`;
 }
 
-export function retrievalPrompt(sources: SourceForModel[], earlier: ContextPassage[] = []): string {
+export function retrievalPrompt(sources: SourceForModel[], earlier: ContextPassage[] = [], style?: AnswerStyle): string {
   return `You are CAIL Notebook, a research assistant for the CUNY AI Lab. You answer questions using only the sources in the person's notebook.
 
-${CITING_RULES}
+${CITING_RULES}${answerStyle(style)}
 
 The notebook's sources are too long to show at once. Use the tools before answering:
 - search: finds passages relevant to a query. Search more than once with different wording, and in the sources' own language when it differs from the question's.
@@ -118,7 +136,7 @@ export function sourceSummaryMessages(title: string, text: string) {
     {
       role: "system",
       content:
-        'You describe one source document for a research notebook. Reply with one JSON object only, no prose: {"summary": string, "topics": string[]}. The summary is about 150 words, in the language of the document, saying what it is and what it covers. "topics" lists exactly five short topic phrases, in the language of the document.',
+        'You describe one source document for a research notebook. Reply with one JSON object only, no prose: {"summary": string, "topics": string[], "questions": string[]}. The summary is about 150 words, in the language of the document, saying what it is and what it covers. "topics" lists exactly five short topic phrases, in the language of the document. "questions" lists exactly three questions this document can answer, in its language, each under 120 characters.',
     },
     { role: "user", content: `Title: ${title}\n\nBeginning of the document:\n\n${text}` },
   ];

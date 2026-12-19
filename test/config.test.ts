@@ -36,6 +36,6 @@ describe("wrangler.jsonc as deployed", () => {
   });
 
   it("keeps the plan's limits", () => {
-    expect(config.vars).toMatchObject({ MAX_NOTEBOOKS: "25", MAX_SOURCES: "50", RETENTION_DAYS: "180", EMBEDDING_MODEL: "bge-m3" });
+    expect(config.vars).toMatchObject({ MAX_NOTEBOOKS: "25", MAX_SOURCES: "50", RETENTION_DAYS: "400", EMBEDDING_MODEL: "bge-m3" });
   });
 });

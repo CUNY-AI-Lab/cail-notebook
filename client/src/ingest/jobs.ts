@@ -17,7 +17,8 @@ const wait = (ms: number, signal?: AbortSignal) =>
   });
 
 export function needsIndexing(source: SourceSummary): boolean {
-  return source.status === "indexing" && source.job !== null && source.job.state !== "done";
+  // A ready source has a job while its summary is being written again ("Refresh summary").
+  return (source.status === "indexing" || source.status === "ready") && source.job !== null && source.job.state !== "done";
 }
 
 /** Steps a source's job until it is done, reporting the source after every step. */

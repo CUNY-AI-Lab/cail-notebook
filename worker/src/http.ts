@@ -51,6 +51,7 @@ const STORE_ERRORS: Record<string, [number, string, string]> = {
   source_not_found: [404, "not_found", "Not found."],
   job_not_found: [404, "not_found", "Not found."],
   note_not_found: [404, "not_found", "Not found."],
+  source_not_ready: [409, "source_not_ready", "This source is still being indexed. Try again when it is ready."],
   source_empty: [400, "source_empty", "This source has no text to read."],
   source_too_long: [413, "source_too_long", "This source is longer than the 1.5 million characters one source can hold. Split it into parts."],
   too_many_sources: [409, "limit_reached", "A notebook can hold 50 sources. Remove one to add another."],

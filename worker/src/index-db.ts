@@ -17,7 +17,17 @@ interface Row {
   member_count?: number;
   owner_name?: string | null;
   members_can_add?: number;
+  description?: string | null;
+  instructions?: string | null;
+  answer_mode?: string;
 }
+
+const settingsOf = (row: Row): NotebookSettings => ({
+  members_can_add: row.members_can_add !== 0,
+  description: row.description || null,
+  answer_mode: row.answer_mode === "tutor" ? "tutor" : "standard",
+  instructions: row.instructions || null,
+});
 
 /** People and classes a notebook is shared with (link members from before email sharing, plus shares). */
 const MEMBER_COUNT =
@@ -88,7 +98,7 @@ export async function accessibleNotebook(db: D1Database, subject: string, id: st
     .first<Row>();
   if (!row) return null;
   const role: NotebookRole = row.owner_subject === subject ? "owner" : "member";
-  return { notebook: summary(row, role), ownerSubject: row.owner_subject, role, settings: { members_can_add: row.members_can_add !== 0 } };
+  return { notebook: summary(row, role), ownerSubject: row.owner_subject, role, settings: settingsOf(row) };
 }
 
 export async function countNotebooks(db: D1Database, subject: string): Promise<number> {
@@ -116,8 +126,16 @@ export async function renameNotebook(db: D1Database, subject: string, id: string
 
 /** The owner's sharing settings. */
 export async function setNotebookSettings(db: D1Database, subject: string, id: string, settings: Partial<NotebookSettings>): Promise<void> {
-  if (settings.members_can_add === undefined) return;
-  await db.prepare("UPDATE notebooks SET members_can_add = ? WHERE id = ? AND owner_subject = ?").bind(settings.members_can_add ? 1 : 0, id, subject).run();
+  const columns: Array<[string, string | number | null]> = [];
+  if (settings.members_can_add !== undefined) columns.push(["members_can_add", settings.members_can_add ? 1 : 0]);
+  if (settings.description !== undefined) columns.push(["description", settings.description]);
+  if (settings.answer_mode !== undefined) columns.push(["answer_mode", settings.answer_mode]);
+  if (settings.instructions !== undefined) columns.push(["instructions", settings.instructions]);
+  if (!columns.length) return;
+  await db
+    .prepare(`UPDATE notebooks SET ${columns.map(([name]) => `${name} = ?`).join(", ")} WHERE id = ? AND owner_subject = ?`)
+    .bind(...columns.map(([, value]) => value), id, subject)
+    .run();
 }
 
 /** Resets the retention clock (any activity, or "Keep"). */

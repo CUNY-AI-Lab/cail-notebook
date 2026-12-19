@@ -31,6 +31,8 @@ export interface SourceSummary {
   original_type: string | null;
   summary: string | null;
   topics: string[];
+  /** Up to three questions the source can answer, written with its summary (none for older sources). */
+  questions: string[];
   job: JobState | null;
   created_at: number;
   /** True when the viewer added this source (for the owner: the sources they added themselves). */
@@ -57,8 +59,16 @@ export interface NotebookSummary {
 export type NotebookRole = "owner" | "member";
 
 /** The owner's choices for the people a notebook is shared with. */
+export type AnswerMode = "standard" | "tutor";
+
+/** The owner's choices for a notebook: everyone with access can read them. */
 export interface NotebookSettings {
   members_can_add: boolean;
+  /** Plain text shown above an empty conversation ("Start here"); never sent to a model. */
+  description: string | null;
+  answer_mode: AnswerMode;
+  /** The owner's instructions for answers (plain text); null when none. */
+  instructions: string | null;
 }
 
 /** Someone or some class a notebook is shared with, as its owner sees them. */

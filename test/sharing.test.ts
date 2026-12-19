@@ -454,12 +454,12 @@ describe("who sees notes and study aids", () => {
   it("the owner can stop members adding sources; the owner is never stopped", async () => {
     const { env, id } = await threePeople();
     const before = await json(await call(api(`/notebooks/${id}`), { as: BOB, env }));
-    expect(before.settings).toEqual({ members_can_add: true });
+    expect(before.settings).toEqual({ members_can_add: true, description: null, answer_mode: "standard", instructions: null });
     const { sources } = before;
     // Only the owner changes it.
     expect((await call(api(`/notebooks/${id}`), { method: "PATCH", as: BOB, env, body: { members_can_add: false } })).status).toBe(403);
     const patched = await json(await call(api(`/notebooks/${id}`), { method: "PATCH", env, body: { members_can_add: false } }));
-    expect(patched.settings).toEqual({ members_can_add: false });
+    expect(patched.settings).toMatchObject({ members_can_add: false });
     expect(patched.notebook.title).toBe("Class notebook");
     const bytes = new Uint8Array([37, 80, 68, 70]);
     for (const [method, path, body, headers] of [
@@ -472,10 +472,10 @@ describe("who sees notes and study aids", () => {
       expect((await json(res)).error).toMatchObject({ code: "owner_only", message: "The owner has turned off adding sources to this notebook." });
     }
     expect((await call(api(`/notebooks/${id}/sources`), { method: "POST", env, body: { kind: "text", title: "Alice's", text: "The owner adds this." } })).status).toBe(201);
-    expect((await json(await call(api(`/notebooks/${id}`), { as: BOB, env }))).settings).toEqual({ members_can_add: false });
+    expect((await json(await call(api(`/notebooks/${id}`), { as: BOB, env }))).settings).toMatchObject({ members_can_add: false });
     // A rename alone leaves the setting as it is.
     await call(api(`/notebooks/${id}`), { method: "PATCH", env, body: { title: "Renamed" } });
-    expect((await json(await call(api(`/notebooks/${id}`), { env }))).settings).toEqual({ members_can_add: false });
+    expect((await json(await call(api(`/notebooks/${id}`), { env }))).settings).toMatchObject({ members_can_add: false });
   });
 
   it("leaving deletes the leaver's private notes, private study aids and conversations; shared items and sources stay", async () => {

@@ -5,7 +5,7 @@ import { JobQueue, runJob, type StepFn } from "./jobs";
 const job = (cursor: number, state: JobState["state"] = "embedding"): JobState => ({ id: "job-1", source_id: "src-1", state, cursor, total: 300 });
 const source = (j: JobState | null, status: SourceSummary["status"] = "indexing"): SourceSummary => ({
   id: "src-1", n: 1, kind: "text", title: "T", origin: null, language: null, page_count: 0, char_count: 10, token_estimate: 3,
-  status, status_detail: null, included: true, has_original: false, original_type: null, summary: null, topics: [], job: j, created_at: 0, mine: true,
+  status, status_detail: null, included: true, has_original: false, original_type: null, summary: null, topics: [], questions: [], job: j, created_at: 0, mine: true,
 });
 
 /** A fake server: 96 passages a step, then a summarising step. */

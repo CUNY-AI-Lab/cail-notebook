@@ -1,4 +1,4 @@
-// Deletion and the 180-day retention sweep (plan section 2.9). A notebook is deleted in this order:
+// Deletion and the 400-day retention sweep (plan section 2.9). A notebook is deleted in this order:
 // R2 originals under its prefix, then the Durable Object's storage, then the D1 row, so a failure
 // part-way leaves the row in place and the next sweep finishes the job.
 import type { Env } from "./env";

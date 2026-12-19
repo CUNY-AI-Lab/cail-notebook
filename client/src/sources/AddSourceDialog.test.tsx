@@ -9,7 +9,7 @@ const json = (data: unknown, status = 200) => new Response(JSON.stringify(data),
 const job = (cursor: number, state: JobState["state"]): JobState => ({ id: "job-1", source_id: "src-9", state, cursor, total: 40 });
 const source = (status: SourceSummary["status"], j: JobState | null, over: Partial<SourceSummary> = {}): SourceSummary => ({
   id: "src-9", n: 3, kind: "transcript", title: "Interview", origin: null, language: null, page_count: 2, char_count: 100, token_estimate: 25, status,
-  status_detail: null, included: true, has_original: false, original_type: null, summary: null, topics: [], job: j, created_at: now, mine: true, ...over,
+  status_detail: null, included: true, has_original: false, original_type: null, summary: null, topics: [], questions: [], job: j, created_at: now, mine: true, ...over,
 });
 
 afterEach(() => vi.unstubAllGlobals());
@@ -23,7 +23,7 @@ function mock(extra: Record<string, (init?: RequestInit) => Response>) {
       "GET /notebook/api/notebooks/nb-1": () => json({ notebook: { id: "nb-1", title: "N", source_count: 0, passage_count: 0, stored_bytes: 0, created_at: now, last_active_at: now, delete_after: now + 170 * 86_400_000 }, sources: [], threads: [] }),
       "GET /notebook/api/notebooks/nb-1/notes": () => json({ notes: [] }),
       "GET /notebook/api/notebooks/nb-1/artifacts": () => json({ artifacts: [] }),
-      "GET /notebook/api/notebooks": () => json({ notebooks: [], limits: { notebooks: 25, sources: 50, retention_days: 180, retention_warn_days: 30, stored_bytes: 0 } }),
+      "GET /notebook/api/notebooks": () => json({ notebooks: [], limits: { notebooks: 25, sources: 50, retention_days: 400, retention_warn_days: 30, stored_bytes: 0 } }),
       ...extra,
     };
     const handler = routes[key];

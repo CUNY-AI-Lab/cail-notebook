@@ -15,7 +15,7 @@ import { EMBED_BATCH, embed } from "../gateway/embeddings";
 import { cleanTitle, json, readJson, viaStore, type JsonObject } from "../http";
 import type { Caller } from "../identity";
 import { isId } from "../ids";
-import { accessibleNotebook, addShares, contacts, createNotebook, deleteNotebookRow, hasShares, leaveNotebook, listNotebooks, listSharedNotebooks, listSharedWith, rememberContacts, releaseUpload, forgetShareAuthor, recordShareAuthor, removeShare, renameNotebook, setNotebookSettings, sharedWithClasses, INVITE_TOKEN, newInviteToken, personShare, putInvitation, redeemInvitation, setDelivery, tokenHash, reserveUpload, setCounts, setOwnerIdentity, sharersWithMe, touchNotebook } from "../index-db";
+import { accessibleNotebook, addShares, contacts, createNotebook, deleteNotebookRow, hasShares, leaveNotebook, listNotebooks, listSharedNotebooks, listSharedWith, rememberContacts, releaseUpload, forgetShareAuthor, recordShareAuthor, removeShare, renameNotebook, setNotebookSettings, sharedWithClasses, type NotebookSettings, INVITE_TOKEN, newInviteToken, personShare, putInvitation, redeemInvitation, setDelivery, tokenHash, reserveUpload, setCounts, setOwnerIdentity, sharersWithMe, touchNotebook } from "../index-db";
 import { handlesFor, INVITE_DAYS, sendInvitation, SHARE_LIMITS, sharingAvailable, sharingProfile, splitEmails, taughtClasses } from "../sharing";
 import { limits as limitsOf, type Limits, DAY_MS, wholeContextLimit } from "../limits";
 import { logChatTurn, logger } from "../logging";
@@ -34,6 +34,8 @@ export interface Vars {
 type Ctx = Context<{ Bindings: Env; Variables: Vars }>;
 
 const MAX_URL_CHARS = 2048;
+const DESCRIPTION_MAX = 500;
+const INSTRUCTIONS_MAX = 1000;
 const OCR_OUTPUT_TOKENS = 4000;
 const SUMMARY_INPUT_TOKENS = 6000;
 const DEFAULT_OCR_MODELS = ["qwen3-vl-235b-a22b-instruct", "gemma-4-26b-a4b-it"];
@@ -105,6 +107,15 @@ async function mayChangeItem(access: Access, kind: "note" | "artifact", id: stri
 /** Members add sources only while the owner allows it; the owner always may. */
 function mayAddSources(access: Access): void {
   if (access.role !== "owner" && !access.settings.members_can_add) throw new AppError("owner_only", "The owner has turned off adding sources to this notebook.", 403);
+}
+
+/** Plain text the owner writes for the notebook: at most `max` characters; empty clears it (null). */
+function ownerText(value: unknown, max: number, what: string): string | null {
+  if (value === null) return null;
+  if (typeof value !== "string") throw new AppError("invalid_request", `${what} must be text.`, 400);
+  const text = value.replace(/\r\n?/gu, "\n").trim();
+  if (text.length > max) throw new AppError("invalid_request", `Keep the ${what.toLowerCase()} under ${max.toLocaleString("en-US")} characters.`, 400);
+  return text || null;
 }
 
 function optionalShared(value: unknown): boolean | undefined {
@@ -238,10 +249,18 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
     const { subject, notebook } = await owned(c, { ownerOnly: true });
     const body = await readJson(c.req.raw, 64 * 1024);
     if (body.title !== undefined) await renameNotebook(c.env.DB, subject, notebook.id, cleanTitle(body.title, 200));
+    const settings: Partial<NotebookSettings> = {};
     if (body.members_can_add !== undefined) {
       if (typeof body.members_can_add !== "boolean") throw new AppError("invalid_request", "members_can_add must be true or false.", 400);
-      await setNotebookSettings(c.env.DB, subject, notebook.id, { members_can_add: body.members_can_add });
+      settings.members_can_add = body.members_can_add;
     }
+    if (body.description !== undefined) settings.description = ownerText(body.description, DESCRIPTION_MAX, "Description");
+    if (body.instructions !== undefined) settings.instructions = ownerText(body.instructions, INSTRUCTIONS_MAX, "Instructions");
+    if (body.answer_mode !== undefined) {
+      if (body.answer_mode !== "standard" && body.answer_mode !== "tutor") throw new AppError("invalid_request", "answer_mode must be standard or tutor.", 400);
+      settings.answer_mode = body.answer_mode;
+    }
+    await setNotebookSettings(c.env.DB, subject, notebook.id, settings);
     await touchNotebook(c.env.DB, subject, notebook.id, limitsOf(c.env).retentionDays);
     const access = await accessibleNotebook(c.env.DB, subject, notebook.id);
     if (!access) throw notFound();
@@ -480,6 +499,14 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
     return json({ source: await viaStore(stub.updateSource(sourceId(c), patch, access.viewer)) });
   });
 
+  // Writes the summary, topics and suggested questions again (sources added before questions existed
+  // have none). The page drives the job with the same step loop as indexing.
+  api.post("/notebooks/:id/sources/:sid/resummarise", async (c) => {
+    const access = await owned(c);
+    await mayChange(access, "source", sourceId(c));
+    return json({ source: await viaStore(access.stub.resummarise(sourceId(c), access.viewer)) });
+  });
+
   api.delete("/notebooks/:id/sources/:sid", async (c) => {
     const access = await owned(c);
     const { subject, notebook, stub } = access;
@@ -588,19 +615,21 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
       const { title, text } = await viaStore(stub.summaryInput(jobId, SUMMARY_INPUT_TOKENS));
       let summary: string | null = null;
       let topics: string[] = [];
+      let questions: string[] = [];
       const model = await resolveChatModel(c.env, undefined);
       try {
-        const reply = await chatOnce(c.env, { model: model.id, temperature: 0.2, response_format: { type: "json_object" }, messages: sourceSummaryMessages(title, text), ...modelControls(model, 600) }, credential, signal, requestId);
-        const parsed = JSON.parse(reply.content.replace(/^```(?:json)?\s*|\s*```$/gu, "")) as { summary?: unknown; topics?: unknown };
+        const reply = await chatOnce(c.env, { model: model.id, temperature: 0.2, response_format: { type: "json_object" }, messages: sourceSummaryMessages(title, text), ...modelControls(model, 800) }, credential, signal, requestId);
+        const parsed = JSON.parse(reply.content.replace(/^```(?:json)?\s*|\s*```$/gu, "")) as { summary?: unknown; topics?: unknown; questions?: unknown };
         if (typeof parsed.summary === "string") summary = parsed.summary.trim().slice(0, 2000) || null;
         if (Array.isArray(parsed.topics)) topics = parsed.topics.filter((t): t is string => typeof t === "string").map((t) => t.trim().slice(0, 80)).filter(Boolean).slice(0, 5);
+        if (Array.isArray(parsed.questions)) questions = parsed.questions.filter((q): q is string => typeof q === "string").map((q) => q.replace(/\s+/gu, " ").trim()).filter((q) => q && q.length <= 160).slice(0, 3);
       } catch (error) {
         // Sign-in, allowance and cancellation stop here (the job stays resumable); a summary the
         // model could not write does not keep the source from being used.
         const status = error instanceof AppError ? error.status : (error as { status?: number })?.status;
         if (status === 401 || status === 403 || status === 429 || signal.aborted || (error as { code?: string })?.code === "quota_exceeded") throw error;
       }
-      await viaStore(stub.finishJob(jobId, summary, topics));
+      await viaStore(stub.finishJob(jobId, summary, topics, questions));
       job = await viaStore(stub.job(jobId));
       await refreshCounts(c, subject, notebook.id, stub);
     }
@@ -667,11 +696,12 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
 
   api.post("/notebooks/:id/threads/:tid/messages", async (c) => {
     const l = limitsOf(c.env);
-    const { subject, notebook, stub, viewer } = await owned(c);
+    const { subject, notebook, stub, viewer, settings } = await owned(c);
     const tid = sourceId(c, "tid");
     if (!(await stub.hasThread(tid, viewer))) throw notFound();
     const body = await readJson(c.req.raw, 64 * 1024);
     const content = validQuestion(body.content);
+    const style = { mode: settings.answer_mode, instructions: settings.instructions };
     const sourceIds = optionalSourceIds(body.sourceIds);
     const model = await resolveChatModel(c.env, typeof body.model === "string" ? body.model : undefined);
     await touchNotebook(c.env.DB, subject, notebook.id, l.retentionDays);
@@ -680,11 +710,11 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
     const env = c.env;
     return eventStream(async (send) => {
       const outcome = await runTurn(
-        { env, stub, credential: c.get("caller").gatewayCredential, threadId: tid, content, model, ...(sourceIds ? { sourceIds } : {}), requestId, signal: c.get("signal"), wholeContextTokens: wholeContextLimit(l, model.context_length), embeddingModel: (await stub.embeddingModel()) ?? embeddingModelOf(env) },
+        { env, stub, credential: c.get("caller").gatewayCredential, threadId: tid, content, model, ...(sourceIds ? { sourceIds } : {}), requestId, signal: c.get("signal"), wholeContextTokens: wholeContextLimit(l, model.context_length), embeddingModel: (await stub.embeddingModel()) ?? embeddingModelOf(env), style },
         send,
       );
       const status = outcome.status === "ok" ? 200 : outcome.status === "cancelled" ? 499 : 502;
-      logChatTurn(env, requestId, Date.now() - started, status, outcome.code, `w${outcome.whole ? 1 : 0}_r${outcome.rounds}_c${outcome.citations}_x${outcome.dropped}_u${outcome.uncited}_s${outcome.searches}_h${outcome.hits}`);
+      logChatTurn(env, requestId, Date.now() - started, status, outcome.code, `w${outcome.whole ? 1 : 0}_r${outcome.rounds}_c${outcome.citations}_x${outcome.dropped}_u${outcome.uncited}_s${outcome.searches}_h${outcome.hits}_t${style.mode === "tutor" ? 1 : 0}_i${style.instructions ? 1 : 0}`);
     });
   });
 

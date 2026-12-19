@@ -21,6 +21,8 @@ import { useNarrow } from "../lib/useNarrow";
 import { SourcesPane } from "../sources/SourcesPane";
 import { StudioPanel } from "../studio/StudioPanel";
 import { PrintHost } from "../lib/print";
+import { Menu, type MenuItem } from "../components/Menu";
+import { AnsweringDialog, DescriptionDialog } from "./NotebookSettingsDialogs";
 import { DockedReader, ReaderSheet } from "../viewer/SourceViewer";
 import { AddSourceDialog } from "../sources/AddSourceDialog";
 import { UploadQueue, type Upload } from "../sources/uploads";
@@ -65,18 +67,23 @@ const READER = { min: 320, initial: 440, max: 720 };
 /** An opened study aid widens the Studio pane to about this. */
 const STUDIO_WIDE = 540;
 
+/** Until the notebook loads, and for fields an older response leaves out. */
+const DEFAULT_SETTINGS: NotebookSettings = { members_can_add: true, description: null, answer_mode: "standard", instructions: null };
+
 export function NotebookView({ id }: { id: string }) {
   // The list's summary, if it has one, shows the notebook's title and shell at once.
   const [notebook, setNotebook] = useState<NotebookSummary | null>(() => cachedNotebook(id));
   const [loaded, setLoaded] = useState(false);
   const [sources, setSources] = useState<SourceSummary[]>([]);
-  const [settings, setSettings] = useState<NotebookSettings>({ members_can_add: true });
+  const [settings, setSettingsState] = useState<NotebookSettings>(DEFAULT_SETTINGS);
+  const setSettings = useCallback((next: Partial<NotebookSettings>) => setSettingsState({ ...DEFAULT_SETTINGS, ...next }), []);
+  const [editing, setEditing] = useState<"description" | "answering" | null>(null);
   const [unticked, setUnticked] = useState<string[] | null>(() => storedUnticked(id));
   const [threads, setThreads] = useState<Thread[] | null>(null);
   const [notes, setNotesState] = useState<Note[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [warnDays, setWarnDays] = useState(30);
-  const [retentionDays, setRetentionDays] = useState(180);
+  const [retentionDays, setRetentionDays] = useState(400);
   const [tab, setTab] = useState<Tab>("conversation");
   const [viewer, setViewer] = useState<ViewerTarget | null>(null);
   const [adding, setAdding] = useState<AddMode | null>(null);
@@ -290,6 +297,8 @@ export function NotebookView({ id }: { id: string }) {
       role,
       shared: role === "member" || (notebook?.member_count ?? 0) > 0,
       canAdd,
+      settings,
+      openAnswering: () => setEditing("answering"),
       ticks,
       setTick,
       ticksDiffer,
@@ -303,7 +312,7 @@ export function NotebookView({ id }: { id: string }) {
         return next;
       }),
     }),
-    [id, loaded, sources, updateSource, jobErrors, activeJob, notes, touched, uploads, uploadFiles, removeWithUndo, sourceScope, notices, offer, role, notebook?.member_count, canAdd, ticks, setTick, ticksDiffer, resetTicks],
+    [id, loaded, sources, updateSource, jobErrors, activeJob, notes, touched, uploads, uploadFiles, removeWithUndo, sourceScope, notices, offer, role, notebook?.member_count, canAdd, settings, ticks, setTick, ticksDiffer, resetTicks],
   );
 
   const keep = async () => {
@@ -415,6 +424,8 @@ export function NotebookView({ id }: { id: string }) {
     if (!notebook) return [];
     const list: Command[] = canAdd ? [{ id: "add-source", label: "Add a source", group: "Action", icon: "plus", run: () => setAdding("file") }] : [];
     if (notebook.role === "owner") list.push({ id: "share", label: "Share this notebook", group: "Action", icon: "share", run: () => setSharing(true) });
+    if (notebook.role === "owner") list.push({ id: "edit-description", label: "Edit description", group: "Action", icon: "notebook", run: () => setEditing("description") });
+    list.push({ id: "answering", label: "How this notebook answers", group: "Action", icon: "chat", run: () => setEditing("answering") });
     if (!narrow) {
       list.push(
         { id: "toggle-sources", label: railed("left") ? "Show sources" : "Hide sources", group: "Action", icon: railed("left") ? "panel-left-open" : "panel-left-close", run: () => setPane("left", railed("left"), "splitter") },
@@ -559,6 +570,10 @@ export function NotebookView({ id }: { id: string }) {
         onPreview={preview(side)}
       />
     );
+  const notebookMenu: MenuItem[] = [
+    ...(notebook.role === "owner" ? [{ label: "Edit description", onSelect: () => setEditing("description") }] : []),
+    { label: "How this notebook answers", onSelect: () => setEditing("answering") },
+  ];
   const workspaceStyle = (narrow ? { "--tab": String(tabIndex) } : { "--wl": `${reading ? readerShown : fitted.left}px`, "--wr": `${rightShown}px` }) as Record<string, string> as CSSProperties;
 
   return (
@@ -580,6 +595,7 @@ export function NotebookView({ id }: { id: string }) {
           <h1 className="notebook-heading" tabIndex={-1}>
             {notebook.title}
           </h1>
+          <Menu label="Notebook options" className="notebook-menu" items={notebookMenu} />
           <div className="head-actions">
             {notebook.role === "owner" ? (
               <button type="button" className="button secondary small" onClick={() => setSharing(true)}>
@@ -606,6 +622,8 @@ export function NotebookView({ id }: { id: string }) {
             onCountChange={(member_count) => setNotebook((n) => (n && n.member_count !== member_count ? { ...n, member_count } : n))}
           />
         ) : null}
+        {editing === "description" ? <DescriptionDialog notebookId={id} settings={settings} onSaved={setSettings} onClose={() => setEditing(null)} /> : null}
+        {editing === "answering" ? <AnsweringDialog notebookId={id} settings={settings} onSaved={setSettings} onClose={() => setEditing(null)} owner={notebook.role === "owner"} /> : null}
         {leaving ? (
           <ConfirmDialog
             title="Leave this notebook?"

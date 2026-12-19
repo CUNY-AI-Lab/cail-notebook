@@ -20,7 +20,7 @@ describe("notebooks", () => {
     const list = await json(await call(api("/notebooks"), { env }));
     const mine = list.notebooks.find((n: any) => n.id === id);
     expect(mine.title).toBe("Readings for week 1");
-    expect(list.limits).toMatchObject({ notebooks: 25, sources: 50, retention_days: 180 });
+    expect(list.limits).toMatchObject({ notebooks: 25, sources: 50, retention_days: 400 });
 
     const renamed = await call(api(`/notebooks/${id}`), { method: "PATCH", body: { title: "Week 1" }, env });
     expect((await json(renamed)).notebook.title).toBe("Week 1");

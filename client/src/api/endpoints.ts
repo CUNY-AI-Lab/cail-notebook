@@ -61,6 +61,7 @@ export const endpoints = {
   addSource: (id: string, source: NewSource) => api.post<{ source: SourceSummary }>(`${nb(id)}/sources`, source),
   updateSource: (id: string, sid: string, patch: { title?: string; included?: boolean }) => api.patch<{ source: SourceSummary }>(`${nb(id)}/sources/${sid}`, patch),
   deleteSource: (id: string, sid: string) => api.del(`${nb(id)}/sources/${sid}`),
+  resummarise: (id: string, sid: string) => api.post<{ source: SourceSummary }>(`${nb(id)}/sources/${sid}/resummarise`, {}),
   /** The same delete, sent as the page goes away (it outlives the page; its answer is not read). */
   deleteSourceOnLeave: (id: string, sid: string) => void api.raw("DELETE", `${nb(id)}/sources/${sid}`, { keepalive: true }).catch(() => undefined),
   sourceText: (id: string, sid: string, query: { around?: number; from?: number; to?: number }) => {

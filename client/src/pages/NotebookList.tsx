@@ -11,7 +11,7 @@ import { useCommands } from "../lib/commands";
 import { cachedNotebooks, forgetNotebook, rememberNotebooks } from "../lib/notebookCache";
 import { notebookPath } from "../lib/route";
 
-export function StorageStatement({ retentionDays = 180 }: { retentionDays?: number }) {
+export function StorageStatement({ retentionDays = 400 }: { retentionDays?: number }) {
   return (
     <aside className="storage-statement" aria-labelledby="storage-heading">
       <h2 id="storage-heading">Where your notebooks live</h2>
@@ -295,7 +295,7 @@ export function NotebookList() {
             </section>
           ) : null}
         </section>
-        <StorageStatement retentionDays={limits?.retention_days ?? 180} />
+        <StorageStatement retentionDays={limits?.retention_days ?? 400} />
       </div>
 
       {deleting && deleting.role !== "owner" ? (

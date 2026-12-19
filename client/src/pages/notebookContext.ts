@@ -1,5 +1,5 @@
 import { createContext, useContext } from "react";
-import type { Note, NotebookRole, SourceSummary } from "../../../shared/types";
+import type { Note, NotebookRole, NotebookSettings, SourceSummary } from "../../../shared/types";
 import type { Upload } from "../sources/uploads";
 import type { Undoable } from "../components/UndoBar";
 
@@ -44,6 +44,10 @@ export interface NotebookState {
   shared: boolean;
   /** True when the viewer may add sources (the owner always; members unless the owner turned it off). */
   canAdd: boolean;
+  /** The owner's choices: description, answer mode and instructions; everyone with access reads them. */
+  settings: NotebookSettings;
+  /** Opens "How this notebook answers". */
+  openAnswering: () => void;
   /** The sources the viewer has ticked. */
   ticks: ReadonlySet<string>;
   /** Ticks or unticks a source: for the owner this is also everyone's default; for a member, only theirs. */

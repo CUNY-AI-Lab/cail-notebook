@@ -8,7 +8,7 @@ const now = Date.now();
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json" } });
 const source: SourceSummary = {
   id: "src-1", n: 1, kind: "text", title: "Smith 2019", origin: null, language: null, page_count: 0, char_count: 100, token_estimate: 25, status: "ready",
-  status_detail: null, included: true, has_original: false, original_type: null, summary: null, topics: [], job: null, created_at: now, mine: true,
+  status_detail: null, included: true, has_original: false, original_type: null, summary: null, topics: [], questions: [], job: null, created_at: now, mine: true,
 };
 const artifact: Artifact = {
   id: "art-1", kind: "summary", title: "Floods in the valley", model: "m-1", mode: "whole", created_at: now, mine: true, shared: true,
@@ -31,7 +31,7 @@ function mock(extra: Record<string, (init?: RequestInit) => Response | Promise<R
       "GET /notebook/api/notebooks/nb-1": () => json({ notebook: { id: "nb-1", title: "N", role: "owner", source_count: 1, passage_count: 0, stored_bytes: 0, created_at: now, last_active_at: now, delete_after: now + 170 * 86_400_000 }, sources: [source], threads: [] }),
       "GET /notebook/api/notebooks/nb-1/notes": () => json({ notes: [note] }),
       "GET /notebook/api/notebooks/nb-1/artifacts": () => json({ artifacts: [] }),
-      "GET /notebook/api/notebooks": () => json({ notebooks: [], limits: { notebooks: 25, sources: 50, retention_days: 180, retention_warn_days: 30, stored_bytes: 0 } }),
+      "GET /notebook/api/notebooks": () => json({ notebooks: [], limits: { notebooks: 25, sources: 50, retention_days: 400, retention_warn_days: 30, stored_bytes: 0 } }),
       ...extra,
     };
     const handler = routes[key];

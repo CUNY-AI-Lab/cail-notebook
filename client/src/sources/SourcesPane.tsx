@@ -29,7 +29,7 @@ export function statusText(source: SourceSummary): string {
       return "Indexing";
     }
     case "ready":
-      return "Ready";
+      return source.job?.state === "summarising" ? "Refreshing the summary" : "Ready";
     case "failed":
       return "Needs attention";
   }
@@ -118,6 +118,18 @@ function SourceItem({ source }: { source: SourceSummary }) {
     }
   };
 
+  // Writes the summary, topics and suggested questions again; the job runs like indexing.
+  const refresh = async () => {
+    setError(null);
+    try {
+      const { source: next } = await endpoints.resummarise(notebookId, source.id);
+      updateSource(next);
+      index(next);
+    } catch (e) {
+      setError(`The summary was not refreshed: ${messageOf(e)}`);
+    }
+  };
+
   const remove = () => {
     const el = row.current;
     focusAfter(el);
@@ -128,6 +140,7 @@ function SourceItem({ source }: { source: SourceSummary }) {
   const items: MenuItem[] = [
     ...(mayChange ? [{ label: "Rename", onSelect: () => { setDraft(source.title); setRenaming(true); } }] : []),
     ...(web ? [{ label: "Open the web page", onSelect: () => window.open(web, "_blank", "noopener,noreferrer") }] : []),
+    ...(mayChange && source.status === "ready" ? [{ label: "Refresh summary", onSelect: () => void refresh(), disabled: Boolean(source.job) }] : []),
     ...(mayChange ? [{ label: "Remove", onSelect: remove, danger: true }] : []),
   ];
 

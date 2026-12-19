@@ -86,6 +86,9 @@ export const MIGRATIONS: readonly (readonly string[])[] = [
     "UPDATE notes SET shared = 1 WHERE author IS NULL",
     "UPDATE artifacts SET shared = 1 WHERE author IS NULL",
   ],
+  // v5: up to three questions each source can answer, written with its summary; the empty
+  // conversation offers them as starters.
+  ["ALTER TABLE sources ADD COLUMN questions TEXT NOT NULL DEFAULT '[]'"],
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

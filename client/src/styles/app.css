@@ -606,3 +606,23 @@ p.uncited { box-shadow: inset 2px 0 0 var(--surface-3); padding-left: var(--s2);
   .print-item a { color: #000; }
 }
 .note-actions { display: flex; gap: var(--s2); margin-top: var(--s2); }
+
+/* ---- The owner's description and how the notebook answers (phase 5) ---- */
+.notebook-description { display: grid; gap: var(--s1); padding: var(--s3) var(--s4); border-radius: var(--r-md); background: var(--surface-1); color: var(--ink); max-width: 44rem; width: 100%; margin: 0 auto var(--s3); }
+.notebook-description h3 { font: var(--w-bold) var(--t-sm) / var(--lh-head) var(--sans); color: var(--ink-2); }
+.notebook-description p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.notebook-description.compact { grid-template-columns: 1fr auto; align-items: start; gap: var(--s3); padding: var(--s2) var(--s3); }
+.notebook-description.compact:not(.open) p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.answering-button { margin-right: auto; }
+.notebook-menu { flex-shrink: 0; }
+.settings-form { display: grid; gap: var(--s2); }
+.settings-form label:not(.check-row) { font-weight: var(--w-bold); }
+.settings-form textarea { width: 100%; }
+.mode-choice { display: grid; gap: var(--s2); border: 0; padding: var(--s3); margin: 0 0 var(--s2); border-radius: var(--r-control); background: var(--surface-1); }
+.mode-choice legend { font-weight: var(--w-bold); padding: 0; float: left; width: 100%; margin-bottom: var(--s1); }
+.mode-choice .check-row { align-items: flex-start; }
+.mode-choice .check-row input { margin-top: var(--s1); }
+.mode-choice .check-row > span { display: grid; gap: var(--s1); }
+.answering-read { display: grid; gap: var(--s2); }
+.answering-read h3 { font: var(--w-bold) var(--t-md) / var(--lh-head) var(--sans); }
+.answering-read .owner-text { white-space: pre-wrap; overflow-wrap: anywhere; padding: var(--s3); border-radius: var(--r-control); background: var(--surface-1); }

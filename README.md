@@ -15,6 +15,13 @@ It is an unlisted beta for CUNY AI Lab members, behind CUNY Login, at
   as scanned pages, or cancelled on its own. Pasted text and web addresses use the same dialog.
 - **Ask** in the conversation. Answers stream in and cite numbered passages; resting on a number
   previews the passage, and choosing it opens the source beside the answer (a sheet on a phone).
+  An empty conversation offers questions the sources can answer, written with each source's
+  summary (Refresh summary, in a source's menu, writes them for sources added earlier).
+- **The owner's notes for the people a notebook is shared with**: a short description shown above
+  the conversation ("Start here"), and how it answers (the notebook's options, "How this notebook
+  answers"): standard, or tutor mode, which asks the student to try first and gives hints before
+  explanations, plus optional instructions. Members can always read both; neither changes study
+  aids, and answers still cite the sources.
 - **Studio**: the tiles make a summary, a study guide, an FAQ, a timeline, a quiz, flashcards or
   discussion questions from the ticked sources, with an optional focus ("week 5 readings"). An
   opened study aid says how many of the sources it drew on. Notes sit beside them.
@@ -32,7 +39,7 @@ It is an unlisted beta for CUNY AI Lab members, behind CUNY Login, at
 Notebooks, the text of their sources, their search index, conversations, notes and saved outputs
 are stored in the CUNY AI Lab's Cloudflare account (one Durable Object per notebook, with an index in
 D1). Uploaded PDF and Word originals are kept in R2 so the viewer can show the original page. A
-notebook is deleted, with everything in it, 180 days after it was last used; the page warns 30 days
+notebook is deleted, with everything in it, 400 days after it was last used; the page warns 30 days
 ahead and offers Keep. Deleting a notebook deletes it at once, after a confirmation. Removing a
 source or a note takes it off the screen at once with Undo for a few seconds; the delete is sent
 when the Undo bar goes (or, with `keepalive`, when the page is closed).

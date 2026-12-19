@@ -238,6 +238,7 @@ export class NotebookStore extends DurableObject {
       original_type: row.original_type === null ? null : String(row.original_type),
       summary: row.summary === null ? null : String(row.summary),
       topics: JSON.parse(String(row.topics ?? "[]")) as string[],
+      questions: JSON.parse(String(row.questions ?? "[]")) as string[],
       job: job && job.state !== "done" ? job : null,
       created_at: Number(row.created_at),
       mine: isMine(row.author ?? null, viewer),
@@ -423,12 +424,38 @@ export class NotebookStore extends DurableObject {
     return { title: source.title, text: text.slice(0, end || Math.min(text.length, budgetTokens * 4)) };
   }
 
-  /** Ends a job: stores the summary and topics (when the model gave them) and marks the source ready. */
-  async finishJob(jobId: string, summary: string | null, topics: string[]): Promise<SourceSummary> {
+  /**
+   * Writes a ready source's summary, topics and questions again: a job that starts at the summary
+   * step, driven by the same step loop as indexing. The source stays ready and usable meanwhile.
+   */
+  async resummarise(sourceId: string, viewer?: ThreadViewer): Promise<SourceSummary> {
+    const source = this.summary(sourceId, viewer);
+    if (source.status !== "ready") throw new StoreError("source_not_ready");
+    if (source.job) return source;
+    const jobId = crypto.randomUUID();
+    this.ctx.storage.transactionSync(() => {
+      this.sql.exec("INSERT INTO jobs (id, source_id, kind, cursor, total, state, updated_at) VALUES (?, ?, 'summary', 0, 0, 'summarising', ?)", jobId, sourceId, Date.now());
+      this.sql.exec("UPDATE sources SET job_id = ? WHERE id = ?", jobId, sourceId);
+    });
+    return this.summary(sourceId, viewer);
+  }
+
+  /** Ends a job: stores the summary, topics and questions (when the model gave them) and marks the source ready. */
+  async finishJob(jobId: string, summary: string | null, topics: string[], questions: string[] = []): Promise<SourceSummary> {
     const job = await this.job(jobId);
     if (job.state === "done") return this.summary(job.source_id);
     this.ctx.storage.transactionSync(() => {
-      this.sql.exec("UPDATE sources SET summary = ?, topics = ?, status = 'ready', status_detail = NULL WHERE id = ?", summary, JSON.stringify(topics), job.source_id);
+      // No summary (the model could not write one) keeps whatever the source had: nothing for a new
+      // source, the earlier summary when refreshing.
+      if (summary === null) this.sql.exec("UPDATE sources SET status = 'ready', status_detail = NULL WHERE id = ?", job.source_id);
+      else
+        this.sql.exec(
+          "UPDATE sources SET summary = ?, topics = ?, questions = ?, status = 'ready', status_detail = NULL WHERE id = ?",
+          summary,
+          JSON.stringify(topics),
+          JSON.stringify(questions),
+          job.source_id,
+        );
       this.sql.exec("UPDATE jobs SET state = 'done', updated_at = ? WHERE id = ?", Date.now(), jobId);
     });
     return this.summary(job.source_id);

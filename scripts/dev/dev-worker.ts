@@ -96,7 +96,7 @@ async function scripted(request: Request): Promise<Response> {
     let content: string;
     if (body.response_format) {
       content = prompt.startsWith("You describe one source")
-        ? JSON.stringify({ summary: "A local summary written by the scripted Gateway.", topics: ["one", "two", "three", "four", "five"] })
+        ? JSON.stringify({ summary: "A local summary written by the scripted Gateway.", topics: ["one", "two", "three", "four", "five"], questions: ["What does this source argue?", "Which examples does it give?", "What does it leave open?"] })
         : prompt.includes("flashcards: a term")
           ? JSON.stringify({
               cards: [

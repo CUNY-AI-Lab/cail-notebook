@@ -13,7 +13,7 @@ const notebook = (over: Partial<NotebookSummary> = {}): NotebookSummary => ({
 });
 const source = (over: Partial<SourceSummary> = {}): SourceSummary => ({
   id: "src-1", n: 1, kind: "pdf", title: "Smith 2019", origin: null, language: null, page_count: 12, char_count: 1000, token_estimate: 250, status: "ready",
-  status_detail: null, included: true, has_original: true, original_type: "application/pdf", summary: "A history of the flood.", topics: ["floods"], job: null, created_at: now, mine: true, ...over,
+  status_detail: null, included: true, has_original: true, original_type: "application/pdf", summary: "A history of the flood.", topics: ["floods"], questions: [], job: null, created_at: now, mine: true, ...over,
 });
 const citation: Citation = { marker: 1, id: "S1.4", source_id: "src-1", source_n: 1, source_title: "Smith 2019", page: "7", seq: 4 };
 
@@ -36,7 +36,7 @@ function mockApi(routes: Record<string, (init?: RequestInit) => Response>) {
 const base = {
   "GET /notebook/api/quota": () => json({ limit: 10_000_000, estimated_used: 6_580_000, estimated_remaining: 3_420_000, used_percent: 65.8, remaining_percent: 34.2, window_seconds: 30 * 86_400, calculated_at: now }),
   "GET /notebook/api/models": () => json({ models: [{ id: "m-1", name: "Model One", recommended: true, context_length: 1000 }], default: "m-1" }),
-  "GET /notebook/api/notebooks": () => json({ notebooks: [notebook()], limits: { notebooks: 25, sources: 50, retention_days: 180, retention_warn_days: 30, stored_bytes: 0 } }),
+  "GET /notebook/api/notebooks": () => json({ notebooks: [notebook()], limits: { notebooks: 25, sources: 50, retention_days: 400, retention_warn_days: 30, stored_bytes: 0 } }),
 };
 
 beforeEach(() => {
@@ -431,7 +431,7 @@ describe("sharing", () => {
   it("lists notebooks shared with you, with Leave instead of Rename and Delete in the tile's menu", async () => {
     mockApi({
       ...base,
-      "GET /notebook/api/notebooks": () => json({ notebooks: [], shared: [notebook({ id: "nb-2", title: "Zach's readings", role: "member", member_count: 1, delete_after: now + 170 * DAY })], limits: { notebooks: 25, sources: 50, retention_days: 180, retention_warn_days: 30, stored_bytes: 0 } }),
+      "GET /notebook/api/notebooks": () => json({ notebooks: [], shared: [notebook({ id: "nb-2", title: "Zach's readings", role: "member", member_count: 1, delete_after: now + 170 * DAY })], limits: { notebooks: 25, sources: 50, retention_days: 400, retention_warn_days: 30, stored_bytes: 0 } }),
     });
     render(<App />);
     const heading = await screen.findByRole("heading", { name: "Shared with you" });
@@ -661,5 +661,84 @@ describe("sharing", () => {
     render(<App />);
     expect(await screen.findByText(/already been used/u)).toBeTruthy();
     expect(location.search).toBe("");
+  });
+});
+
+describe("first open: starters, the owner's description and how the notebook answers", () => {
+  const routes = (role: "owner" | "member", settings: Record<string, unknown>, sources: SourceSummary[] = [source({ id: "src-1", n: 1, title: "Smith 2019" })]) => ({
+    ...base,
+    "GET /notebook/api/notebooks/nb-1/notes": () => json({ notes: [] }),
+    "GET /notebook/api/notebooks/nb-1/artifacts": () => json({ artifacts: [] }),
+    "GET /notebook/api/notebooks/nb-1": () => json({ notebook: notebook({ role, member_count: 1, delete_after: now + 170 * DAY }), sources, threads: [], settings }),
+  });
+  beforeEach(() => {
+    localStorage.clear();
+    history.replaceState(null, "", "/notebook/n/nb-1");
+  });
+
+  it("starters come from the ticked sources, newest first, made up with the general ones", async () => {
+    mockApi(
+      routes("owner", { members_can_add: true }, [
+        source({ id: "src-1", n: 1, title: "Smith 2019", created_at: now - 2000, questions: ["What did Smith find?", "Second of Smith's?"] }),
+        source({ id: "src-2", n: 2, title: "Jones 2020", created_at: now - 1000, questions: ["Why did Jones disagree?"] }),
+        source({ id: "src-3", n: 3, title: "Unticked", created_at: now, included: false, questions: ["Not offered?"] }),
+      ]),
+    );
+    render(<App />);
+    const group = await screen.findByRole("group", { name: "Questions to start with" });
+    expect(within(group).getAllByRole("button").map((b) => b.textContent)).toEqual(["Why did Jones disagree?", "What did Smith find?", "What are the main arguments?"]);
+  });
+
+  it("a member reads the description and, read-only, how the notebook answers; the header button shows only when something is set", async () => {
+    mockApi(routes("member", { members_can_add: true, description: "Week 5: start with Smith.", answer_mode: "tutor", instructions: "Answer in Spanish." }));
+    render(<App />);
+    expect(await screen.findByText("Week 5: start with Smith.")).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Start here" })).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Tutor mode" }));
+    const dialog = await screen.findByRole("dialog", { name: "How this notebook answers" });
+    expect(within(dialog).getByText("Answer in Spanish.")).toBeTruthy();
+    expect(within(dialog).queryByRole("radio")).toBeNull();
+    expect(within(dialog).queryByRole("textbox")).toBeNull();
+    expect(within(dialog).queryByRole("button", { name: "Save" })).toBeNull();
+    // A member cannot edit the description.
+    await userEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    await userEvent.click(screen.getByRole("button", { name: "Notebook options" }));
+    expect(screen.queryByRole("menuitem", { name: "Edit description" })).toBeNull();
+    expect(screen.getByRole("menuitem", { name: "How this notebook answers" })).toBeTruthy();
+  });
+
+  it("no header button when the notebook answers in the standard way without instructions", async () => {
+    mockApi(routes("member", { members_can_add: true }));
+    render(<App />);
+    expect(await screen.findByRole("group", { name: "Questions to start with" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Tutor mode" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Owner's instructions" })).toBeNull();
+  });
+
+  it("the owner sets the mode and instructions, and edits the description", async () => {
+    const calls = mockApi({
+      ...routes("owner", { members_can_add: true }),
+      "PATCH /notebook/api/notebooks/nb-1": (init) => {
+        const body = JSON.parse(String(init?.body));
+        return json({ notebook: notebook(), settings: { members_can_add: true, description: body.description ?? null, answer_mode: body.answer_mode ?? "standard", instructions: body.instructions || null } });
+      },
+    });
+    render(<App />);
+    await userEvent.click(await screen.findByRole("button", { name: "Notebook options" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "How this notebook answers" }));
+    const dialog = await screen.findByRole("dialog", { name: "How this notebook answers" });
+    await userEvent.click(within(dialog).getByRole("radio", { name: /^Tutor/u }));
+    await userEvent.type(within(dialog).getByRole("textbox", { name: "Instructions for answers (optional)" }), "Be brief.");
+    expect(within(dialog).getByText(/9 of 1,000 characters/u)).toBeTruthy();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(calls.find((c) => c.method === "PATCH")?.body).toEqual({ answer_mode: "tutor", instructions: "Be brief." });
+    expect(await screen.findByRole("button", { name: "Tutor mode" })).toBeTruthy();
+
+    await userEvent.click(screen.getByRole("button", { name: "Notebook options" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Edit description" }));
+    const edit = await screen.findByRole("dialog", { name: "Edit description" });
+    await userEvent.type(within(edit).getByRole("textbox", { name: "Description" }), "Start with S1.");
+    await userEvent.click(within(edit).getByRole("button", { name: "Save description" }));
+    expect(await screen.findByText("Start with S1.")).toBeTruthy();
   });
 });

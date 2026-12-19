@@ -9,7 +9,7 @@ export const DEFAULT_LIMITS = {
   sourceChars: 1_500_000,
   jsonBytes: 6 * 1024 * 1024,
   ocrBytes: 4 * 1024 * 1024,
-  retentionDays: 180,
+  retentionDays: 400,
   retentionWarnDays: 30,
   /** Questions: sources up to this many tokens are read whole (the floor; larger models get more). */
   wholeContextTokens: 60_000,
