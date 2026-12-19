@@ -7,6 +7,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { startGatewayProxy } from "../dev/gateway-proxy.mjs";
+import { norm, pct, ratio, sentencesOf, squash, wilson, words } from "./pure.mjs";
+
+export { norm, pct, ratio, sentencesOf, squash, wilson, words };
 
 export const root = fileURLToPath(new URL("../..", import.meta.url));
 
@@ -116,19 +119,6 @@ export async function readSse(response) {
   return { content, citations, done: events.find((e) => e.event === "done")?.data, error: events.find((e) => e.event === "error")?.data };
 }
 
-export const norm = (s) =>
-  String(s)
-    .toLowerCase()
-    .normalize("NFKC")
-    .replace(/[‘’]/gu, "'")
-    .replace(/[“”]/gu, '"')
-    .replace(/[‐‑–—]/gu, "-")
-    .replace(/-\s+/gu, "-")
-    .replace(/\s+/gu, " ");
-export const words = (s) => norm(s).match(/[\p{L}\p{N}]+/gu) ?? [];
-/** Letters and digits only, for matching a key phrase across line breaks, hyphens and punctuation. */
-export const squash = (s) => norm(s).replace(/[^\p{L}\p{N}]+/gu, "");
-
 /** A passage's text from the reader window (cached by source and sequence). */
 export function passageReader(c) {
   const cache = new Map();
@@ -190,29 +180,6 @@ export async function judgeSupport(proxyUrl, model, claim, passage) {
   return ["full", "partial", "none"].includes(v?.support) ? v.support : null;
 }
 
-/**
- * The answer's sentences, each with the chip numbers it carries. A chip at the start of a sentence
- * belongs to the one before; chips and [[nosource]] are removed from the text.
- */
-export function sentencesOf(content) {
-  const out = [];
-  for (const paragraph of content.split(/\n+/u)) {
-    const pieces = paragraph.split(/(?<=[.!?…])\s+(?=\S)/u);
-    for (const piece of pieces) {
-      const lead = /^((?:\s*\[\[cite:\d+\]\])+)/u.exec(piece);
-      if (lead && out.length) {
-        for (const m of lead[1].matchAll(/\[\[cite:(\d+)\]\]/gu)) out.at(-1).markers.push(Number(m[1]));
-      }
-      const rest = lead ? piece.slice(lead[0].length) : piece;
-      const markers = [...rest.matchAll(/\[\[cite:(\d+)\]\]/gu)].map((m) => Number(m[1]));
-      const text = rest.replace(/\[\[cite:\d+\]\]|\[\[nosource\]\]/gu, "").replace(/^[#>*\-\s]+/u, "").trim();
-      if (text.length < 3) continue;
-      out.push({ text, markers });
-    }
-  }
-  return out;
-}
-
 const ANSWER_SYSTEM = `You check an answer written from cited passages. For each numbered sentence decide:
 - "factual": true if it states something about the sources' content (not a greeting, heading, transition, or a statement that the sources do not say something).
 - "own": true if the passages cited by that sentence (its markers) state or directly imply it. False when it cites none.
@@ -231,10 +198,6 @@ export async function judgeAnswer(proxyUrl, model, sentences, passages) {
     return row ? { factual: row.factual === true, own: row.own === true, any: row.any === true } : null;
   });
 }
-
-/** Sums over a list with a getter; a ratio, or null when the denominator is 0. */
-export const ratio = (num, den) => (den ? num / den : null);
-export const pct = (r) => (r === null || r === undefined ? "n/a" : `${(r * 100).toFixed(1)}%`);
 
 /**
  * Citation precision in the ALCE sense, where the run kept which sentence each chip belongs to: a

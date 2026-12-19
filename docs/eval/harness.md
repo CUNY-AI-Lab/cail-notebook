@@ -45,3 +45,28 @@ node scripts/eval/rejudge.mjs --in <run.json>   # judge a finished run's citatio
 
 The judge is `glm-5.3`, called through the proxy at temperature 0 in JSON mode. Agreement with a second
 reader is recorded with each run's results.
+
+## A person's check of the judge (`scripts/eval/agreement-page.mjs`)
+
+BUILD-PLAN-5 phase 0A. A local page that asks a person to grade what the judge graded, without
+showing the judge's verdict until the last item is done.
+
+```sh
+node scripts/eval/agreement-page.mjs --in <run.json> [--in-b <run.json>] --out <human.json> --seed 5
+node scripts/eval/agreement-page.mjs --out <human.json> --report
+```
+
+- **Part A, 50 graded citations** from the `--in` runs: every citation the judge graded `none`, then
+  `partial` and `full` in equal numbers up to 50. Keyed citations were never judged and are left out.
+- **Part B, 30 sentences**: factual sentences that cite at least one passage, 15 the judge found
+  supported by their own citations and 15 it did not, each shown with the passages it cites. Runs
+  given with `--in-b` are read for part B only (a run with high recall has few unsupported sentences).
+- Keys: `1` full, `2` partial, `3` none (part B: `1` supported, `3` not); `u` undoes. Each answer is
+  written to `--out` at once, and reopening resumes.
+- The end screen and `--report` give, for each part, agreement, Cohen's kappa and the confusion
+  table; for part A also agreement on "supports at all" (full or partial against none).
+- **Gate:** "supports at all" at least 90% on part A, and agreement at least 90% on part B. If either
+  fails, revise that judge prompt, rejudge the stored answers (`rejudge.mjs`), and re-score only the
+  items whose verdict changed.
+- `--in` and `--out` quote the sources, so they stay outside the repository. Only the aggregate is
+  copied into `docs/eval/`.
