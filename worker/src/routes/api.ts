@@ -14,7 +14,7 @@ import { EMBED_BATCH, embed } from "../gateway/embeddings";
 import { cleanTitle, json, readJson, viaStore, type JsonObject } from "../http";
 import type { Caller } from "../identity";
 import { isId } from "../ids";
-import { accessibleNotebook, addShares, contacts, createNotebook, deleteNotebookRow, hasShares, leaveNotebook, listNotebooks, listSharedNotebooks, listSharedWith, rememberContacts, releaseUpload, removeShare, renameNotebook, setNotebookSettings, sharedWithClasses, INVITE_TOKEN, newInviteToken, personShare, putInvitation, redeemInvitation, setDelivery, tokenHash, reserveUpload, setCounts, setOwnerIdentity, sharersWithMe, touchNotebook } from "../index-db";
+import { accessibleNotebook, addShares, contacts, createNotebook, deleteNotebookRow, hasShares, leaveNotebook, listNotebooks, listSharedNotebooks, listSharedWith, rememberContacts, releaseUpload, forgetShareAuthor, recordShareAuthor, removeShare, renameNotebook, setNotebookSettings, sharedWithClasses, INVITE_TOKEN, newInviteToken, personShare, putInvitation, redeemInvitation, setDelivery, tokenHash, reserveUpload, setCounts, setOwnerIdentity, sharersWithMe, touchNotebook } from "../index-db";
 import { handlesFor, INVITE_DAYS, sendInvitation, SHARE_LIMITS, sharingAvailable, sharingProfile, splitEmails, taughtClasses } from "../sharing";
 import { limits as limitsOf, type Limits, DAY_MS, wholeContextLimit } from "../limits";
 import { logChatTurn, logger } from "../logging";
@@ -65,6 +65,17 @@ async function owned(c: Ctx, options: { ownerOnly?: boolean } = {}) {
 }
 
 type Access = Awaited<ReturnType<typeof owned>>;
+
+/**
+ * For a member: records which shares give them access, so removing a share can remove their private
+ * items. Called when they open the notebook and when they save something.
+ */
+async function recordMember(c: Ctx, access: Access): Promise<void> {
+  if (access.role !== "member") return;
+  const caller = c.get("caller").subject;
+  const profile = (await hasShares(c.env.DB, access.notebook.id)) ? await sharingProfile(c.env, caller) : null;
+  await recordShareAuthor(c.env.DB, access.notebook.id, caller, access.viewer.author, profile);
+}
 
 /**
  * Members may change or delete only what they added; the owner may change anything. Something that
@@ -193,9 +204,23 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
   });
 
   api.get("/notebooks/:id", async (c) => {
-    const { notebook, stub, viewer, settings } = await owned(c);
-    const [sources, threads] = await Promise.all([stub.listSources(viewer), stub.listThreads(viewer)]);
+    const access = await owned(c);
+    const { notebook, stub, viewer, settings } = access;
+    const [sources, threads] = await Promise.all([stub.listSources(viewer), stub.listThreads(viewer), recordMember(c, access)]);
     return json({ notebook, sources, threads, settings });
+  });
+
+  /** The owner sees how many private notes and study aids members have made (never what they say). */
+  api.get("/notebooks/:id/member-items", async (c) => {
+    const { stub } = await owned(c, { ownerOnly: true });
+    return json({ private: await stub.memberPrivateItems() });
+  });
+
+  /** The owner deletes members' private notes and study aids, for example to free their limits. */
+  api.delete("/notebooks/:id/member-items", async (c) => {
+    const { stub } = await owned(c, { ownerOnly: true });
+    const deleted = await stub.deleteMemberPrivateItems();
+    return json({ deleted });
   });
 
   /** The owner renames the notebook or changes its settings; each field is optional. */
@@ -362,8 +387,13 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
 
   /** Stops sharing with one person, class or older link member. */
   api.delete("/notebooks/:id/shares/:sid", async (c) => {
-    const { notebook } = await owned(c, { ownerOnly: true });
-    if (!(await removeShare(c.env.DB, notebook.id, sourceId(c, "sid")))) throw notFound();
+    const { notebook, stub } = await owned(c, { ownerOnly: true });
+    const { removed, orphaned } = await removeShare(c.env.DB, notebook.id, sourceId(c, "sid"));
+    if (!removed) throw notFound();
+    // Members whose only recorded access was this share: their private items and conversations go.
+    // A member with no record (shared before this was kept, and not back since) keeps theirs until
+    // the owner clears members' private items.
+    for (const author of orphaned) await stub.deleteAuthored(author);
     return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
   });
 
@@ -380,6 +410,7 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
     await leaveNotebook(c.env.DB, notebook.id, caller, profile);
     // Their private notes, private study aids and conversations go with them.
     await stub.deleteAuthored(viewer.author);
+    await forgetShareAuthor(c.env.DB, notebook.id, viewer.author);
     return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
   });
 
@@ -660,8 +691,10 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
   });
 
   api.post("/notebooks/:id/notes", async (c) => {
-    const { stub, viewer } = await owned(c);
+    const access = await owned(c);
+    const { stub, viewer } = access;
     const note = await viaStore(stub.saveNote(noteBody(await readJson(c.req.raw, 256 * 1024)), viewer));
+    await recordMember(c, access);
     return json({ note }, 201);
   });
 
@@ -717,6 +750,7 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
     });
     const { dropped: _dropped, ...artifact } = made;
     const saved = await viaStore(stub.addArtifact(artifact, access.viewer));
+    await recordMember(c, access);
     await touchNotebook(c.env.DB, subject, notebook.id, l.retentionDays);
     return json({ artifact: saved }, 201);
   });

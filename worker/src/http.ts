@@ -55,8 +55,12 @@ const STORE_ERRORS: Record<string, [number, string, string]> = {
   source_too_long: [413, "source_too_long", "This source is longer than the 1.5 million characters one source can hold. Split it into parts."],
   too_many_sources: [409, "limit_reached", "A notebook can hold 50 sources. Remove one to add another."],
   too_many_passages: [409, "limit_reached", "This notebook is full (about a million words). Remove a source or start a new notebook."],
-  too_many_notes: [409, "limit_reached", "A notebook can hold 500 notes."],
-  too_many_artifacts: [409, "limit_reached", "A notebook can hold 200 saved outputs. Delete some to make more."],
+  too_many_notes: [409, "limit_reached", "You can keep 500 notes in a notebook. Delete some to add more."],
+  too_many_artifacts: [409, "limit_reached", "You can keep 200 study aids in a notebook. Delete some to make more."],
+  member_notes_limit: [409, "limit_reached", "You can keep 100 notes of your own in a notebook shared with you. Delete some of yours to add more."],
+  member_artifacts_limit: [409, "limit_reached", "You can keep 40 study aids of your own in a notebook shared with you. Delete some of yours to make more."],
+  members_notes_full: [409, "limit_reached", "People with access to this notebook have made as many notes as it holds. Ask its owner to clear some."],
+  members_artifacts_full: [409, "limit_reached", "People with access to this notebook have made as many study aids as it holds. Ask its owner to clear some."],
   vector_invalid: [502, "invalid_model_response", "The embedding service returned a response this tool could not read. Try again."],
 };
 

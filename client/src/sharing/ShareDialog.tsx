@@ -4,7 +4,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEven
 import type { NotebookSettings, ShareableClass, SharedWith, ShareSuggestion } from "../../../shared/types";
 import { messageOf } from "../api/client";
 import { endpoints } from "../api/endpoints";
-import { Modal } from "../components/Modal";
+import { ConfirmDialog, Modal } from "../components/Modal";
 import { plural } from "../lib/format";
 import { useFlipList } from "../lib/useFlipList";
 
@@ -54,6 +54,29 @@ export function ShareDialog({
   const suggestionsId = useId();
   const canAddId = useId();
   const [savingSettings, setSavingSettings] = useState(false);
+  // Private notes and study aids members made: the owner sees only how many, and can delete them.
+  const [hidden, setHidden] = useState<{ notes: number; artifacts: number } | null>(null);
+  const [confirmClear, setConfirmClear] = useState(false);
+  const countHidden = useCallback(async () => {
+    try {
+      setHidden((await endpoints.memberItems(notebookId)).private);
+    } catch {
+      setHidden(null);
+    }
+  }, [notebookId]);
+  const clearHidden = async () => {
+    setError(null);
+    setStatus(null);
+    try {
+      await endpoints.clearMemberItems(notebookId);
+      setHidden({ notes: 0, artifacts: 0 });
+      setStatus("Deleted the private notes and study aids people made here.");
+    } catch (e) {
+      setError(messageOf(e));
+    } finally {
+      setConfirmClear(false);
+    }
+  };
 
   const setMembersCanAdd = async (on: boolean) => {
     if (!settings) return;
@@ -94,7 +117,8 @@ export function ShareDialog({
 
   useEffect(() => {
     void load();
-  }, [load]);
+    void countHidden();
+  }, [load, countHidden]);
 
   // Suggestions matching the word being typed (after the last comma or space), minus ones already picked.
   const typing = emails.split(/[\s,;]+/u).at(-1)?.toLowerCase() ?? "";
@@ -179,6 +203,8 @@ export function ShareDialog({
     try {
       await endpoints.unshare(notebookId, entry.id);
       show((sharedWith ?? []).filter((s) => s.id !== entry.id));
+      // What the person made privately goes with them; the count follows.
+      void countHidden();
     } catch (e) {
       setError(messageOf(e));
     }
@@ -303,12 +329,35 @@ export function ShareDialog({
         </div>
       ) : null}
 
+      {hidden && hidden.notes + hidden.artifacts > 0 ? (
+        <div className="share-setting">
+          <p className="help">
+            People you share with have made {[hidden.notes ? plural(hidden.notes, "private note") : "", hidden.artifacts ? plural(hidden.artifacts, "private study aid") : ""].filter(Boolean).join(" and ")} here. Only
+            their authors can read them, and they count toward this notebook's limits.
+          </p>
+          <div>
+            <button type="button" className="button secondary small" onClick={() => setConfirmClear(true)}>
+              Delete their private items
+            </button>
+          </div>
+        </div>
+      ) : null}
+      {confirmClear ? (
+        <ConfirmDialog
+          title="Delete private items?"
+          message="This deletes every note and study aid that people you share with have kept private here. What they showed to everyone stays. You will not see them first, and this cannot be undone."
+          confirmLabel="Delete private items"
+          onConfirm={clearHidden}
+          onClose={() => setConfirmClear(false)}
+        />
+      ) : null}
+
       <p className="help share-rules">
         People you share with can read the sources, ask questions and make notes and study aids
         {settings?.members_can_add === false ? "" : ", and add sources"}. Each person ticks their own sources. Notes and study aids
         they make are visible only to them unless they choose to show them to everyone; yours are shown to everyone unless you make
         them private. They can change only what they added. Their conversations stay private to them, and their questions use their
-        own CAIL allowance. Only you can rename, delete or share this notebook.
+        own CAIL allowance. Removing someone deletes what they kept private. Only you can rename, delete or share this notebook.
       </p>
     </Modal>
   );

@@ -51,6 +51,8 @@ export const endpoints = {
   share: (id: string, body: { emails?: string; refs?: string[]; classIds?: string[] }) =>
     api.post<{ added: number; invalid: string[]; yourself: number; full: number; emailed: { sent: number; failed: number; rate_limited: number }; shared_with: SharedWith[] }>(`${nb(id)}/shares`, body),
   unshare: (id: string, sid: string) => api.del(`${nb(id)}/shares/${sid}`),
+  memberItems: (id: string) => api.get<{ private: { notes: number; artifacts: number } }>(`${nb(id)}/member-items`),
+  clearMemberItems: (id: string) => api.del(`${nb(id)}/member-items`),
   resend: (id: string, sid: string) => api.post<{ shared_with: SharedWith[] }>(`${nb(id)}/shares/${sid}/resend`, {}),
   redeemInvite: (token: string) => api.post<{ notebook: NotebookSummary }>("/invites/redeem", { token }),
   leaveNotebook: (id: string) => api.del(`${nb(id)}/membership`),

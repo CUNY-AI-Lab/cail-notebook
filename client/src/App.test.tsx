@@ -610,6 +610,29 @@ describe("sharing", () => {
     });
   });
 
+  it("the owner sees how many private items members made and deletes them after confirming", async () => {
+    history.replaceState(null, "", "/notebook/n/nb-1");
+    const calls = mockApi({
+      ...base,
+      ...notebookRoutes,
+      "GET /notebook/api/notebooks/nb-1": view({ member_count: 2 }),
+      "GET /notebook/api/notebooks/nb-1/sharing": () => json({ shared_with: [], available: true }),
+      "GET /notebook/api/sharing/options": () => json({ available: true, suggestions: [], classes: [] }),
+      "GET /notebook/api/notebooks/nb-1/member-items": () => json({ private: { notes: 3, artifacts: 1 } }),
+      "DELETE /notebook/api/notebooks/nb-1/member-items": () => json({ deleted: { notes: 3, artifacts: 1 } }),
+    });
+    render(<App />);
+    await userEvent.click(await screen.findByRole("button", { name: /^Share/u }));
+    const dialog = await screen.findByRole("dialog", { name: /Share/u });
+    expect(await within(dialog).findByText(/3 private notes and 1 private study aid/u)).toBeTruthy();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Delete their private items" }));
+    expect(calls.some((c) => c.method === "DELETE")).toBe(false);
+    await userEvent.click(await screen.findByRole("button", { name: "Delete private items" }));
+    await waitFor(() => expect(calls.some((c) => c.method === "DELETE" && c.url.endsWith("/member-items"))).toBe(true));
+    expect(await screen.findByText("Deleted the private notes and study aids people made here.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Delete their private items" })).toBeNull();
+  });
+
   it("an emailed invitation is used, its code leaves the address bar, and the notebook opens", async () => {
     history.replaceState(null, "", `/notebook/join?code=${"c".repeat(43)}`);
     const calls = mockApi({

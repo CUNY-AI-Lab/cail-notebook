@@ -1,11 +1,14 @@
 // Sharing a notebook by CUNY email and by class, through a stand-in for Admission's
 // AdmissionSharing entrypoint: who can see what, and who can do what.
+import { runInDurableObject } from "cloudflare:test";
 import { env as testEnv } from "cloudflare:workers";
 import { canonicalTestSubject, TEST_SUBJECTS } from "@cuny-ai-lab/cail-identity/testing";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Env } from "../worker/src/env";
 import { SHARE_LIMITS, type AdmissionSharing, type TaughtClass } from "../worker/src/sharing";
 import { ALICE, BOB, addSource, api, call, createNotebook, json, makeEnv } from "./helpers";
+import { notebookStub, subjectHash } from "../worker/src/store/address";
+import { ITEM_LIMITS } from "../worker/src/store/NotebookStore";
 
 const CAROL = TEST_SUBJECTS.carol;
 const DAVE = canonicalTestSubject("dave");
@@ -492,6 +495,115 @@ describe("who sees notes and study aids", () => {
     const counts = await notebookStub(env, ALICE, id).rowCounts();
     expect(counts.threads).toBe(0);
     void thread;
+  });
+});
+
+describe("members' private items cannot crowd out the notebook", () => {
+  const made: Array<{ env: Env; id: string }> = [];
+  afterEach(async () => {
+    for (const { env, id } of made.splice(0)) await call(api(`/notebooks/${id}`), { method: "DELETE", env });
+  });
+  const study = (body: any) => {
+    const cited = /<passage id="(S\d+\.\d+)"/u.exec(body.messages.map((m: any) => String(m.content)).join("\n"))?.[1] ?? "S1.1";
+    return JSON.stringify({ title: "Summary", overview: "Letters.", sections: [{ heading: "Strike", points: [{ text: "Workers struck.", citations: [cited] }] }] });
+  };
+  async function notebook() {
+    const env = await makeEnv({ ADMISSION_SHARING: admission(PEOPLE, TAUGHT) } as Partial<Env>, {
+      chat: async (body) => (body.response_format && String(body.messages[0]?.content).startsWith("You describe one source") ? { content: JSON.stringify({ summary: "Letters.", topics: ["strike"] }) } : body.response_format ? { content: study(body) } : { content: "ok [S1.1]" }),
+    });
+    const id = await createNotebook(env, ALICE, "Class notebook");
+    made.push({ env, id });
+    await addSource(env, id, "Letters from 1910 about the strike. ".repeat(20), { title: "Letters" });
+    await share(env, id, { emails: ["bob@hunter.cuny.edu"], classIds: ["class-hist210"] });
+    const note = (as: string, text = "a note") => call(api(`/notebooks/${id}/notes`), { method: "POST", as, env, body: { body: text } });
+    const aid = (as: string) => call(api(`/notebooks/${id}/artifacts`), { method: "POST", as, env, body: { kind: "summary" } });
+    const count = async (as = ALICE) => call(api(`/notebooks/${id}/member-items`), { as, env });
+    // Fills the store directly: `rows` notes or study aids by `author` (null: the owner's).
+    const fill = (table: "notes" | "artifacts", author: string | null, rows: number) =>
+      runInDurableObject(notebookStub(env, ALICE, id), (_instance, state) => {
+        for (let i = 0; i < rows; i++) {
+          if (table === "notes") state.storage.sql.exec("INSERT INTO notes (id, title, body, updated_at, author, shared) VALUES (?, 't', 'b', 0, ?, 0)", crypto.randomUUID(), author);
+          else state.storage.sql.exec("INSERT INTO artifacts (id, kind, title, body, model, created_at, author, shared) VALUES (?, 'faq', 't', '{}', null, 0, ?, 0)", crypto.randomUUID(), author);
+        }
+      });
+    return { env, id, note, aid, count, fill };
+  }
+
+  it("each member has their own limit; when one reaches it, everyone else still saves", async () => {
+    const { note, aid, fill } = await notebook();
+    const bob = await subjectHash(BOB);
+    await fill("notes", bob, ITEM_LIMITS.note.member);
+    const full = await note(BOB);
+    expect(full.status).toBe(409);
+    expect((await json(full)).error.message).toContain("of your own");
+    expect((await note(CAROL)).status).toBe(201);
+    expect((await note(ALICE)).status).toBe(201);
+
+    await fill("artifacts", bob, ITEM_LIMITS.artifact.member);
+    expect((await aid(BOB)).status).toBe(409);
+    expect((await aid(CAROL)).status).toBe(201);
+    expect((await aid(ALICE)).status).toBe(201);
+  });
+
+  it("members together have a ceiling, and the owner is never blocked by it", async () => {
+    const { note, aid, fill } = await notebook();
+    await fill("notes", "someone-else", ITEM_LIMITS.note.total - ITEM_LIMITS.note.owner);
+    const full = await note(CAROL);
+    expect(full.status).toBe(409);
+    expect((await json(full)).error.message).toContain("Ask its owner");
+    expect((await note(ALICE)).status).toBe(201);
+    await fill("artifacts", "someone-else", ITEM_LIMITS.artifact.total - ITEM_LIMITS.artifact.owner);
+    expect((await aid(CAROL)).status).toBe(409);
+    expect((await aid(ALICE)).status).toBe(201);
+    // The owner's own allowance stays theirs.
+    await fill("notes", null, ITEM_LIMITS.note.owner);
+    expect((await note(ALICE)).status).toBe(409);
+  });
+
+  it("the owner sees how many private items members made, never their content, and can delete them", async () => {
+    const { env, id, note, aid, count } = await notebook();
+    const shown = (await json(await note(BOB, "Bob shows this"))).note;
+    await call(api(`/notebooks/${id}/notes/${shown.id}`), { method: "PATCH", as: BOB, env, body: { shared: true } });
+    await note(BOB, "Bob's secret");
+    await note(CAROL, "Carol's secret");
+    await aid(BOB);
+    const res = await count();
+    const text = await res.text();
+    expect(JSON.parse(text)).toEqual({ private: { notes: 2, artifacts: 1 } });
+    expect(text).not.toContain("secret");
+    expect((await count(BOB)).status).toBe(403);
+    expect((await call(api(`/notebooks/${id}/member-items`), { method: "DELETE", as: BOB, env })).status).toBe(403);
+    const cleared = await call(api(`/notebooks/${id}/member-items`), { method: "DELETE", env });
+    expect((await json(cleared)).deleted).toEqual({ notes: 2, artifacts: 1 });
+    expect((await json(await count())).private).toEqual({ notes: 0, artifacts: 0 });
+    const bobs = (await json(await call(api(`/notebooks/${id}/notes`), { as: BOB, env }))).notes;
+    expect(bobs.map((n: any) => n.body)).toEqual(["Bob shows this"]);
+  });
+
+  it("removing a member removes their private items, unless another share still gives them access", async () => {
+    const { env, id, note, count } = await notebook();
+    await share(env, id, { emails: ["carol@bmcc.cuny.edu"] });
+    await note(BOB, "Bob's");
+    await note(CAROL, "Carol's");
+    const shares = (await json(await call(api(`/notebooks/${id}/sharing`), { env }))).shared_with as Array<{ id: string; label: string }>;
+    const byLabel = (label: string) => shares.find((s) => s.label.includes(label))!.id;
+    expect((await call(api(`/notebooks/${id}/shares/${byLabel("bob@")}`), { method: "DELETE", env })).status).toBe(204);
+    expect((await json(await count())).private.notes).toBe(1);
+    // Carol has the notebook by email and through the class: removing one keeps her note.
+    await call(api(`/notebooks/${id}/shares/${byLabel("carol@")}`), { method: "DELETE", env });
+    expect((await json(await count())).private.notes).toBe(1);
+    await call(api(`/notebooks/${id}/shares/${byLabel("HIST 210")}`), { method: "DELETE", env });
+    expect((await json(await count())).private.notes).toBe(0);
+  });
+
+  it("a member with no recorded share (from before this release) keeps their items until the owner clears them", async () => {
+    const { env, id, count, fill } = await notebook();
+    await fill("notes", await subjectHash(BOB), 1);
+    const shares = (await json(await call(api(`/notebooks/${id}/sharing`), { env }))).shared_with as Array<{ id: string; label: string }>;
+    await call(api(`/notebooks/${id}/shares/${shares.find((s) => s.label.startsWith("bob@"))!.id}`), { method: "DELETE", env });
+    expect((await json(await count())).private.notes).toBe(1);
+    await call(api(`/notebooks/${id}/member-items`), { method: "DELETE", env });
+    expect((await json(await count())).private.notes).toBe(0);
   });
 });
 

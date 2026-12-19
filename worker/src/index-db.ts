@@ -140,6 +140,7 @@ export async function deleteNotebookRow(db: D1Database, subject: string, id: str
     db.prepare(`DELETE FROM notebook_invites WHERE notebook_id = ?1 AND ${mine}`).bind(id, subject),
     db.prepare(`DELETE FROM notebook_shares WHERE notebook_id = ?1 AND ${mine}`).bind(id, subject),
     db.prepare(`DELETE FROM share_invites WHERE notebook_id = ?1 AND ${mine}`).bind(id, subject),
+    db.prepare(`DELETE FROM share_authors WHERE notebook_id = ?1 AND ${mine}`).bind(id, subject),
     db.prepare("DELETE FROM upload_reservations WHERE notebook_id = ? AND owner_subject = ?").bind(id, subject),
     db.prepare("DELETE FROM notebooks WHERE id = ? AND owner_subject = ?").bind(id, subject),
   ]);
@@ -321,15 +322,49 @@ export async function redeemInvitation(
   return { ok: true, notebookId: taken.notebook_id };
 }
 
-export async function removeShare(db: D1Database, notebookId: string, shareId: string): Promise<boolean> {
+/**
+ * Records which shares give a member their access, against their author key, so removing a share can
+ * remove what they made. Every share that matches them now is recorded (a person, a class, or the
+ * member row of an invitation or older link).
+ */
+export async function recordShareAuthor(db: D1Database, notebookId: string, subject: string, author: string, profile: SharingProfile | null): Promise<void> {
+  await db
+    .prepare(
+      `INSERT OR IGNORE INTO share_authors (notebook_id, share_id, author)
+       SELECT ?1, id, ?3 FROM notebook_shares WHERE notebook_id = ?1
+         AND ((kind = 'person' AND target IN (SELECT value FROM json_each(?4))) OR (kind = 'class' AND target IN (SELECT value FROM json_each(?5))))
+       UNION SELECT ?1, COALESCE(share_id, id), ?3 FROM notebook_members WHERE notebook_id = ?1 AND member_subject = ?2`,
+    )
+    .bind(notebookId, subject, author, ...profileArgs(profile))
+    .run();
+}
+
+/**
+ * Stops sharing with one person, class or older link member. Returns whether it existed, and the
+ * author keys of members whose only recorded access was this share: their private items can go.
+ */
+export async function removeShare(db: D1Database, notebookId: string, shareId: string): Promise<{ removed: boolean; orphaned: string[] }> {
+  const linked = await db.prepare("SELECT author FROM share_authors WHERE notebook_id = ? AND share_id = ?").bind(notebookId, shareId).all<{ author: string }>();
   const [share] = await db.batch([
     db.prepare("DELETE FROM notebook_shares WHERE id = ? AND notebook_id = ?").bind(shareId, notebookId),
     db.prepare("DELETE FROM share_invites WHERE share_id = ? AND notebook_id = ?").bind(shareId, notebookId),
     db.prepare("DELETE FROM notebook_members WHERE share_id = ? AND notebook_id = ?").bind(shareId, notebookId),
   ]);
-  if (share!.meta.changes === 1) return true;
-  const member = await db.prepare("DELETE FROM notebook_members WHERE id = ? AND notebook_id = ?").bind(shareId, notebookId).run();
-  return member.meta.changes === 1;
+  let removed = share!.meta.changes === 1;
+  if (!removed) removed = (await db.prepare("DELETE FROM notebook_members WHERE id = ? AND notebook_id = ?").bind(shareId, notebookId).run()).meta.changes === 1;
+  if (!removed) return { removed, orphaned: [] };
+  await db.prepare("DELETE FROM share_authors WHERE notebook_id = ? AND share_id = ?").bind(notebookId, shareId).run();
+  const orphaned: string[] = [];
+  for (const { author } of linked.results) {
+    const other = await db.prepare("SELECT 1 FROM share_authors WHERE notebook_id = ? AND author = ? LIMIT 1").bind(notebookId, author).first();
+    if (!other) orphaned.push(author);
+  }
+  return { removed, orphaned };
+}
+
+/** Forgets a member's recorded shares (when they leave). */
+export async function forgetShareAuthor(db: D1Database, notebookId: string, author: string): Promise<void> {
+  await db.prepare("DELETE FROM share_authors WHERE notebook_id = ? AND author = ?").bind(notebookId, author).run();
 }
 
 /** A person leaves a notebook shared with them: their link membership and every share to one of their handles. */

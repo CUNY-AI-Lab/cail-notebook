@@ -84,8 +84,12 @@ address or the person's identity.
   A member's notes and study aids are private to them until they show them to everyone (store
   schema v4, `shared`); the owner's are shown to everyone until made private, and the owner may
   delete what a member has shown. Conversations stay private to the person who started them.
-  Leaving deletes the member's private notes, study aids and conversations; when the owner removes
-  someone, what they made stays stored, visible to nobody, until the notebook is deleted. Renaming,
+  Limits are per person: the owner keeps 500 notes and 200 study aids, each member 100 and 40, and
+  members together at most 1,500 and 400 (`ITEM_LIMITS` in the store). The Share dialog shows the
+  owner how many private items members have made (never their content) and can delete them.
+  Leaving deletes the member's private notes, study aids and conversations; so does the owner
+  removing the share that gave them access (`share_authors` in `0005`, recorded when a member opens
+  the notebook or saves something), unless another share still covers them. Renaming,
   deleting and sharing are the owner's. Their uploads count against the owner's storage; their
   questions spend their own Gateway allowance. Up to 100 people and 10 classes per notebook. The
   hand-made links of `0003_sharing.sql` are gone; people who joined by one keep their access.

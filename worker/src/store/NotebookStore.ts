@@ -91,6 +91,12 @@ export interface ThreadViewer {
 export type AuthoredKind = "source" | "note" | "artifact";
 const AUTHORED_TABLES: Record<AuthoredKind, string> = { source: "sources", note: "notes", artifact: "artifacts" };
 
+/** Notes and study aids each person may keep: the owner, each member, and the notebook in all. */
+export const ITEM_LIMITS = {
+  note: { owner: 500, member: 100, total: 2_000 },
+  artifact: { owner: 200, member: 40, total: 600 },
+} as const;
+
 const PASSAGE_ID = /^S(\d{1,4})\.(\d{1,6})$/u;
 
 /**
@@ -695,7 +701,7 @@ export class NotebookStore extends DurableObject {
       if (written === 0) throw new StoreError("note_not_found");
       return this.noteRow(this.sql.exec("SELECT * FROM notes WHERE id = ?", note.id).one(), viewer);
     }
-    if (Number(this.sql.exec("SELECT COUNT(*) AS c FROM notes").one().c) >= 500) throw new StoreError("too_many_notes");
+    this.checkItemLimit("note", viewer);
     const id = crypto.randomUUID();
     this.sql.exec("INSERT INTO notes (id, title, body, updated_at, author, shared) VALUES (?, ?, ?, ?, ?, ?)", id, note.title, note.body, updatedAt, authorFor(viewer), viewer.owner ? 1 : 0);
     return this.noteRow(this.sql.exec("SELECT * FROM notes WHERE id = ?", id).one(), viewer);
@@ -706,6 +712,41 @@ export class NotebookStore extends DurableObject {
   }
 
   // ---- Notes and study aids: who may see and change them ----
+
+  /**
+   * Limits are per person, so one member cannot fill the notebook for everyone: the owner keeps their
+   * own allowance whatever members make, each member has a smaller one, and members together have a
+   * ceiling (the notebook's total less the owner's share), which keeps storage bounded.
+   */
+  private checkItemLimit(kind: "note" | "artifact", viewer: ThreadViewer): void {
+    const table = AUTHORED_TABLES[kind];
+    const limit = ITEM_LIMITS[kind];
+    const count = (where: string, ...args: SqlStorageValue[]) => Number(this.sql.exec(`SELECT COUNT(*) AS c FROM ${table} WHERE ${where}`, ...args).one().c);
+    if (viewer.owner) {
+      if (count("author IS NULL") >= limit.owner) throw new StoreError(kind === "note" ? "too_many_notes" : "too_many_artifacts");
+      return;
+    }
+    if (count("author = ?", viewer.author) >= limit.member) throw new StoreError(kind === "note" ? "member_notes_limit" : "member_artifacts_limit");
+    if (count("author IS NOT NULL") >= limit.total - limit.owner) throw new StoreError(kind === "note" ? "members_notes_full" : "members_artifacts_full");
+  }
+
+  /** How many private notes and study aids members have made: the owner sees the count, never the content. */
+  async memberPrivateItems(): Promise<{ notes: number; artifacts: number }> {
+    const count = (table: string) => Number(this.sql.exec(`SELECT COUNT(*) AS c FROM ${table} WHERE author IS NOT NULL AND shared = 0`).one().c);
+    return { notes: count("notes"), artifacts: count("artifacts") };
+  }
+
+  /** The owner clears members' private notes and study aids (what members showed to everyone stays). */
+  async deleteMemberPrivateItems(): Promise<{ notes: number; artifacts: number }> {
+    let counts = { notes: 0, artifacts: 0 };
+    this.ctx.storage.transactionSync(() => {
+      counts = {
+        notes: this.sql.exec("DELETE FROM notes WHERE author IS NOT NULL AND shared = 0").rowsWritten,
+        artifacts: this.sql.exec("DELETE FROM artifacts WHERE author IS NOT NULL AND shared = 0").rowsWritten,
+      };
+    });
+    return counts;
+  }
 
   /** How a note or study aid stands for this viewer; undefined when it does not exist or is hidden from them. */
   async itemAccess(kind: "note" | "artifact", id: string, viewer: ThreadViewer): Promise<{ mine: boolean; shared: boolean } | undefined> {
@@ -773,7 +814,7 @@ export class NotebookStore extends DurableObject {
   /** Saves a study aid as the viewer's: shown to everyone when the owner made it, private when a member did. */
   async addArtifact(artifact: Omit<Artifact, "id" | "created_at" | "mine" | "shared">, viewer: ThreadViewer): Promise<Artifact> {
     const id = crypto.randomUUID();
-    if (Number(this.sql.exec("SELECT COUNT(*) AS c FROM artifacts").one().c) >= 200) throw new StoreError("too_many_artifacts");
+    this.checkItemLimit("artifact", viewer);
     this.sql.exec(
       "INSERT INTO artifacts (id, kind, title, body, model, created_at, author, shared) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
       id, artifact.kind, artifact.title, JSON.stringify({ body: artifact.body, citations: artifact.citations, mode: artifact.mode }), artifact.model, Date.now(), authorFor(viewer), viewer.owner ? 1 : 0,
