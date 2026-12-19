@@ -71,7 +71,7 @@ test("with reduced motion nothing animates: no Web Animations and no CSS animati
   expect(await record()).toEqual([]);
 });
 
-test("on a phone the top bar fits at 390 px: nothing cut short, and the model choice folds under it @phone", async ({ page }) => {
+test("on a phone the top bar fits at 390 px: nothing cut short, and the model folds under it @phone", async ({ page }) => {
   await page.goto("/notebook/");
   await expect(page.getByRole("heading", { level: 1, name: "Your notebooks" })).toBeVisible();
   await expect(page.locator(".quota-chip")).toContainText(/left$/u);
@@ -89,8 +89,9 @@ test("on a phone the top bar fits at 390 px: nothing cut short, and the model ch
   const toggle = page.getByRole("button", { name: "Model" });
   await toggle.click();
   await expect(toggle).toHaveAttribute("aria-expanded", "true");
-  const picker = page.getByRole("combobox", { name: "Model" });
-  await expect(picker).toBeVisible();
+  // One verified model (the scripted dev-model): the fold names it instead of offering a choice.
+  const picker = page.locator(".header-more .model-name");
+  await expect(picker).toHaveText("Local scripted model");
   const fits = await picker.evaluate((el: any) => el.getBoundingClientRect().right <= el.ownerDocument.documentElement.clientWidth);
   expect(fits).toBe(true);
 });
