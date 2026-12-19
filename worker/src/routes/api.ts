@@ -170,6 +170,30 @@ async function refreshCounts(c: Ctx, subject: string, id: string, stub: ReturnTy
   await setCounts(c.env.DB, subject, id, await stub.stats());
 }
 
+/**
+ * Frees study-aid evidence across the owner's notebooks until `need` more bytes fit their limit:
+ * members' focused rows everywhere first, then shared rows. Evidence is a cache and counts toward
+ * storage, but never keeps an original out; only originals beyond the limit do. Returns whether
+ * the bytes fit now.
+ */
+async function makeRoom(c: Ctx, subject: string, need: number, limit: number): Promise<boolean> {
+  let short = (await usedBytes(c.env.DB, subject, Date.now())) + need - limit;
+  if (short <= 0) return true;
+  const notebooks = await listNotebooks(c.env.DB, subject);
+  for (const membersOnly of [true, false]) {
+    for (const nb of notebooks) {
+      if (short <= 0) return true;
+      const stub = notebookStub(c.env, subject, nb.id);
+      const freed = await viaStore(stub.trimEvidence(short, membersOnly));
+      if (freed > 0) {
+        await refreshCounts(c, subject, nb.id, stub);
+        short -= freed;
+      }
+    }
+  }
+  return short <= 0;
+}
+
 function sourceId(c: Ctx, name = "sid"): string {
   const id = c.req.param(name);
   if (!isId(id)) throw notFound();
@@ -356,7 +380,7 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
     // A copy counts its text and vectors against the copier's storage once each source is copied;
     // the text alone must already fit what is left.
     const text = sources.reduce((sum, s) => sum + s.char_count, 0);
-    if ((await usedBytes(c.env.DB, caller, Date.now())) + text > l.storedBytes) throw new AppError("limit_reached", "There is not enough room left in your 500 MB for a copy of these sources.", 409);
+    if (!(await makeRoom(c, caller, text, l.storedBytes))) throw new AppError("limit_reached", "There is not enough room left in your 500 MB for a copy of these sources.", 409);
     const notebook = await createNotebook(c.env.DB, caller, cleanTitle(`Copy of ${access.notebook.title}`, 200), l.notebooks, l.retentionDays);
     if (!notebook) throw new AppError("limit_reached", `You can keep ${l.notebooks} notebooks. Delete one to make a copy.`, 409);
     try {
@@ -727,7 +751,9 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
     if (!body) throw new AppError("invalid_request", "The upload was empty.", 400);
     // Hold the bytes first (atomically, in D1) so concurrent uploads cannot together pass the limit.
     const reservation = crypto.randomUUID();
-    const reserved = await reserveUpload(c.env.DB, { id: reservation, subject, notebookId: notebook.id, bytes: length, limit: l.storedBytes, now: Date.now() });
+    let reserved = await reserveUpload(c.env.DB, { id: reservation, subject, notebookId: notebook.id, bytes: length, limit: l.storedBytes, now: Date.now() });
+    // Short of room: evidence gives way, and the upload is refused only if originals alone fill it.
+    if (!reserved && (await makeRoom(c, subject, length, l.storedBytes))) reserved = await reserveUpload(c.env.DB, { id: reservation, subject, notebookId: notebook.id, bytes: length, limit: l.storedBytes, now: Date.now() });
     if (!reserved) throw new AppError("limit_reached", role === "owner" ? "Your stored files have reached 500 MB. Delete a notebook or source to make room." : "The notebook owner's stored files have reached 500 MB, so nothing more can be added.", 409);
     const key = await originalKey(subject, notebook.id, sid);
     let source: Awaited<ReturnType<typeof stub.setOriginal>>;

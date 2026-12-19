@@ -2,6 +2,7 @@
 // built only in store/address.ts. This class makes no network calls: the Worker embeds and calls
 // models, and hands this object text, vectors and results.
 import { DurableObject } from "cloudflare:workers";
+import { EVIDENCE_BODY_MAX_BYTES, EVIDENCE_ROWS_PER_AUTHOR, EVIDENCE_ROWS_PER_SOURCE } from "../artifacts/evidence-limits";
 import type { Artifact, ArtifactKind, Citation, FindHit, MatrixBody, FindResult, JobState, Message, Note, Section, SourceKind, SourceSummary, TextWindow, Thread } from "../../../shared/types";
 import { OUTLINE_FROM_TOKENS, planSections, SECTION_INPUT_TOKENS } from "./sections";
 import { estimateTokens, normalise, pageAt, splitPassages, type PageRange } from "../passages";
@@ -148,8 +149,7 @@ export interface ThreadViewer {
   owner: boolean;
 }
 
-/** Evidence rows one source may hold (kinds × tiers × models × focuses × languages); the least recently used go first. */
-export const EVIDENCE_ROWS_PER_SOURCE = 30;
+export { EVIDENCE_BODY_MAX_BYTES, EVIDENCE_ROWS_PER_AUTHOR, EVIDENCE_ROWS_PER_SOURCE } from "../artifacts/evidence-limits";
 
 export type AuthoredKind = "source" | "note" | "artifact";
 const AUTHORED_TABLES: Record<AuthoredKind, string> = { source: "sources", note: "notes", artifact: "artifacts" };
@@ -910,8 +910,10 @@ export class NotebookStore extends DurableObject {
    * Stores a source's evidence (replacing any for the same key) and returns whether it stored it (a
    * source deleted meanwhile stores nothing). A row made for a focus belongs to whoever asked, so it
    * leaves with a member; a row with no focus is shared and belongs to no one. In the same
-   * transaction, the source's rows of older prompt versions go (they can never be read again), and
-   * beyond EVIDENCE_ROWS_PER_SOURCE the least recently used go.
+   * transaction, the source's rows of older prompt versions go (they can never be read again). Shared
+   * rows are capped at EVIDENCE_ROWS_PER_SOURCE and each member's at EVIDENCE_ROWS_PER_AUTHOR, the
+   * least recently used of the same group going first: a member's asking evicts only their own rows.
+   * A body over EVIDENCE_BODY_MAX_BYTES is not stored (false), never cut.
    */
   async putEvidence(sourceId: string, key: EvidenceKey, body: string, viewer: ThreadViewer): Promise<boolean> {
     let stored = false;
@@ -920,18 +922,51 @@ export class NotebookStore extends DurableObject {
       const now = Date.now();
       const author = key.focus_hash ? authorFor(viewer) : null;
       const bytes = new TextEncoder().encode(body).length;
+      if (bytes > EVIDENCE_BODY_MAX_BYTES) return;
       this.sql.exec(
         "INSERT OR REPLACE INTO evidence (source_id, kind, model, prompt_version, focus_hash, language, body, created_at, author, bytes, used_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         sourceId, key.kind, key.model, key.prompt_version, key.focus_hash, key.language, body, now, author, bytes, now,
       );
       this.sql.exec("DELETE FROM evidence WHERE source_id = ? AND prompt_version < ?", sourceId, key.prompt_version);
-      this.sql.exec(
-        "DELETE FROM evidence WHERE rowid IN (SELECT rowid FROM evidence WHERE source_id = ? ORDER BY used_at DESC, rowid DESC LIMIT -1 OFFSET ?)",
-        sourceId, EVIDENCE_ROWS_PER_SOURCE,
-      );
+      if (author === null)
+        this.sql.exec(
+          "DELETE FROM evidence WHERE rowid IN (SELECT rowid FROM evidence WHERE source_id = ? AND author IS NULL ORDER BY used_at DESC, rowid DESC LIMIT -1 OFFSET ?)",
+          sourceId, EVIDENCE_ROWS_PER_SOURCE,
+        );
+      else
+        this.sql.exec(
+          "DELETE FROM evidence WHERE rowid IN (SELECT rowid FROM evidence WHERE source_id = ? AND author = ? ORDER BY used_at DESC, rowid DESC LIMIT -1 OFFSET ?)",
+          sourceId, author, EVIDENCE_ROWS_PER_AUTHOR,
+        );
       stored = true;
     });
     return stored;
+  }
+
+  /**
+   * Frees at least `bytes` of evidence if the notebook holds that much, least recently used first:
+   * members' focused rows before shared ones, and only members' when `membersOnly`. Evidence is a
+   * cache, so an upload never waits on it (the original-upload route calls this when it lacks room).
+   * Returns the bytes freed.
+   */
+  async trimEvidence(bytes: number, membersOnly: boolean): Promise<number> {
+    let freed = 0;
+    this.ctx.storage.transactionSync(() => {
+      const rows = this.sql
+        .exec(`SELECT rowid AS r, bytes FROM evidence ${membersOnly ? "WHERE author IS NOT NULL " : ""}ORDER BY (author IS NULL), used_at, rowid`)
+        .toArray();
+      const gone: number[] = [];
+      for (const row of rows) {
+        if (freed >= bytes) break;
+        gone.push(Number(row.r));
+        freed += Number(row.bytes);
+      }
+      for (let i = 0; i < gone.length; i += 100) {
+        const part = gone.slice(i, i + 100);
+        this.sql.exec(`DELETE FROM evidence WHERE rowid IN (${part.map(() => "?").join(",")})`, ...part);
+      }
+    });
+    return freed;
   }
 
   /** Passages of one source by sequence number, in order (for checking a quote near the cited passage). */

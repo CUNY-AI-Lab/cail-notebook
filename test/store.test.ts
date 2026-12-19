@@ -3,7 +3,7 @@ import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { quantise } from "../worker/src/store/search";
 import { MIGRATIONS } from "../worker/src/store/schema";
-import { applyMigrations, EVIDENCE_ROWS_PER_SOURCE, type NotebookStore } from "../worker/src/store/NotebookStore";
+import { applyMigrations, EVIDENCE_BODY_MAX_BYTES, EVIDENCE_ROWS_PER_AUTHOR, EVIDENCE_ROWS_PER_SOURCE, type NotebookStore } from "../worker/src/store/NotebookStore";
 import frozenV1 from "./fixtures/schema-v1.json";
 
 const LIMITS = { sources: 50, passages: 8000, sourceChars: 1_500_000 };
@@ -313,6 +313,51 @@ describe("NotebookStore evidence: counted, capped and purged (BUILD-PLAN-5 phase
     expect(models).not.toContain("m2");
     // The other source's row is untouched.
     expect(await s.evidence(b.id, key({ model: "m1" }))).toBe("{}");
+  });
+
+  it(`a member keeps at most ${EVIDENCE_ROWS_PER_AUTHOR} focused rows a source, and their asking evicts only their own rows`, async () => {
+    const s = store();
+    await s.init("test-subject", "bge-m3");
+    const a = await s.addSource({ kind: "text", title: "A", origin: null, language: "en", text: FARMING, pages: [] }, LIMITS);
+    const carol = { author: "carol-hash", owner: false };
+    // The shared rows fill the source's cap; Carol has one focused row.
+    for (let i = 1; i <= EVIDENCE_ROWS_PER_SOURCE; i++) await s.putEvidence(a.id, key({ model: `s${i}` }), "{}", owner);
+    await s.putEvidence(a.id, key({ focus_hash: "f-carol" }), "{}", carol);
+    for (let i = 1; i <= EVIDENCE_ROWS_PER_AUTHOR + 20; i++) await s.putEvidence(a.id, key({ focus_hash: `f-bob-${i}` }), "{}", bob);
+    const rows = await runInDurableObject(s, (_: NotebookStore, state) => state.storage.sql.exec("SELECT author, COUNT(*) AS n FROM evidence GROUP BY author ORDER BY author").toArray());
+    expect(rows).toEqual([{ author: null, n: EVIDENCE_ROWS_PER_SOURCE }, { author: "bob-hash", n: EVIDENCE_ROWS_PER_AUTHOR }, { author: "carol-hash", n: 1 }]);
+    // Bob's newest stay.
+    expect(await s.evidenceCached([a.id], key({ focus_hash: `f-bob-${EVIDENCE_ROWS_PER_AUTHOR + 20}` }))).toEqual([a.id]);
+    expect(await s.evidenceCached([a.id], key({ focus_hash: "f-bob-1" }))).toEqual([]);
+  });
+
+  it("a body over the bound is not stored at all, never cut", async () => {
+    const s = store();
+    await s.init("test-subject", "bge-m3");
+    const a = await s.addSource({ kind: "text", title: "A", origin: null, language: "en", text: FARMING, pages: [] }, LIMITS);
+    expect(await s.putEvidence(a.id, key(), "x".repeat(EVIDENCE_BODY_MAX_BYTES + 1), owner)).toBe(false);
+    expect(await s.evidence(a.id, key())).toBeNull();
+    expect(await s.putEvidence(a.id, key(), "x".repeat(EVIDENCE_BODY_MAX_BYTES), owner)).toBe(true);
+  });
+
+  it("trimming frees members' focused rows first, least recently used first, and shared rows only when allowed", async () => {
+    const s = store();
+    await s.init("test-subject", "bge-m3");
+    const a = await s.addSource({ kind: "text", title: "A", origin: null, language: "en", text: FARMING, pages: [] }, LIMITS);
+    await s.putEvidence(a.id, key({ model: "shared" }), "s".repeat(100), owner);
+    await s.putEvidence(a.id, key({ focus_hash: "f-old" }), "o".repeat(40), bob);
+    await s.putEvidence(a.id, key({ focus_hash: "f-new" }), "n".repeat(40), bob);
+    await runInDurableObject(s, (_: NotebookStore, state) => {
+      state.storage.sql.exec("UPDATE evidence SET used_at = 1 WHERE focus_hash = 'f-old'");
+      state.storage.sql.exec("UPDATE evidence SET used_at = 2 WHERE focus_hash = 'f-new'");
+    });
+    expect(await s.trimEvidence(30, true)).toBe(40);
+    expect(await s.evidence(a.id, key({ focus_hash: "f-old" }))).toBeNull();
+    expect(await s.evidence(a.id, key({ focus_hash: "f-new" }))).not.toBeNull();
+    expect(await s.trimEvidence(500, true)).toBe(40);
+    expect(await s.evidence(a.id, key({ model: "shared" }))).not.toBeNull();
+    expect(await s.trimEvidence(1, false)).toBe(100);
+    expect((await s.stats()).stored_bytes).toBe(0);
   });
 
   it("a write at a newer prompt version removes that source's rows of older versions only", async () => {

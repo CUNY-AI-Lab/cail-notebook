@@ -4,6 +4,7 @@ import { ALICE, BOB, addSource, api, call, createNotebook, json, makeEnv } from 
 import { sweep } from "../worker/src/retention";
 import { DAY_MS } from "../worker/src/limits";
 import { notebookStub } from "../worker/src/store/address";
+import { setCounts, usedBytes } from "../worker/src/index-db";
 
 const ESSAY = `# The Federalist No. 10
 
@@ -193,6 +194,38 @@ describe("notebooks", () => {
     expect(listed.objects.some((o) => o.key.includes(a.id))).toBe(false);
     const ok = await call(api(`/notebooks/${id}/sources/${a.id}/original`), { method: "PUT", body: bytes, headers: { "content-type": "application/pdf", "content-length": "60" }, env });
     expect(ok.status).toBe(201);
+    expect((await call(api(`/notebooks/${id}`), { method: "DELETE", env })).status).toBe(204);
+  });
+
+  it("evidence never keeps an original out: it gives way, members' focused rows first; only originals beyond the limit are refused", async () => {
+    // Earlier tests in this file leave some of Alice's storage in use: the limit is 200 bytes above it.
+    const before = await usedBytes(testEnv.DB, ALICE, Date.now());
+    const env = await makeEnv({ MAX_STORED_BYTES: String(before + 200) });
+    const id = await createNotebook(env);
+    const a = await addSource(env, id, ESSAY, { kind: "pdf", title: "a.pdf" });
+    const b = await addSource(env, id, ESSAY, { kind: "pdf", title: "b.pdf" });
+    const stub = notebookStub(env, ALICE, id);
+    const key = (focus: string, model = "m") => ({ kind: "summary:5", model, prompt_version: 3, focus_hash: focus, language: "" });
+    // 150 bytes of evidence: 60 a member's, 90 shared.
+    await stub.putEvidence(a.id, key("f-member"), "m".repeat(60), { author: "member-hash", owner: false });
+    await stub.putEvidence(a.id, key("", "m1"), "s".repeat(45), { author: "owner-hash", owner: true });
+    await stub.putEvidence(a.id, key("", "m2"), "t".repeat(45), { author: "owner-hash", owner: true });
+    await setCounts(testEnv.DB, ALICE, id, await stub.stats());
+    expect((await json(await call(api(`/notebooks/${id}`), { env }))).notebook.stored_bytes).toBe(150);
+    const put = (sid: string, n: number) => call(api(`/notebooks/${id}/sources/${sid}/original`), { method: "PUT", body: new TextEncoder().encode(`%PDF-1.7\n${"x".repeat(n - 9)}`), headers: { "content-type": "application/pdf", "content-length": String(n) }, env });
+    // 100 bytes need 50 freed: the member's row alone (60) is enough, and the shared rows stay.
+    expect((await put(a.id, 100)).status).toBe(201);
+    expect(await stub.evidence(a.id, key("f-member"))).toBeNull();
+    expect(await stub.evidence(a.id, key("", "m1"))).not.toBeNull();
+    expect((await json(await call(api(`/notebooks/${id}`), { env }))).notebook.stored_bytes).toBe(190);
+    // 100 more fit only once shared evidence goes too; the reported total stays exact.
+    expect((await put(b.id, 100)).status).toBe(201);
+    expect((await json(await call(api(`/notebooks/${id}`), { env }))).notebook.stored_bytes).toBe(200);
+    // Originals alone at the limit: refused, however the evidence stands.
+    const c3 = await addSource(env, id, ESSAY, { kind: "pdf", title: "c.pdf" });
+    const refused = await put(c3.id, 10);
+    expect(refused.status).toBe(409);
+    expect((await json(refused)).error.code).toBe("limit_reached");
     expect((await call(api(`/notebooks/${id}`), { method: "DELETE", env })).status).toBe(204);
   });
 

@@ -11,6 +11,7 @@ import { EVIDENCE_SCHEMAS, jsonFormat } from "../gateway/formats";
 import { escapeText, passageBlock } from "../prompts/chat";
 import { EVIDENCE_VERSION, evidencePrompt } from "../prompts/studio";
 import type { ContextPassage, EvidenceKey, SourceForModel } from "../store/NotebookStore";
+import { EVIDENCE_MAX_OUTPUT_TOKENS as OUTPUT_TOKENS } from "./evidence-limits";
 import { closedPrefixes, readModelJson } from "./json";
 import { searchedPassages, type StudioInput } from "./run";
 
@@ -18,7 +19,6 @@ import { searchedPassages, type StudioInput } from "./run";
 export const EVIDENCE_WHOLE_TOKENS = 60_000;
 /** What an over-long source's evidence reads. */
 const PICK_TOKENS = 24_000;
-const OUTPUT_TOKENS = 4_000;
 const MAX_CITATIONS = 3;
 
 const text = (max: number) => z.string().trim().min(1).max(max);
