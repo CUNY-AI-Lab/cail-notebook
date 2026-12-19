@@ -13,6 +13,11 @@ It is an unlisted beta for CUNY AI Lab members, behind CUNY Login, at
 - **Add sources** with Add source, or drop files anywhere on a notebook. Several files can be
   chosen or dropped at once; each gets its own row with its progress, and can be retried, read
   as scanned pages, or cancelled on its own. Pasted text and web addresses use the same dialog.
+- **Recordings** (MP3 or WAV up to 4 hours; M4A, MP4, MOV, WebM, Ogg or FLAC up to 20 minutes)
+  become transcripts. The row says how long the recording is and what transcribing it will cost
+  from the person's allowance (about $0.03 an hour), with the warning "Do not add recordings of
+  students or of research participants.", and nothing is sent until Transcribe. Citations and the
+  reader show times ("At 12:34"); Go to, in a transcript's reader, opens the section at a time.
 - **Ask** in the conversation. Answers stream in and cite numbered passages; resting on a number
   previews the passage, and choosing it opens the source beside the answer (a sheet on a phone).
   An empty conversation offers questions the sources can answer, written with each source's
@@ -45,7 +50,9 @@ It is an unlisted beta for CUNY AI Lab members, behind CUNY Login, at
 
 Notebooks, the text of their sources, their search index, conversations, notes and saved outputs
 are stored in the CUNY AI Lab's Cloudflare account (one Durable Object per notebook, with an index in
-D1). Uploaded PDF and Word originals are kept in R2 so the viewer can show the original page. A
+D1). Uploaded PDF and Word originals are kept in R2 so the viewer can show the original page.
+Recordings are not kept anywhere: each part passes through to the Gateway and only the transcript
+is stored. A
 notebook is deleted, with everything in it, 400 days after it was last used; the page warns 30 days
 ahead and offers Keep. With `RETENTION_EMAIL` set to `"on"` (on since December 19, 2026; `"off"` stops it), the daily sweep also
 asks Admission (`AdmissionSharing.sendRetentionWarning`, which looks up the owner's address itself)
@@ -74,7 +81,12 @@ address or the person's identity.
   them), holding sources, passages, int8 embeddings, an FTS5 index, threads, notes and outputs.
 - Ingestion happens in the browser (pdf.js, mammoth); the Worker splits text into passages of
   about 120 tokens and embeds them with `bge-m3` through the Gateway in resumable steps. Scanned
-  pages are read by a vision model after the person confirms.
+  pages are read by a vision model after the person confirms. Recordings are decoded in the
+  browser (its own decoder, no added library) to 16 kHz mono WAV and cut at pauses into parts of
+  at most four minutes; `POST /api/transcribe` sends one part (at most 8 MB) to Whisper through
+  the Gateway's `/v1/run`, once, and returns its timed segments. Parts go one at a time; a failed
+  part can be retried without redoing the others. The recording itself is never stored: only the
+  transcript is (`docs/eval/transcription.md`).
 - Retrieval: vector scan plus BM25 (FTS5) fused by reciprocal rank, with neighbouring passages.
 - Chat (`worker/src/chat.ts`): small notebooks are read whole (up to 60,000 tokens, or half the
   chosen model's context window up to 200,000); larger ones are searched with the question first,

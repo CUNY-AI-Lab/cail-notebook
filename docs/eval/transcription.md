@@ -47,8 +47,34 @@ Media Tools (`apps/media-tools/frontend/js/audio-convert.js`) decodes with the b
 `AudioContext.decodeAudioData`, downmixes and resamples with an `OfflineAudioContext` to 16 kHz
 mono, converts to 16-bit PCM and writes either MP3 through lamejs (a CDN script, optional) or WAV
 through a 40-line encoder. No ffmpeg.wasm or other WebAssembly. Notebook ports the decode and the
-WAV path only (no lamejs), so the phase adds no runtime dependency. Notebook decodes into a 16 kHz
-context directly, which keeps the decoded audio a third the size Media Tools holds at 48 kHz.
+WAV path only (no lamejs), so the phase adds no runtime dependency.
+
+### Memory, and the limits it sets
+
+`decodeAudioData` decodes the whole file at the file's own rate and channel count before it
+resamples, whatever the context's rate. Measured in Chromium through Playwright (peak renderer
+memory, `ps` over the Playwright renderers only), decoding one hour of audio:
+
+| File | Size | Peak memory |
+| --- | --- | --- |
+| AAC, stereo 44.1 kHz, `.m4a` | 23.8 MB | about 5.0 GB (5.9 GB in a default-rate context) |
+| AAC, mono 48 kHz, `.m4a` | 26.3 MB | about 2.8 GB |
+| WAV, mono 16 kHz, 16-bit | 115 MB | about 0.76 GB |
+
+So a whole hour cannot be decoded at once on an ordinary laptop, let alone a phone, and the size
+of a compressed file says little about the memory it needs. Notebook therefore:
+
+- reads **WAV** a slice at a time from its header (16 kHz mono 16-bit samples are used as they
+  are; other WAV is decoded 30 seconds at a time) and **MP3** about a megabyte at a time, cut at
+  frame boundaries. Both can be up to **4 hours** long; the length comes from the header (or the
+  Xing/VBRI frame, else the bit rate) before anything is decoded.
+- decodes **M4A, MP4, MOV, WebM, Ogg and FLAC** whole: up to **20 minutes**, read from the MP4
+  `mvhd` box first where there is one, or **32 MB** when the length cannot be read first, and
+  refused after decoding if it turns out longer than 20 minutes. Those files can be saved as MP3
+  or WAV (Audacity, VLC) to go longer. The page's content security policy (`default-src 'self'`)
+  rules out reading a length through a `<audio>` element on a `blob:` URL.
+
+The plan's "about 32 MiB" stays as the cap for files whose length cannot be read first.
 
 ## Reproduce
 
