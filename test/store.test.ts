@@ -3,7 +3,7 @@ import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { quantise } from "../worker/src/store/search";
 import { MIGRATIONS } from "../worker/src/store/schema";
-import { applyMigrations, type NotebookStore } from "../worker/src/store/NotebookStore";
+import { applyMigrations, EVIDENCE_ROWS_PER_SOURCE, type NotebookStore } from "../worker/src/store/NotebookStore";
 import frozenV1 from "./fixtures/schema-v1.json";
 
 const LIMITS = { sources: 50, passages: 8000, sourceChars: 1_500_000 };
@@ -259,5 +259,106 @@ describe("NotebookStore deletion", () => {
     await s.destroy();
     const counts = await s.rowCounts();
     expect(Object.values(counts).every((c) => c === 0)).toBe(true);
+  });
+});
+
+describe("NotebookStore evidence: counted, capped and purged (BUILD-PLAN-5 phase 1)", () => {
+  const owner = { author: "owner-hash", owner: true };
+  const bob = { author: "bob-hash", owner: false };
+  const key = (over: Partial<{ kind: string; model: string; prompt_version: number; focus_hash: string; language: string }> = {}) => ({ kind: "summary:5", model: "m", prompt_version: 3, focus_hash: "", language: "", ...over });
+
+  it("v8 to v9 keeps unfocused rows with their size and deletes focused rows, which cannot be attributed", async () => {
+    const s = store();
+    const result = await runInDurableObject(s, (_: NotebookStore, state) => {
+      rebuildAt(state, 8);
+      const sql = state.storage.sql;
+      sql.exec("INSERT INTO evidence (source_id, kind, model, prompt_version, focus_hash, language, body, created_at) VALUES ('src', 'summary:5', 'm', 3, '', '', ?, 111)", "évidence");
+      sql.exec("INSERT INTO evidence (source_id, kind, model, prompt_version, focus_hash, language, body, created_at) VALUES ('src', 'summary:5', 'm', 3, 'abcdef0123456789', '', 'focused', 222)");
+      applyMigrations(state.storage);
+      return sql.exec("SELECT focus_hash, author, bytes, used_at, created_at FROM evidence").toArray();
+    });
+    expect(result).toEqual([{ focus_hash: "", author: null, bytes: new TextEncoder().encode("évidence").length, used_at: 111, created_at: 111 }]);
+  });
+
+  it("a row made for a member's focus is theirs; the owner's focus and unfocused rows have no author", async () => {
+    const s = store();
+    await s.init("test-subject", "bge-m3");
+    const a = await s.addSource({ kind: "text", title: "A", origin: null, language: "en", text: FARMING, pages: [] }, LIMITS);
+    expect(await s.putEvidence(a.id, key({ focus_hash: "f-bob" }), "{}", bob)).toBe(true);
+    expect(await s.putEvidence(a.id, key({ focus_hash: "f-owner" }), "{}", owner)).toBe(true);
+    expect(await s.putEvidence(a.id, key(), "{}", bob)).toBe(true);
+    const rows = await runInDurableObject(s, (_: NotebookStore, state) => state.storage.sql.exec("SELECT focus_hash, author FROM evidence ORDER BY focus_hash").toArray());
+    expect(rows).toEqual([{ focus_hash: "", author: null }, { focus_hash: "f-bob", author: "bob-hash" }, { focus_hash: "f-owner", author: null }]);
+    // A source deleted meanwhile stores nothing.
+    expect(await s.putEvidence("missing-source", key(), "{}", owner)).toBe(false);
+  });
+
+  it(`keeps at most ${EVIDENCE_ROWS_PER_SOURCE} rows a source: the least recently used goes, not the newest`, async () => {
+    const s = store();
+    await s.init("test-subject", "bge-m3");
+    const a = await s.addSource({ kind: "text", title: "A", origin: null, language: "en", text: FARMING, pages: [] }, LIMITS);
+    const b = await s.addSource({ kind: "text", title: "B", origin: null, language: "en", text: HARBOUR, pages: [] }, LIMITS);
+    for (let i = 1; i <= EVIDENCE_ROWS_PER_SOURCE; i++) await s.putEvidence(a.id, key({ model: `m${i}` }), `{"i":${i}}`, owner);
+    await s.putEvidence(b.id, key({ model: "m1" }), "{}", owner);
+    // Rows used long ago, in order; then row 1 is read again, so row 2 is now the least recently used.
+    await runInDurableObject(s, (_: NotebookStore, state) => {
+      for (let i = 1; i <= EVIDENCE_ROWS_PER_SOURCE; i++) state.storage.sql.exec("UPDATE evidence SET used_at = ? WHERE source_id = ? AND model = ?", 1000 + i, a.id, `m${i}`);
+    });
+    expect(await s.evidence(a.id, key({ model: "m1" }))).toBe('{"i":1}');
+    await s.putEvidence(a.id, key({ model: "new" }), "{}", owner);
+    const models = await runInDurableObject(s, (_: NotebookStore, state) => state.storage.sql.exec("SELECT model FROM evidence WHERE source_id = ?", a.id).toArray().map((r) => String(r.model)));
+    expect(models).toHaveLength(EVIDENCE_ROWS_PER_SOURCE);
+    expect(models).toContain("m1");
+    expect(models).toContain("new");
+    expect(models).not.toContain("m2");
+    // The other source's row is untouched.
+    expect(await s.evidence(b.id, key({ model: "m1" }))).toBe("{}");
+  });
+
+  it("a write at a newer prompt version removes that source's rows of older versions only", async () => {
+    const s = store();
+    await s.init("test-subject", "bge-m3");
+    const a = await s.addSource({ kind: "text", title: "A", origin: null, language: "en", text: FARMING, pages: [] }, LIMITS);
+    const b = await s.addSource({ kind: "text", title: "B", origin: null, language: "en", text: HARBOUR, pages: [] }, LIMITS);
+    await s.putEvidence(a.id, key({ prompt_version: 3, kind: "faq:4" }), "{}", owner);
+    await s.putEvidence(a.id, key({ prompt_version: 3, focus_hash: "f-bob" }), "{}", bob);
+    await s.putEvidence(b.id, key({ prompt_version: 3 }), "{}", owner);
+    await s.putEvidence(a.id, key({ prompt_version: 4 }), "{}", owner);
+    expect(await s.evidenceCached([a.id], key({ prompt_version: 3, kind: "faq:4" }))).toEqual([]);
+    expect(await s.evidenceCached([a.id], key({ prompt_version: 3, focus_hash: "f-bob" }))).toEqual([]);
+    expect(await s.evidenceCached([a.id], key({ prompt_version: 4 }))).toEqual([a.id]);
+    expect(await s.evidenceCached([b.id], key({ prompt_version: 3 }))).toEqual([b.id]);
+  });
+
+  it("stored bytes are the originals plus evidence, to the byte, and fall when the source goes", async () => {
+    const s = store();
+    await s.init("test-subject", "bge-m3");
+    const a = await s.addSource({ kind: "text", title: "A", origin: null, language: "en", text: FARMING, pages: [] }, LIMITS);
+    await s.setOriginal(a.id, "r2-key", 5000, "application/pdf");
+    expect((await s.stats()).stored_bytes).toBe(5000);
+    const body = JSON.stringify({ candidates: [{ text: "Fruchtfolge hält den Boden fruchtbar — ça marche" }] });
+    await s.putEvidence(a.id, key(), body, owner);
+    expect((await s.stats()).stored_bytes).toBe(5000 + new TextEncoder().encode(body).length);
+    // Replacing the same key counts the new body only.
+    await s.putEvidence(a.id, key(), "{}", owner);
+    expect((await s.stats()).stored_bytes).toBe(5002);
+    await s.deleteSource(a.id);
+    expect((await s.stats()).stored_bytes).toBe(0);
+  });
+
+  it("a member's purge and the owner's 'Delete their private items' take members' focused rows; shared and owner rows stay", async () => {
+    const s = store();
+    await s.init("test-subject", "bge-m3");
+    const a = await s.addSource({ kind: "text", title: "A", origin: null, language: "en", text: FARMING, pages: [] }, LIMITS);
+    const carol = { author: "carol-hash", owner: false };
+    await s.putEvidence(a.id, key(), "{}", bob);
+    await s.putEvidence(a.id, key({ focus_hash: "f-bob" }), "{}", bob);
+    await s.putEvidence(a.id, key({ focus_hash: "f-carol" }), "{}", carol);
+    await s.putEvidence(a.id, key({ focus_hash: "f-owner" }), "{}", owner);
+    expect((await s.deleteAuthored("bob-hash")).evidence).toBe(1);
+    expect(await s.evidenceCached([a.id], key({ focus_hash: "f-carol" }))).toEqual([a.id]);
+    expect((await s.deleteMemberPrivateItems()).evidence).toBe(1);
+    const left = await runInDurableObject(s, (_: NotebookStore, state) => state.storage.sql.exec("SELECT focus_hash FROM evidence ORDER BY focus_hash").toArray().map((r) => r.focus_hash));
+    expect(left).toEqual(["", "f-owner"]);
   });
 });

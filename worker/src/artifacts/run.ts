@@ -10,7 +10,7 @@ import type { CatalogRow } from "../gateway/client";
 import { embed } from "../gateway/embeddings";
 import { estimateTokens } from "../passages";
 import { STUDIO_QUERIES } from "../prompts/studio";
-import type { ContextPassage, SourceForModel } from "../store/NotebookStore";
+import type { ContextPassage, SourceForModel, ThreadViewer } from "../store/NotebookStore";
 import type { notebookStub } from "../store/address";
 import { evidenceFor, evidenceKey, type Candidate, type Evidence } from "./evidence";
 import { readModelJson } from "./json";
@@ -36,6 +36,8 @@ export interface StudioInput {
   focus?: string | null;
   /** Who asked (a subject hash); salts the focus in the evidence key. */
   author?: string;
+  /** Who asked, as the store keeps authors: evidence made for their focus is theirs and leaves with them. */
+  viewer: ThreadViewer;
   model: CatalogRow;
   requestId: string;
   signal: AbortSignal;

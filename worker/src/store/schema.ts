@@ -124,6 +124,19 @@ export const MIGRATIONS: readonly (readonly string[])[] = [
       PRIMARY KEY (source_id, kind, model, prompt_version, focus_hash, language)
     )`,
   ],
+  // v9: evidence counted, bounded and purged with its maker (BUILD-PLAN-5 phase 1). `author` is the
+  // member whose focus a row answers (NULL for the owner's, and for rows with no focus, which everyone
+  // shares); `bytes` counts toward the notebook's storage; `used_at` picks what goes when a source
+  // holds too many rows. Focused rows from before this cannot be attributed (the hash is one-way):
+  // they are a cache, remade on the next request, so they go.
+  [
+    "ALTER TABLE evidence ADD COLUMN author TEXT",
+    "ALTER TABLE evidence ADD COLUMN bytes INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE evidence ADD COLUMN used_at INTEGER NOT NULL DEFAULT 0",
+    "DELETE FROM evidence WHERE focus_hash <> ''",
+    "UPDATE evidence SET bytes = LENGTH(CAST(body AS BLOB)), used_at = created_at",
+    "CREATE INDEX evidence_author ON evidence (author) WHERE author IS NOT NULL",
+  ],
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

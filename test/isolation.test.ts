@@ -3,6 +3,8 @@
 import { env as testEnv } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import { ALICE, BOB, addSource, api, call, createNotebook, json, makeEnv } from "./helpers";
+import { evidenceKey } from "../worker/src/artifacts/evidence";
+import { notebookStub } from "../worker/src/store/address";
 
 describe("isolation between people", () => {
   it("person B gets 404 on every route of person A's notebook", async () => {
@@ -86,5 +88,26 @@ describe("isolation between people", () => {
   it("a malformed ID is a 404, not an error", async () => {
     const res = await call(api("/notebooks/not-an-id"));
     expect(res.status).toBe(404);
+  });
+});
+
+describe("evidence made for a member's focus", () => {
+  it("member B asking with member A's focus text gets no cached evidence, and A's row stays A's", async () => {
+    const env = await makeEnv();
+    const id = await createNotebook(env, ALICE, "Alice's");
+    const source = await addSource(env, id, "Letters from 1910 about the strike. ".repeat(20), { title: "Letters" });
+    const stub = notebookStub(env, ALICE, id);
+    const asked = { kind: "summary" as const, model: { id: "m" } as never, focus: "A private worry", language: null };
+    const keyA = await evidenceKey({ ...asked, author: "member-a" }, 1);
+    const keyB = await evidenceKey({ ...asked, author: "member-b" }, 1);
+    expect(await stub.putEvidence(source.id, keyA, '{"candidates":[]}', { author: "member-a", owner: false })).toBe(true);
+    expect(keyB.focus_hash).not.toBe(keyA.focus_hash);
+    expect(await stub.evidence(source.id, keyB)).toBeNull();
+    expect(await stub.evidenceCached([source.id], keyB)).toEqual([]);
+    expect(await stub.evidenceCached([source.id], keyA)).toEqual([source.id]);
+    // B leaving takes nothing of A's; A leaving takes A's.
+    expect((await stub.deleteAuthored("member-b")).evidence).toBe(0);
+    expect((await stub.deleteAuthored("member-a")).evidence).toBe(1);
+    void BOB;
   });
 });

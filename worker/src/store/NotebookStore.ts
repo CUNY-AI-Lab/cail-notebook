@@ -148,6 +148,9 @@ export interface ThreadViewer {
   owner: boolean;
 }
 
+/** Evidence rows one source may hold (kinds × tiers × models × focuses × languages); the least recently used go first. */
+export const EVIDENCE_ROWS_PER_SOURCE = 30;
+
 export type AuthoredKind = "source" | "note" | "artifact";
 const AUTHORED_TABLES: Record<AuthoredKind, string> = { source: "sources", note: "notes", artifact: "artifacts" };
 
@@ -228,7 +231,10 @@ export class NotebookStore extends DurableObject {
   }
 
   async stats(): Promise<Stats> {
-    const row = this.sql.exec("SELECT (SELECT COUNT(*) FROM sources) AS s, (SELECT COUNT(*) FROM passages) AS p, (SELECT COALESCE(SUM(original_bytes), 0) FROM sources) AS b").one();
+    // Stored bytes: the originals plus study-aid evidence (BUILD-PLAN-5 phase 1).
+    const row = this.sql
+      .exec("SELECT (SELECT COUNT(*) FROM sources) AS s, (SELECT COUNT(*) FROM passages) AS p, (SELECT COALESCE(SUM(original_bytes), 0) FROM sources) + (SELECT COALESCE(SUM(bytes), 0) FROM evidence) AS b")
+      .one();
     return { source_count: Number(row.s), passage_count: Number(row.p), stored_bytes: Number(row.b) };
   }
 
@@ -883,12 +889,14 @@ export class NotebookStore extends DurableObject {
 
   // ---- Study-aid evidence (BUILD-PLAN-4 phase 3) ----
 
-  /** A source's stored evidence for one kind, model, prompt version, focus and language, or null. */
+  /** A source's stored evidence for one kind, model, prompt version, focus and language, or null. A hit marks the row used. */
   async evidence(sourceId: string, key: EvidenceKey): Promise<string | null> {
-    const row = this.sql
-      .exec("SELECT body FROM evidence WHERE source_id = ? AND kind = ? AND model = ? AND prompt_version = ? AND focus_hash = ? AND language = ?", sourceId, key.kind, key.model, key.prompt_version, key.focus_hash, key.language)
-      .toArray()[0];
-    return row ? String(row.body) : null;
+    const where = "source_id = ? AND kind = ? AND model = ? AND prompt_version = ? AND focus_hash = ? AND language = ?";
+    const args = [sourceId, key.kind, key.model, key.prompt_version, key.focus_hash, key.language] as const;
+    const row = this.sql.exec(`SELECT body FROM evidence WHERE ${where}`, ...args).toArray()[0];
+    if (!row) return null;
+    this.sql.exec(`UPDATE evidence SET used_at = ? WHERE ${where}`, Date.now(), ...args);
+    return String(row.body);
   }
 
   /** Which of these sources already have evidence for the key. */
@@ -898,10 +906,32 @@ export class NotebookStore extends DurableObject {
     );
   }
 
-  /** Stores a source's evidence (replacing any for the same key); a source deleted meanwhile stores nothing. */
-  async putEvidence(sourceId: string, key: EvidenceKey, body: string): Promise<void> {
-    if (!this.sql.exec("SELECT 1 FROM sources WHERE id = ?", sourceId).toArray().length) return;
-    this.sql.exec("INSERT OR REPLACE INTO evidence (source_id, kind, model, prompt_version, focus_hash, language, body, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", sourceId, key.kind, key.model, key.prompt_version, key.focus_hash, key.language, body, Date.now());
+  /**
+   * Stores a source's evidence (replacing any for the same key) and returns whether it stored it (a
+   * source deleted meanwhile stores nothing). A row made for a focus belongs to whoever asked, so it
+   * leaves with a member; a row with no focus is shared and belongs to no one. In the same
+   * transaction, the source's rows of older prompt versions go (they can never be read again), and
+   * beyond EVIDENCE_ROWS_PER_SOURCE the least recently used go.
+   */
+  async putEvidence(sourceId: string, key: EvidenceKey, body: string, viewer: ThreadViewer): Promise<boolean> {
+    let stored = false;
+    this.ctx.storage.transactionSync(() => {
+      if (!this.sql.exec("SELECT 1 FROM sources WHERE id = ?", sourceId).toArray().length) return;
+      const now = Date.now();
+      const author = key.focus_hash ? authorFor(viewer) : null;
+      const bytes = new TextEncoder().encode(body).length;
+      this.sql.exec(
+        "INSERT OR REPLACE INTO evidence (source_id, kind, model, prompt_version, focus_hash, language, body, created_at, author, bytes, used_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        sourceId, key.kind, key.model, key.prompt_version, key.focus_hash, key.language, body, now, author, bytes, now,
+      );
+      this.sql.exec("DELETE FROM evidence WHERE source_id = ? AND prompt_version < ?", sourceId, key.prompt_version);
+      this.sql.exec(
+        "DELETE FROM evidence WHERE rowid IN (SELECT rowid FROM evidence WHERE source_id = ? ORDER BY used_at DESC, rowid DESC LIMIT -1 OFFSET ?)",
+        sourceId, EVIDENCE_ROWS_PER_SOURCE,
+      );
+      stored = true;
+    });
+    return stored;
   }
 
   /** Passages of one source by sequence number, in order (for checking a quote near the cited passage). */
@@ -1070,13 +1100,17 @@ export class NotebookStore extends DurableObject {
     return { notes: count("notes"), artifacts: count("artifacts") };
   }
 
-  /** The owner clears members' private notes and study aids (what members showed to everyone stays). */
-  async deleteMemberPrivateItems(): Promise<{ notes: number; artifacts: number }> {
-    let counts = { notes: 0, artifacts: 0 };
+  /**
+   * The owner clears members' private notes and study aids (what members showed to everyone stays),
+   * and the evidence members' focused study aids were made from.
+   */
+  async deleteMemberPrivateItems(): Promise<{ notes: number; artifacts: number; evidence: number }> {
+    let counts = { notes: 0, artifacts: 0, evidence: 0 };
     this.ctx.storage.transactionSync(() => {
       counts = {
         notes: this.sql.exec("DELETE FROM notes WHERE author IS NOT NULL AND shared = 0").rowsWritten,
         artifacts: this.sql.exec("DELETE FROM artifacts WHERE author IS NOT NULL AND shared = 0").rowsWritten,
+        evidence: this.sql.exec("DELETE FROM evidence WHERE author IS NOT NULL").rowsWritten,
       };
     });
     return counts;
@@ -1107,17 +1141,19 @@ export class NotebookStore extends DurableObject {
   }
 
   /**
-   * What a member leaves behind when they leave: their private notes, private study aids and their
-   * conversations go; what they showed to everyone, and the sources they added, stay.
+   * What a member leaves behind when they leave: their private notes, private study aids, their
+   * conversations and the evidence made for their focus go; what they showed to everyone, and the
+   * sources they added, stay.
    */
-  async deleteAuthored(author: string): Promise<{ notes: number; artifacts: number; threads: number }> {
-    let counts = { notes: 0, artifacts: 0, threads: 0 };
+  async deleteAuthored(author: string): Promise<{ notes: number; artifacts: number; threads: number; evidence: number }> {
+    let counts = { notes: 0, artifacts: 0, threads: 0, evidence: 0 };
     this.ctx.storage.transactionSync(() => {
       const notes = this.sql.exec("DELETE FROM notes WHERE author = ? AND shared = 0", author).rowsWritten;
       const artifacts = this.sql.exec("DELETE FROM artifacts WHERE author = ? AND shared = 0", author).rowsWritten;
       this.sql.exec("DELETE FROM messages WHERE thread_id IN (SELECT id FROM threads WHERE author = ?)", author);
       const threads = this.sql.exec("DELETE FROM threads WHERE author = ?", author).rowsWritten;
-      counts = { notes, artifacts, threads };
+      const evidence = this.sql.exec("DELETE FROM evidence WHERE author = ?", author).rowsWritten;
+      counts = { notes, artifacts, threads, evidence };
     });
     return counts;
   }

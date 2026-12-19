@@ -261,10 +261,10 @@ export async function evidenceFor(input: StudioInput, source: SourceForModel, so
   } catch (error) {
     // A reply the model got wrong is kept as "read, nothing usable", so a large notebook is not
     // asked to read that source again on every try and the study aid can still be made without it.
-    if (errorShape(error).code === "invalid_model_response") await input.stub.putEvidence(source.id, key, JSON.stringify({ candidates: [], dropped: 0, moved: 0, failed: true }));
+    if (errorShape(error).code === "invalid_model_response") await input.stub.putEvidence(source.id, key, JSON.stringify({ candidates: [], dropped: 0, moved: 0, failed: true }), input.viewer);
     throw error;
   }
-  await input.stub.putEvidence(source.id, key, JSON.stringify(evidence));
+  await input.stub.putEvidence(source.id, key, JSON.stringify(evidence), input.viewer);
   return { evidence, cached: false };
 }
 

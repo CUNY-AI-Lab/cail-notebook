@@ -515,6 +515,59 @@ describe("who sees notes and study aids", () => {
     expect(counts.threads).toBe(0);
     void thread;
   });
+
+  // BUILD-PLAN-5 phase 1: evidence made for a member's focus leaves with them, all of it.
+  const focusedAid = (env: Env, id: string, as: string, focus: string) => call(api(`/notebooks/${id}/artifacts`), { method: "POST", as, env, body: { kind: "summary", focus } });
+  const evidenceRows = (env: Env, id: string) =>
+    runInDurableObject(notebookStub(env, ALICE, id), (_instance, state) => ({
+      members: Number(state.storage.sql.exec("SELECT COUNT(*) AS c FROM evidence WHERE author IS NOT NULL").one().c),
+      unfocused: Number(state.storage.sql.exec("SELECT COUNT(*) AS c FROM evidence WHERE focus_hash = ''").one().c),
+    }));
+  const storedBytes = async (id: string) => (await testEnv.DB.prepare("SELECT stored_bytes FROM notebooks WHERE id = ?").bind(id).first<{ stored_bytes: number }>())!.stored_bytes;
+  const removeShare = async (env: Env, id: string, label: string) => {
+    const target = ((await json(await call(api(`/notebooks/${id}/sharing`), { env }))).shared_with as Array<{ id: string; label: string }>).find((x) => x.label.includes(label))!;
+    return call(api(`/notebooks/${id}/shares/${target.id}`), { method: "DELETE", env });
+  };
+
+  for (const how of ["the member leaves", "the owner removes their share", "the owner deletes members' private items"] as const) {
+    it(`a member's focused evidence goes when ${how}; unfocused evidence stays and storage falls`, async () => {
+      const { env, id, aid } = await threePeople();
+      expect((await aid(ALICE)).status).toBe(201);
+      expect((await focusedAid(env, id, BOB, "the strike's leaders")).status).toBe(201);
+      const before = await evidenceRows(env, id);
+      expect(before.members).toBe(1);
+      expect(before.unfocused).toBeGreaterThan(0);
+      const bytesBefore = await storedBytes(id);
+      if (how === "the member leaves") expect((await call(api(`/notebooks/${id}/membership`), { method: "DELETE", as: BOB, env })).status).toBe(204);
+      else if (how === "the owner removes their share") {
+        // Bob is certain to lose access only once the class share is gone too.
+        expect((await removeShare(env, id, "HIST 210")).status).toBe(204);
+        expect((await removeShare(env, id, "bob@")).status).toBe(204);
+      } else expect((await json(await call(api(`/notebooks/${id}/member-items`), { method: "DELETE", env }))).deleted.evidence).toBe(1);
+      const after = await evidenceRows(env, id);
+      expect(after.members).toBe(0);
+      expect(after.unfocused).toBe(before.unfocused);
+      expect(await storedBytes(id)).toBeLessThan(bytesBefore);
+    });
+  }
+
+  it("a member with a second way in keeps their focused evidence, as their notes", async () => {
+    const { env, id } = await threePeople();
+    // Carol has the class and, now, her own email share; removing the email share leaves the class.
+    await share(env, id, { emails: ["carol@bmcc.cuny.edu"] });
+    expect((await focusedAid(env, id, CAROL, "the strike's end")).status).toBe(201);
+    expect((await removeShare(env, id, "carol@")).status).toBe(204);
+    expect((await evidenceRows(env, id)).members).toBe(1);
+  });
+
+  it("stored bytes in D1 are the originals plus evidence after a study aid", async () => {
+    const { env, id, aid } = await threePeople();
+    const bytesBefore = await storedBytes(id);
+    expect((await aid(ALICE)).status).toBe(201);
+    const evidenceBytes = await runInDurableObject(notebookStub(env, ALICE, id), (_instance, state) => Number(state.storage.sql.exec("SELECT COALESCE(SUM(bytes), 0) AS b FROM evidence").one().b));
+    expect(evidenceBytes).toBeGreaterThan(0);
+    expect(await storedBytes(id)).toBe(bytesBefore + evidenceBytes);
+  });
 });
 
 describe("members' private items cannot crowd out the notebook", () => {
@@ -590,7 +643,7 @@ describe("members' private items cannot crowd out the notebook", () => {
     expect((await count(BOB)).status).toBe(403);
     expect((await call(api(`/notebooks/${id}/member-items`), { method: "DELETE", as: BOB, env })).status).toBe(403);
     const cleared = await call(api(`/notebooks/${id}/member-items`), { method: "DELETE", env });
-    expect((await json(cleared)).deleted).toEqual({ notes: 2, artifacts: 1 });
+    expect((await json(cleared)).deleted).toEqual({ notes: 2, artifacts: 1, evidence: 0 });
     expect((await json(await count())).private).toEqual({ notes: 0, artifacts: 0 });
     const bobs = (await json(await call(api(`/notebooks/${id}/notes`), { as: BOB, env }))).notes;
     expect(bobs.map((n: any) => n.body)).toEqual(["Bob shows this"]);

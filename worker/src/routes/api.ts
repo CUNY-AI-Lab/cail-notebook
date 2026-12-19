@@ -203,7 +203,8 @@ function optionalFocus(value: unknown): string | null {
 }
 
 /** What a study aid, or one source's evidence for it, is made with. */
-async function studioInput(c: Ctx, stub: ReturnType<typeof notebookStub>, body: JsonObject, kind: StudyKind, sourceIds: string[] | undefined): Promise<StudioInput> {
+async function studioInput(c: Ctx, access: Pick<Access, "stub" | "viewer">, body: JsonObject, kind: StudyKind, sourceIds: string[] | undefined): Promise<StudioInput> {
+  const { stub, viewer } = access;
   return {
     env: c.env,
     stub,
@@ -213,6 +214,7 @@ async function studioInput(c: Ctx, stub: ReturnType<typeof notebookStub>, body: 
     language: optionalLanguage(body.language),
     focus: optionalFocus(body.focus),
     author: await subjectHash(c.get("caller").subject),
+    viewer,
     model: await resolveChatModel(c.env, typeof body.model === "string" ? body.model : undefined),
     requestId: c.get("requestId"),
     signal: c.get("signal"),
@@ -292,8 +294,9 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
 
   /** The owner deletes members' private notes and study aids, for example to free their limits. */
   api.delete("/notebooks/:id/member-items", async (c) => {
-    const { stub } = await owned(c, { ownerOnly: true });
+    const { stub, subject, notebook } = await owned(c, { ownerOnly: true });
     const deleted = await stub.deleteMemberPrivateItems();
+    await refreshCounts(c, subject, notebook.id, stub);
     return json({ deleted });
   });
 
@@ -538,7 +541,7 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
 
   /** Stops sharing with one person, class or older link member. */
   api.delete("/notebooks/:id/shares/:sid", async (c) => {
-    const { notebook, stub } = await owned(c, { ownerOnly: true });
+    const { notebook, stub, subject } = await owned(c, { ownerOnly: true });
     const shareId = sourceId(c, "sid");
     const plan = await sharePurgePlan(c.env.DB, notebook.id, shareId);
     if (!plan.exists) throw notFound();
@@ -546,6 +549,7 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
     // first, so a failure leaves the share (and its records) to be removed again. Anyone who might
     // keep access another way keeps theirs until the owner clears members' private items.
     for (const author of plan.authors) await stub.deleteAuthored(author);
+    if (plan.authors.length) await refreshCounts(c, subject, notebook.id, stub);
     if (!(await removeShare(c.env.DB, notebook.id, shareId))) throw notFound();
     for (const author of plan.authors) await forgetShareAuthor(c.env.DB, notebook.id, author);
     return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
@@ -553,7 +557,7 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
 
   /** Someone leaves a notebook shared with them (the owner deletes instead). */
   api.delete("/notebooks/:id/membership", async (c) => {
-    const { notebook, role, stub, viewer } = await owned(c);
+    const { notebook, role, stub, viewer, subject } = await owned(c);
     if (role === "owner") throw new AppError("invalid_request", "You own this notebook. Delete it instead of leaving.", 400);
     const caller = c.get("caller").subject;
     const profile = await sharingProfile(c.env, caller);
@@ -562,8 +566,9 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
       throw new AppError("shared_with_class", "You have this notebook through a class you are in. Ask its owner to stop sharing it with the class.", 409);
     }
     await leaveNotebook(c.env.DB, notebook.id, caller, profile);
-    // Their private notes, private study aids and conversations go with them.
+    // Their private notes, private study aids, conversations and focused evidence go with them.
     await stub.deleteAuthored(viewer.author);
+    await refreshCounts(c, subject, notebook.id, stub);
     await forgetShareAuthor(c.env.DB, notebook.id, viewer.author);
     return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
   });
@@ -1015,9 +1020,11 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
       await touchNotebook(c.env.DB, subject, notebook.id, l.retentionDays);
       return json({ artifact: saved }, 201);
     }
-    const made = await makeArtifact(await studioInput(c, stub, body, body.kind as StudyKind, sourceIds));
+    const made = await makeArtifact(await studioInput(c, access, body, body.kind as StudyKind, sourceIds));
     const { dropped: _dropped, ...artifact } = made;
     const saved = await viaStore(stub.addArtifact(artifact, access.viewer));
+    // Sources read for it now stored evidence, which counts toward storage.
+    await refreshCounts(c, subject, notebook.id, stub);
     await touchNotebook(c.env.DB, subject, notebook.id, l.retentionDays);
     return json({ artifact: saved }, 201);
   });
@@ -1027,10 +1034,11 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
    * costs. The page reads them through POST …/evidence, a few at a time, then asks for the study aid.
    */
   api.post("/notebooks/:id/evidence/plan", async (c) => {
-    const { stub } = await owned(c);
+    const access = await owned(c);
+    const { stub } = access;
     const body = await readJson(c.req.raw, 16 * 1024);
     const kind = studyKind(body.kind);
-    const input = await studioInput(c, stub, body, kind, optionalSourceIds(body.sourceIds));
+    const input = await studioInput(c, access, body, kind, optionalSourceIds(body.sourceIds));
     const sources = (await stub.sourcesForModel(input.sourceIds)).filter((s) => s.status === "ready");
     const key = await evidenceKey(input, sources.length);
     const cached = new Set(await stub.evidenceCached(sources.map((s) => s.id), key));
@@ -1041,11 +1049,12 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
   /** Reads one source for a study aid and keeps what it gave (a source already read gives its stored evidence). */
   api.post("/notebooks/:id/evidence", async (c) => {
     const started = Date.now();
-    const { stub } = await owned(c);
+    const access = await owned(c);
+    const { stub, subject, notebook } = access;
     const body = await readJson(c.req.raw, 16 * 1024);
     const kind = studyKind(body.kind);
     const sid = typeof body.source_id === "string" && isId(body.source_id) ? body.source_id : null;
-    const input = await studioInput(c, stub, body, kind, optionalSourceIds(body.sourceIds));
+    const input = await studioInput(c, access, body, kind, optionalSourceIds(body.sourceIds));
     const sources = (await stub.sourcesForModel(input.sourceIds)).filter((s) => s.status === "ready");
     const source = sources.find((s) => s.id === sid);
     if (!source) throw new AppError("invalid_request", "That source is not ticked, or not ready.", 400);
@@ -1055,10 +1064,13 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
     } catch (error) {
       // A reply the model got wrong leaves this source out of the study aid; anything else (quota, a cancel) is an error.
       if (errorShape(error).code !== "invalid_model_response") throw error;
+      await refreshCounts(c, subject, notebook.id, stub);
       logger(c.env).emit("notebook.evidence", { request_id: c.get("requestId"), duration_ms: Date.now() - started, error_type: "failed" });
       return json({ source_id: source.id, cached: false, failed: true, candidates: 0, dropped: 0, moved: 0 });
     }
     const { evidence, cached } = result;
+    // Evidence counts toward the notebook's storage (never refused for room: it is capped per source).
+    if (!cached) await refreshCounts(c, subject, notebook.id, stub);
     logger(c.env).emit("notebook.evidence", { request_id: c.get("requestId"), duration_ms: Date.now() - started, error_type: `${cached ? "cached" : "made"}_c${evidence.candidates.length}_d${evidence.dropped}_m${evidence.moved}` });
     return json({ source_id: source.id, cached, failed: false, candidates: evidence.candidates.length, dropped: evidence.dropped, moved: evidence.moved });
   });
