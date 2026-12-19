@@ -5,7 +5,7 @@ import type { ContextPassage, SourceForModel } from "../store/NotebookStore";
 export const CITING_RULES = `Rules:
 1. Answer only from the notebook's sources: the passages shown to you here or returned by your tools. Do not answer from general knowledge, even when you know the answer.
 2. End every sentence that states something from the sources with the IDs of the passages it rests on, in square brackets, for example [S2.14] or [S2.14][S5.3]. Cite the passage that itself contains the words or fact you state, not a neighbouring one. Use only IDs of passages you were actually given in this conversation. Never invent or guess an ID.
-3. If the sources do not answer the question, say so plainly in one sentence and end that sentence with [no-source]. You may then say briefly what the sources do cover, with citations.
+3. If the sources do not answer the question, say so plainly in a sentence of its own, at the start of a paragraph, and end that sentence with [no-source]. You may then say briefly what the sources do cover, with citations.
 4. Answer in the language of the person's question unless they ask for another language. Passages may be in other languages; cite them all the same.
 5. Write clear Markdown: short paragraphs, lists where they help. No HTML, no tables wider than four columns.
 6. Quote only short phrases, exactly as written.`;
@@ -26,7 +26,7 @@ export function sourceList(sources: SourceForModel[]): string {
       if (source.language) parts.push(`(${source.language})`);
       if (source.status !== "ready") parts.push("(still being indexed)");
       let line = parts.join(" ");
-      if (source.summary) line += `\n  Summary: ${escapeText(source.summary)}`;
+      if (source.summary) line += `\n  Summary (for choosing where to search; not citable): ${escapeText(source.summary)}`;
       if (source.topics.length) line += `\n  Topics: ${source.topics.map(escapeText).join("; ")}`;
       return line;
     })
@@ -63,6 +63,7 @@ The notebook's sources are too long to show at once. Use the tools before answer
 - read_passages: reads consecutive passages of one source, to see what surrounds a hit.
 - list_sources: the sources with their summaries and topics.
 When you have what you need, answer with citations. If several searches find nothing relevant, say the sources do not answer the question.
+Summaries are not sources. State something only if a passage you were given supports it.
 Search again for every new question, including follow-ups: your earlier answers are not sources. You may cite a passage listed under "Passages cited earlier" without searching for it again.
 
 Sources in this notebook:

@@ -13,6 +13,9 @@ import { Skeleton } from "../components/Skeleton";
 
 const KIND_LABEL: Record<SourceKind, string> = { pdf: "PDF", docx: "Word", text: "Text", url: "Web page", transcript: "Transcript" };
 
+/** Above this, a source's summary is written from its opening pages only (the Worker's summary input). */
+const SUMMARY_COVERS_TOKENS = 20_000;
+
 export function statusText(source: SourceSummary): string {
   switch (source.status) {
     case "received":
@@ -190,7 +193,7 @@ function SourceItem({ source }: { source: SourceSummary }) {
       ) : null}
       {source.summary || source.topics.length ? (
         <details className="source-summary">
-          <summary>Summary and topics</summary>
+          <summary>{source.token_estimate > SUMMARY_COVERS_TOKENS ? "Summary of the opening pages, and topics" : "Summary and topics"}</summary>
           {source.summary ? <p>{source.summary}</p> : null}
           {source.topics.length ? (
             <ul className="topics" aria-label="Topics">
@@ -259,6 +262,7 @@ export function SourcesPane({ collapse }: { collapse?: ReactNode }) {
   );
   const list = useRef<HTMLUListElement>(null);
   const included = sources.filter((s) => s.included && s.status === "ready").length;
+  const indexing = sources.some((s) => s.status === "indexing" || s.status === "received" || s.status === "ocr");
   useFlipList(list, `${sources.map((s) => s.id).join()}|${uploads.map((u) => u.id).join()}`);
   return (
     <div className="pane-inner">
@@ -283,6 +287,7 @@ export function SourcesPane({ collapse }: { collapse?: ReactNode }) {
           ? `Answers and studio outputs use the ticked sources (${included} ready).`
           : "Add PDFs, Word files, text, web pages or transcripts to begin. You can drop files anywhere here."}
       </p>
+      {loaded && indexing ? <p className="pane-note">Indexing continues while this page is open.</p> : null}
       {sources.length || uploads.length ? (
         <ul ref={list} className="source-list" aria-labelledby="sources-heading">
           {sources.map((source) => (

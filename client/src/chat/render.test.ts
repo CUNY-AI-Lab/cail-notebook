@@ -31,6 +31,18 @@ describe("answer rendering", () => {
     expect(mark?.textContent).toBe("not in sources");
   });
 
+  it("moves a mid-sentence [[nosource]] to the end of its paragraph, once, with no uncited mark", () => {
+    const root = dom(renderAnswer("The sources [[nosource]] do not say when the dam was built. [[nosource]]\n\nThey cover the flood [[cite:1]].", [citation(1, "S1.2")], { markUncited: true }));
+    const [first, second] = Array.from(root.querySelectorAll("p"));
+    const marks = first!.querySelectorAll(".nosource");
+    expect(marks).toHaveLength(1);
+    expect(first!.lastElementChild?.classList.contains("nosource")).toBe(true);
+    expect(first!.textContent).toBe("The sources do not say when the dam was built. not in sources");
+    expect(first!.classList.contains("uncited")).toBe(false);
+    expect(first!.querySelector(".uncited-mark")).toBeNull();
+    expect(second!.querySelector(".nosource")).toBeNull();
+  });
+
   it("escapes HTML in model text", () => {
     const html = renderAnswer('<img src=x onerror="alert(1)"> <script>alert(2)</script> [[cite:1]]', [citation(1, "S1.1")]);
     const root = dom(html);

@@ -45,6 +45,9 @@ export interface TurnOutcome {
   citations: number;
   dropped: number;
   uncited: number;
+  /** Searches run this turn (the one before the loop included) and passages they returned. */
+  searches: number;
+  hits: number;
 }
 
 export function validQuestion(value: unknown): string {
@@ -124,7 +127,7 @@ function hitBlock(hits: Hit[]): string {
  */
 export async function runTurn(input: TurnInput, send: Send): Promise<TurnOutcome> {
   const { stub, env, credential, signal, requestId, model } = input;
-  const outcome: TurnOutcome = { status: "ok", code: null, whole: false, rounds: 0, citations: 0, dropped: 0, uncited: 0 };
+  const outcome: TurnOutcome = { status: "ok", code: null, whole: false, rounds: 0, citations: 0, dropped: 0, uncited: 0, searches: 0, hits: 0 };
   const supplied = new Map<string, CitationTarget>();
   const readSources = new Set<number>();
   try {
@@ -165,7 +168,24 @@ export async function runTurn(input: TurnInput, send: Send): Promise<TurnOutcome
       await register(earlier);
       messages.push({ role: "system", content: retrievalPrompt(sources, earlier) }, ...historyMessages, { role: "user", content: input.content });
       let vectorFailed = false;
-      for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
+      const tool = async (call: ToolCall, budget: number, quiet = false) => {
+        const result = await runTool(call, input, sources, quiet ? async () => undefined : send, (failed) => (vectorFailed ||= failed), budget);
+        if (result.searched) {
+          outcome.searches++;
+          outcome.hits += result.passages.length;
+        }
+        await register(result.passages);
+        messages.push({ role: "tool", tool_call_id: call.id, content: result.text });
+        return result;
+      };
+      // Search the question before asking the model anything, so the first answer it could give is
+      // already grounded in passages (the summaries in the prompt are not citable). This is round one.
+      await send("status", { text: "Searching your sources" });
+      const first: ToolCall = { id: "pre", type: "function", function: { name: "search", arguments: JSON.stringify({ query: input.content.slice(0, 500) }) } };
+      messages.push({ role: "assistant", content: "", tool_calls: [first] });
+      await tool(first, TOOL_RESULT_TOKENS, true);
+      outcome.rounds++;
+      for (let round = 1; round < MAX_TOOL_ROUNDS; round++) {
         signal.throwIfAborted();
         const reply = await chatOnce(env, { model: model.id, messages, tools: TOOLS, tool_choice: "auto", ...controls }, credential, signal, requestId, input.threadId);
         if (reply.tool_calls.length === 0) {
@@ -176,10 +196,8 @@ export async function runTurn(input: TurnInput, send: Send): Promise<TurnOutcome
         messages.push({ role: "assistant", content: reply.content || "", tool_calls: reply.tool_calls });
         let budget = TOOL_RESULT_TOKENS;
         for (const call of reply.tool_calls.slice(0, 4)) {
-          const result = await runTool(call, input, sources, send, (failed) => (vectorFailed ||= failed), budget);
+          const result = await tool(call, budget);
           budget = Math.max(1000, budget - estimateTokens(result.text));
-          await register(result.passages);
-          messages.push({ role: "tool", tool_call_id: call.id, content: result.text });
         }
       }
       if (vectorFailed) await send("status", { text: "Meaning search was unavailable; searched by keywords only" });
@@ -213,11 +231,7 @@ export async function runTurn(input: TurnInput, send: Send): Promise<TurnOutcome
     if (tail.length) await send("citations", { citations: tail });
     if (!content.trim()) throw new AppError("invalid_model_response", "The model returned an empty answer. Try again.", 502);
 
-    const sourcesRead = outcome.whole
-      ? `Read ${sources.length === 1 ? "the source" : `all ${sources.length} sources`} in full`
-      : readSources.size
-        ? `Searched ${sources.length === 1 ? "the source" : `${sources.length} sources`}; read passages from ${[...readSources].sort((a, b) => a - b).map((n) => `S${n}`).join(", ")}`
-        : "Searched the sources; found no relevant passages";
+    const sourcesRead = footer(outcome, sources.length, readSources);
     const assistant = await stub.addMessage({ thread_id: input.threadId, role: "assistant", content, citations: rewriter.citations, model: model.id, sources_used: sourcesRead });
     outcome.citations = rewriter.citations.length;
     outcome.dropped = rewriter.dropped;
@@ -238,6 +252,15 @@ export async function runTurn(input: TurnInput, send: Send): Promise<TurnOutcome
   return outcome;
 }
 
+/** The line under an answer saying what it drew on. */
+function footer(outcome: TurnOutcome, sourceCount: number, readSources: Set<number>): string {
+  if (outcome.whole) return `Read ${sourceCount === 1 ? "the source" : `all ${sourceCount} sources`} in full`;
+  if (readSources.size)
+    return `Searched ${sourceCount === 1 ? "the source" : `${sourceCount} sources`}; read passages from ${[...readSources].sort((a, b) => a - b).map((n) => `S${n}`).join(", ")}`;
+  if (outcome.searches) return `Searched the sources ${outcome.searches === 1 ? "once" : `${outcome.searches} times`}; nothing matched`;
+  return "Answered without reading passages";
+}
+
 async function runTool(
   call: ToolCall,
   input: TurnInput,
@@ -245,7 +268,7 @@ async function runTool(
   send: Send,
   noteVectorFailure: (failed: boolean) => void,
   budget: number,
-): Promise<{ text: string; passages: Array<{ id: string }> }> {
+): Promise<{ text: string; passages: Array<{ id: string }>; searched?: boolean }> {
   let args: Record<string, unknown> = {};
   try {
     const parsed = JSON.parse(call.function.arguments || "{}");
@@ -273,7 +296,7 @@ async function runTool(
     const ids = wanted.length ? wanted : input.sourceIds;
     const { hits } = await input.stub.search({ query, vector, ...(ids?.length ? { sourceIds: ids } : {}), k: 12 });
     const kept = capByTokens(hits, budget);
-    return { text: hitBlock(kept), passages: kept.flatMap((hit) => hit.passages) };
+    return { text: hitBlock(kept), passages: kept.flatMap((hit) => hit.passages), searched: true };
   }
   if (call.function.name === "read_passages") {
     const n = typeof args.source_id === "string" ? sourceTag(args.source_id) : typeof args.source_id === "number" ? args.source_id : null;

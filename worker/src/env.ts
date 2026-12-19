@@ -28,5 +28,6 @@ export interface Env {
   RETENTION_DAYS?: string;
   RETENTION_WARN_DAYS?: string;
   WHOLE_CONTEXT_TOKENS?: string;
+  WHOLE_CONTEXT_CAP?: string;
   STUDIO_WHOLE_TOKENS?: string;
 }

@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { addSource, api, call, chatBodies, createNotebook, events, json, makeEnv, type GatewayOptions } from "./helpers";
+import { addSource, api, call, chatBodies, createNotebook, events, fakeVector, json, makeEnv, type GatewayOptions } from "./helpers";
 import { MAX_TOOL_ROUNDS } from "../worker/src/chat";
 import type { Env } from "../worker/src/env";
+import { wholeContextLimit } from "../worker/src/limits";
+
+/** Forces retrieval mode: nothing is small enough to read whole, whatever the model. */
+const RETRIEVAL: Partial<Env> = { WHOLE_CONTEXT_TOKENS: "5", WHOLE_CONTEXT_CAP: "5" };
 
 const TEXT = `# On Faction
 
@@ -73,14 +77,15 @@ describe("chat", () => {
             ? { chunks: ["Its causes are sown in human nature [S1.3]."] }
             : { tool_calls: [{ id: `c${body.messages.length}`, name: "search", arguments: JSON.stringify({ query: "causes of faction" }) }] },
       },
-      { WHOLE_CONTEXT_TOKENS: "5" },
+      RETRIEVAL,
     );
     const evs = await events(await ask("Where do factions come from?"));
     expect(evs.at(-1)!.event).toBe("done");
     expect(evs.at(-1)!.data.mode).toBe("search");
     const bodies = await answerBodies(env);
     const rounds = bodies.filter((b) => !b.stream);
-    expect(rounds).toHaveLength(MAX_TOOL_ROUNDS);
+    // The question is searched before the loop; that counts as the first round.
+    expect(rounds).toHaveLength(MAX_TOOL_ROUNDS - 1);
     expect(rounds[0].tools.map((t: any) => t.function.name)).toEqual(["search", "read_passages", "list_sources"]);
     const final = bodies.at(-1);
     expect(final.stream).toBe(true);
@@ -90,13 +95,83 @@ describe("chat", () => {
     expect(evs.some((e) => e.event === "status" && /Searching/u.test(e.data.text))).toBe(true);
   });
 
+  it("retrieval: the question is searched first, so the first model request already holds passages", async () => {
+    const { env, ask } = await setup({ chat: (body) => {
+      const found = /<passage id="(S1\.\d+)"/u.exec(body.messages.map((m: any) => String(m.content ?? "")).join("\n"))?.[1];
+      return { content: found ? `Sown in human nature [${found}].` : "No passages." };
+    } }, RETRIEVAL);
+    const evs = await events(await ask("What are the latent causes of faction?"));
+    expect(evs.some((e) => e.event === "status" && e.data.text === "Searching your sources")).toBe(true);
+    const [first] = await answerBodies(env);
+    expect(first.stream).toBeUndefined();
+    const assistant = first.messages.find((m: any) => m.role === "assistant");
+    expect(assistant.tool_calls[0]).toMatchObject({ id: "pre", type: "function", function: { name: "search" } });
+    expect(JSON.parse(assistant.tool_calls[0].function.arguments)).toEqual({ query: "What are the latent causes of faction?" });
+    const tool = first.messages.find((m: any) => m.role === "tool");
+    expect(tool).toMatchObject({ tool_call_id: "pre" });
+    expect(tool.content).toContain('<passage id="S1.');
+    // The model answered at once, with no tool call: the footer still names the source it read.
+    const done = evs.at(-1)!;
+    expect(done.event).toBe("done");
+    expect(done.data.sources_read).toBe("Searched the source; read passages from S1");
+    expect(evs.filter((e) => e.event === "delta").map((e) => e.data.text).join("")).toContain("[[cite:1]]");
+  });
+
+  it("retrieval: when no search finds anything, the footer says so and counts the searches", async () => {
+    const { ask } = await setup(
+      {
+        // Meaning search is down, and no keyword matches: every search comes back empty.
+        embeddings: (inputs) => (inputs.length === 1 && /zebra/iu.test(inputs[0]!) ? new Response("down", { status: 500 }) : inputs.map(fakeVector)),
+        chat: (body) => {
+          const searches = body.messages.filter((m: any) => m.role === "tool").length;
+          return body.stream || searches >= 2 ? { content: "The sources do not mention zebras. [no-source]" } : { tool_calls: [{ id: "c1", name: "search", arguments: JSON.stringify({ query: "zebra stripes" }) }] };
+        },
+      },
+      RETRIEVAL,
+    );
+    const evs = await events(await ask("Zebra?"));
+    expect(evs.at(-1)!.data.sources_read).toBe("Searched the sources 2 times; nothing matched");
+  });
+
+  it("retrieval: one empty search is reported once", async () => {
+    const { ask } = await setup(
+      {
+        embeddings: (inputs) => (inputs.length === 1 && /zebra/iu.test(inputs[0]!) ? new Response("down", { status: 500 }) : inputs.map(fakeVector)),
+        chat: () => ({ content: "The sources do not mention zebras. [no-source]" }),
+      },
+      RETRIEVAL,
+    );
+    const evs = await events(await ask("Zebra?"));
+    expect(evs.at(-1)!.data.sources_read).toBe("Searched the sources once; nothing matched");
+  });
+
+  it("the whole-read limit follows the model's context window, between the floor and the cap", () => {
+    const l = { wholeContextTokens: 60_000, wholeContextCap: 200_000 };
+    expect(wholeContextLimit(l, null)).toBe(60_000);
+    expect(wholeContextLimit(l, undefined)).toBe(60_000);
+    expect(wholeContextLimit(l, 100_000)).toBe(60_000);
+    expect(wholeContextLimit(l, 256_000)).toBe(128_000);
+    expect(wholeContextLimit(l, 400_000)).toBe(200_000);
+    expect(wholeContextLimit(l, 1_048_576)).toBe(200_000);
+    expect(wholeContextLimit({ wholeContextTokens: 60_000, wholeContextCap: 150_000 }, 400_000)).toBe(150_000);
+  });
+
+  it("a model with a large context window reads more sources whole than the floor allows", async () => {
+    // The floor alone would force retrieval; the default model's 1M window lifts the limit to the cap.
+    const { env, ask } = await setup({ chat: () => ({ content: "Passion [S1.1]." }) }, { WHOLE_CONTEXT_TOKENS: "5" });
+    const evs = await events(await ask("What is a faction?"));
+    expect(evs.at(-1)!.data.mode).toBe("whole");
+    const [body] = await answerBodies(env);
+    expect(body.tools).toBeUndefined();
+  });
+
   it("retrieval: a citation of a passage never returned by a tool is dropped", async () => {
     const { ask } = await setup(
       {
         chat: (body, n) =>
           body.stream ? { chunks: ["Claim [S1.0]."] } : n <= 1 ? { tool_calls: [{ id: "c1", name: "read_passages", arguments: JSON.stringify({ source_id: "S1", from_seq: 2, to_seq: 3 }) }] } : { content: "" , tool_calls: [{ id: "c2", name: "list_sources", arguments: "{}" }] },
       },
-      { WHOLE_CONTEXT_TOKENS: "5" },
+      RETRIEVAL,
     );
     const evs = await events(await ask("Question?"));
     const text = evs.filter((e) => e.event === "delta").map((e) => e.data.text).join("");
@@ -121,7 +196,7 @@ describe("chat", () => {
           return found ? { content: `Its causes are sown in human nature [${found}].` } : { tool_calls: [{ id: "c1", name: "search", arguments: JSON.stringify({ query: "causes of faction" }) }] };
         },
       },
-      { WHOLE_CONTEXT_TOKENS: "5" },
+      RETRIEVAL,
     );
     const first = await events(await ask("Where do factions come from?"));
     expect(first.filter((e) => e.event === "delta").map((e) => e.data.text).join("")).toContain("[[cite:1]]");

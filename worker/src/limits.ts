@@ -11,7 +11,10 @@ export const DEFAULT_LIMITS = {
   ocrBytes: 4 * 1024 * 1024,
   retentionDays: 180,
   retentionWarnDays: 30,
+  /** Questions: sources up to this many tokens are read whole (the floor; larger models get more). */
   wholeContextTokens: 60_000,
+  /** The most the whole-read limit rises to for a model with a large context window. */
+  wholeContextCap: 200_000,
   studioWholeTokens: 150_000,
   pdfBytes: 50 * 1024 * 1024,
   docxBytes: 20 * 1024 * 1024,
@@ -37,10 +40,20 @@ export function limits(env: Env): Limits {
     retentionDays: positive(env.RETENTION_DAYS, d.retentionDays),
     retentionWarnDays: positive(env.RETENTION_WARN_DAYS, d.retentionWarnDays),
     wholeContextTokens: positive(env.WHOLE_CONTEXT_TOKENS, d.wholeContextTokens),
+    wholeContextCap: positive(env.WHOLE_CONTEXT_CAP, d.wholeContextCap),
     studioWholeTokens: positive(env.STUDIO_WHOLE_TOKENS, d.studioWholeTokens),
     pdfBytes: d.pdfBytes,
     docxBytes: d.docxBytes,
   };
+}
+
+/**
+ * How many tokens of sources a question may read whole with this model: half its context window,
+ * never below the floor and never above the cap. The floor when the window is unknown.
+ */
+export function wholeContextLimit(l: Pick<Limits, "wholeContextTokens" | "wholeContextCap">, contextLength: number | null | undefined): number {
+  if (!Number.isInteger(contextLength) || (contextLength ?? 0) <= 0) return l.wholeContextTokens;
+  return Math.max(l.wholeContextTokens, Math.min(l.wholeContextCap, Math.floor((contextLength as number) * 0.5)));
 }
 
 export const DAY_MS = 24 * 60 * 60 * 1000;

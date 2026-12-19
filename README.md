@@ -51,8 +51,11 @@ address or the person's identity.
   about 120 tokens and embeds them with `bge-m3` through the Gateway in resumable steps. Scanned
   pages are read by a vision model after the person confirms.
 - Retrieval: vector scan plus BM25 (FTS5) fused by reciprocal rank, with neighbouring passages.
-- Chat (`worker/src/chat.ts`): small notebooks are read whole; larger ones go through at most four
-  rounds of `search`/`read_passages` tool calls before a streamed answer. The model cites passage
+- Chat (`worker/src/chat.ts`): small notebooks are read whole (up to 60,000 tokens, or half the
+  chosen model's context window up to 200,000); larger ones are searched with the question first,
+  then the model may make up to three more rounds of `search`/`read_passages` tool calls before a
+  streamed answer. The line under an answer says whether it read the sources whole, which sources
+  its passages came from, or that nothing matched. The model cites passage
   IDs (`[S2.14]`); the Worker keeps only IDs it supplied that turn and turns them into numbered
   citation chips.
 - Studio outputs (`worker/src/artifacts/`): one JSON-mode call validated against a schema; an output

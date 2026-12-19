@@ -392,6 +392,35 @@ describe("pieces", () => {
   });
 });
 
+describe("sources pane", () => {
+  it("says indexing goes on only while the page is open, and that a long source's summary covers its opening", async () => {
+    history.replaceState(null, "", "/notebook/n/nb-1");
+    mockApi({
+      ...base,
+      "GET /notebook/api/notebooks/nb-1": () =>
+        json({ notebook: notebook(), sources: [source({ token_estimate: 30_000 }), source({ id: "src-2", n: 2, title: "Jones 2020", token_estimate: 900, status: "indexing", job: { id: "j", state: "embedding", cursor: 1, total: 4 } as never })], threads: [] }),
+      "GET /notebook/api/notebooks/nb-1/notes": () => json({ notes: [] }),
+      "GET /notebook/api/notebooks/nb-1/artifacts": () => json({ artifacts: [] }),
+    });
+    render(<App />);
+    expect(await screen.findByText("Indexing continues while this page is open.")).toBeTruthy();
+    expect(screen.getByText("Summary of the opening pages, and topics")).toBeTruthy();
+  });
+
+  it("says nothing about indexing when every source is ready", async () => {
+    history.replaceState(null, "", "/notebook/n/nb-1");
+    mockApi({
+      ...base,
+      "GET /notebook/api/notebooks/nb-1": () => json({ notebook: notebook(), sources: [source()], threads: [] }),
+      "GET /notebook/api/notebooks/nb-1/notes": () => json({ notes: [] }),
+      "GET /notebook/api/notebooks/nb-1/artifacts": () => json({ artifacts: [] }),
+    });
+    render(<App />);
+    expect(await screen.findByText("Summary and topics")).toBeTruthy();
+    expect(screen.queryByText("Indexing continues while this page is open.")).toBeNull();
+  });
+});
+
 describe("sharing", () => {
   const view = (over: Partial<NotebookSummary> = {}) => () => json({ notebook: notebook({ delete_after: now + 170 * DAY, ...over }), sources: [source()], threads: [] });
   const notebookRoutes = {

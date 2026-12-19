@@ -16,7 +16,7 @@ import type { Caller } from "../identity";
 import { isId } from "../ids";
 import { accessibleNotebook, addShares, contacts, createNotebook, deleteNotebookRow, hasShares, leaveNotebook, listNotebooks, listSharedNotebooks, listSharedWith, rememberContacts, releaseUpload, removeShare, renameNotebook, sharedWithClasses, INVITE_TOKEN, newInviteToken, personShare, putInvitation, redeemInvitation, setDelivery, tokenHash, reserveUpload, setCounts, setOwnerIdentity, sharersWithMe, touchNotebook } from "../index-db";
 import { handlesFor, INVITE_DAYS, sendInvitation, SHARE_LIMITS, sharingAvailable, sharingProfile, splitEmails, taughtClasses } from "../sharing";
-import { limits as limitsOf, type Limits, DAY_MS } from "../limits";
+import { limits as limitsOf, type Limits, DAY_MS, wholeContextLimit } from "../limits";
 import { logChatTurn, logger } from "../logging";
 import { validPages, type PageRange } from "../passages";
 import { sourceSummaryMessages } from "../prompts/chat";
@@ -610,11 +610,11 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
     const env = c.env;
     return eventStream(async (send) => {
       const outcome = await runTurn(
-        { env, stub, credential: c.get("caller").gatewayCredential, threadId: tid, content, model, ...(sourceIds ? { sourceIds } : {}), requestId, signal: c.get("signal"), wholeContextTokens: l.wholeContextTokens, embeddingModel: (await stub.embeddingModel()) ?? embeddingModelOf(env) },
+        { env, stub, credential: c.get("caller").gatewayCredential, threadId: tid, content, model, ...(sourceIds ? { sourceIds } : {}), requestId, signal: c.get("signal"), wholeContextTokens: wholeContextLimit(l, model.context_length), embeddingModel: (await stub.embeddingModel()) ?? embeddingModelOf(env) },
         send,
       );
       const status = outcome.status === "ok" ? 200 : outcome.status === "cancelled" ? 499 : 502;
-      logChatTurn(env, requestId, Date.now() - started, status, outcome.code, `w${outcome.whole ? 1 : 0}_r${outcome.rounds}_c${outcome.citations}_x${outcome.dropped}_u${outcome.uncited}`);
+      logChatTurn(env, requestId, Date.now() - started, status, outcome.code, `w${outcome.whole ? 1 : 0}_r${outcome.rounds}_c${outcome.citations}_x${outcome.dropped}_u${outcome.uncited}_s${outcome.searches}_h${outcome.hits}`);
     });
   });
 

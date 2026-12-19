@@ -77,9 +77,38 @@ function uncitedCore(state: StateCore): void {
   }
 }
 
+/**
+ * A "not in sources" mark belongs to its whole paragraph, not to the word the model happened to
+ * put it after: each paragraph shows it once, at its end.
+ */
+function nosourceCore(state: StateCore): void {
+  for (const token of state.tokens) {
+    if (token.type !== "inline" || !token.children?.some((child) => child.type === "nosource")) continue;
+    const rest: typeof token.children = [];
+    let dropped = false;
+    for (const child of token.children) {
+      if (child.type === "nosource") {
+        dropped = true;
+        continue;
+      }
+      // Where a mark was lifted out from between two words, keep a single space.
+      const before = rest.at(-1);
+      if (dropped && child.type === "text" && before?.type === "text" && /\s$/u.test(before.content)) child.content = child.content.replace(/^\s+/u, "");
+      dropped = false;
+      rest.push(child);
+    }
+    const last = rest.at(-1);
+    if (last?.type === "text") last.content = last.content.replace(/\s+$/u, "");
+    const space = new state.Token("text", "", 0);
+    space.content = " ";
+    token.children = [...rest, ...(rest.length ? [space] : []), new state.Token("nosource", "", 0)];
+  }
+}
+
 function answerMarkdown(): MarkdownItInstance {
   const md = createMarkdown();
   md.inline.ruler.before("link", "cite_chip", citeRule);
+  md.core.ruler.push("nosource_end", nosourceCore);
   md.core.ruler.push("uncited", uncitedCore);
   md.renderer.rules.cite_chip = (tokens, idx, _options, env) => {
     const n = (tokens[idx]?.meta as { n: number }).n;
