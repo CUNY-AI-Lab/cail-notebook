@@ -120,6 +120,25 @@ describe("notebooks", () => {
     expect(listed.objects.some((o) => o.key.includes(source.id))).toBe(false);
   });
 
+  it("accepts slide and image sources; keeps a scaled JPEG as an image source's original, and refuses an oversized one", async () => {
+    const env = await makeEnv({ MAX_OCR_BYTES: "64" } as any);
+    const id = await createNotebook(env);
+    const slides = await addSource(env, id, "Slide one.\n\nSlide two.", { kind: "pptx", title: "deck.pptx", pages: [[0, 11, "1"], [12, 22, "2"]] });
+    expect(slides.kind).toBe("pptx");
+    const image = await addSource(env, id, "Text read from the photograph.", { kind: "image", title: "photo.jpg" });
+    expect(image.kind).toBe("image");
+    const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4]);
+    const put = (sid: string, bytes: Uint8Array, type = "image/jpeg") => call(api(`/notebooks/${id}/sources/${sid}/original`), { method: "PUT", body: bytes, headers: { "content-type": type, "content-length": String(bytes.byteLength) }, env });
+    expect((await put(image.id, jpeg)).status).toBe(201);
+    const got = await call(api(`/notebooks/${id}/sources/${image.id}/original`), { env });
+    expect(got.headers.get("content-type")).toBe("image/jpeg");
+    expect(new Uint8Array(await got.arrayBuffer())).toEqual(jpeg);
+    // Over the OCR byte limit, refused; a JPEG for a slide deck, refused; a PDF for an image, refused.
+    expect((await put(image.id, new Uint8Array(65))).status).toBe(413);
+    expect((await put(slides.id, jpeg)).status).toBe(415);
+    expect((await put(image.id, new TextEncoder().encode("%PDF-1.7"), "application/pdf")).status).toBe(415);
+  });
+
   it("reserves storage before an upload, so concurrent uploads cannot pass the per-person limit together", async () => {
     // 100 bytes allowed; two 60-byte uploads at once: exactly one may be stored.
     const env = await makeEnv({ MAX_STORED_BYTES: "100" });

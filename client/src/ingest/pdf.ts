@@ -2,6 +2,7 @@
 // this origin (the CSP allows nothing else): the worker through Vite's ?url import, the WebAssembly
 // decoders, fonts and character maps from /notebook/pdfjs/ (copied there by vite.config.ts).
 import type { PDFDocumentProxy } from "pdfjs-dist";
+import { base64Of, blobOf, MAX_OCR_BASE64 } from "./image";
 import { pageTextFromItems } from "./pageMap";
 
 const ASSETS = `${import.meta.env.BASE_URL}pdfjs/`;
@@ -67,21 +68,6 @@ export async function renderPage(doc: PDFDocumentProxy, pageNumber: number, canv
   canvas.height = Math.max(1, Math.floor(viewport.height));
   await page.render({ canvas, viewport }).promise;
   page.cleanup();
-}
-
-const MAX_OCR_BASE64 = 3_900_000; // the Worker takes OCR bodies up to 4 MB
-
-function blobOf(canvas: HTMLCanvasElement, quality: number): Promise<Blob> {
-  return new Promise((resolve, reject) => canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("The page could not be turned into an image."))), "image/jpeg", quality));
-}
-
-function base64Of(blob: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result).replace(/^data:[^,]*,/u, ""));
-    reader.onerror = () => reject(new Error("The page image could not be read."));
-    reader.readAsDataURL(blob);
-  });
 }
 
 /** A scanned page as a base64 JPEG (long side ≤ 1600 px), small enough for POST /api/ocr. */

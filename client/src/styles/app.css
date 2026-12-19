@@ -641,3 +641,5 @@ p.uncited { box-shadow: inset 2px 0 0 var(--surface-3); padding-left: var(--s2);
 .find-snippet mark { background: var(--mark); color: inherit; border-radius: 2px; }
 /* The reader's selection buttons, under its page tools. */
 .selection-tools { display: flex; gap: var(--s2); flex-wrap: wrap; }
+.original-image { display: block; max-width: 100%; height: auto; border-radius: var(--r-md); background: var(--surface-2); }
+.drop-progress { font-weight: var(--w-bold); color: var(--ink); }

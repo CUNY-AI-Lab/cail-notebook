@@ -73,7 +73,7 @@ export function CitationPreview({ target, onEnter, onLeave, onDismiss }: { targe
   const [place, setPlace] = useState<{ top: number; left: number } | null>(null);
   const { citation, chip } = target;
   const source = sources.find((s) => s.id === citation.source_id);
-  const unit = source?.kind === "transcript" ? "At" : "Page";
+  const unit = source?.kind === "transcript" ? "At" : source?.kind === "pptx" ? "Slide" : "Page";
 
   useEffect(() => {
     let live = true;

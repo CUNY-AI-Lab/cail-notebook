@@ -39,9 +39,11 @@ const INSTRUCTIONS_MAX = 1000;
 const OCR_OUTPUT_TOKENS = 4000;
 const SUMMARY_INPUT_TOKENS = 6000;
 const DEFAULT_OCR_MODELS = ["qwen3-vl-235b-a22b-instruct", "gemma-4-26b-a4b-it"];
-const ORIGINAL_TYPES: Record<string, "pdf" | "docx"> = {
+// What an original may be, by the source kind it belongs to. A slide deck's original is not kept.
+const ORIGINAL_TYPES: Record<string, "pdf" | "docx" | "image"> = {
   "application/pdf": "pdf",
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
+  "image/jpeg": "image",
 };
 
 const notFound = () => new AppError("not_found", "Not found.", 404);
@@ -550,11 +552,14 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
     await mayChange(access, "source", sid);
     const type = (c.req.header("content-type") ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
     const kind = ORIGINAL_TYPES[type];
-    if (!kind) throw new AppError("invalid_request", "Only PDF and Word (.docx) originals are kept.", 415);
+    if (!kind) throw new AppError("invalid_request", "Only PDF, Word (.docx) and scaled image originals are kept.", 415);
     const length = Number(c.req.header("content-length"));
     if (!Number.isSafeInteger(length) || length <= 0) throw new AppError("length_required", "The upload must declare its size.", 411);
-    if (length > (kind === "pdf" ? l.pdfBytes : l.docxBytes)) throw new AppError("body_too_large", kind === "pdf" ? "PDFs can be up to 50 MB." : "Word files can be up to 20 MB.", 413);
-    await viaStore(stub.getSource(sid));
+    const max = kind === "pdf" ? l.pdfBytes : kind === "docx" ? l.docxBytes : l.ocrBytes;
+    if (length > max) throw new AppError("body_too_large", kind === "pdf" ? "PDFs can be up to 50 MB." : kind === "docx" ? "Word files can be up to 20 MB." : "The scaled image is too large to keep.", 413);
+    const target = await viaStore(stub.getSource(sid));
+    // An image is kept only as the original of an image source.
+    if ((kind === "image") !== (target.kind === "image")) throw new AppError("invalid_request", "This original does not match the kind of source.", 415);
     const body = c.req.raw.body;
     if (!body) throw new AppError("invalid_request", "The upload was empty.", 400);
     // Hold the bytes first (atomically, in D1) so concurrent uploads cannot together pass the limit.

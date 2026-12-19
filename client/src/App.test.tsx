@@ -5,6 +5,7 @@ import type { Citation, Message, NotebookSummary, SourceSummary } from "../../sh
 import { App } from "./App";
 import { AnswerView } from "./chat/AnswerView";
 import { QuotaChip } from "./components/Shell";
+import { forgetFinds } from "./sources/FindInSources";
 
 const DAY = 86_400_000;
 const now = Date.now();
@@ -41,6 +42,7 @@ const base = {
 
 beforeEach(() => {
   history.replaceState(null, "", "/notebook/");
+  forgetFinds();
 });
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -857,5 +859,44 @@ describe("Go to… offers to find what matches no command", () => {
     await waitFor(() => expect(calls.some((c) => c.url.endsWith("/find?q=zebra%20crossing"))).toBe(true));
     expect(await screen.findByText("Nothing found")).toBeTruthy();
     expect((screen.getByRole("searchbox", { name: "Find in sources" }) as HTMLInputElement).value).toBe("zebra crossing");
+  });
+});
+
+describe("fetching a web page again", () => {
+  it("adds a new copy and, only once it is ready, offers to remove the old one", async () => {
+    history.replaceState(null, "", "/notebook/n/nb-1");
+    let release: () => void = () => undefined;
+    const stepped = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const old = source({ id: "src-1", n: 1, kind: "url", title: "Flood page", origin: "https://example.org/flood", has_original: false, original_type: null });
+    const fresh = source({ id: "src-2", n: 2, kind: "url", title: "Flood page", origin: "https://example.org/flood", has_original: false, original_type: null });
+    const calls = mockApi({
+      ...base,
+      "GET /notebook/api/notebooks/nb-1": () => json({ notebook: notebook(), sources: [old], threads: [] }),
+      "GET /notebook/api/notebooks/nb-1/notes": () => json({ notes: [] }),
+      "GET /notebook/api/notebooks/nb-1/artifacts": () => json({ artifacts: [] }),
+      "POST /notebook/api/notebooks/nb-1/sources/from-url": () => json({ source: { ...fresh, status: "indexing", job: { id: "j-2", source_id: "src-2", state: "embedding", cursor: 0, total: 1 } } }, 201),
+    });
+    // The indexing step answers only when released.
+    const fetchMock = globalThis.fetch as unknown as { getMockImplementation: () => (input: RequestInfo | URL, init?: RequestInit) => Promise<Response> };
+    const inner = fetchMock.getMockImplementation();
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes("/jobs/j-2/step")) {
+        await stepped;
+        return json({ job: { id: "j-2", source_id: "src-2", state: "done", cursor: 1, total: 1 }, source: fresh });
+      }
+      return inner(input, init);
+    }));
+    render(<App />);
+    await userEvent.click(await screen.findByRole("button", { name: "Actions for S1" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Fetch again" }));
+    await screen.findByRole("button", { name: /Open S2: Flood page/u });
+    expect(calls.find((c) => c.url.endsWith("/sources/from-url"))?.body).toEqual({ url: "https://example.org/flood" });
+    expect(screen.queryByText(/A newer copy was added as S2/u)).toBeNull();
+    release();
+    expect(await screen.findByText(/A newer copy was added as S2\. Remove this one\?/u)).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Keep both, hide this note about S1" }));
+    expect(screen.queryByText(/A newer copy was added/u)).toBeNull();
   });
 });

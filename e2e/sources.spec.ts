@@ -94,3 +94,18 @@ test("find in sources: a word finds its passage, the hit opens the reader marked
   await expect(page.getByRole("searchbox", { name: "Find in sources" })).toBeVisible();
   expect(await overflowsSideways(page)).toBe(false);
 });
+
+test("a PowerPoint deck becomes a source with one page per slide; a passage on slide 2 opens there", async ({ page }) => {
+  const { buildPptx } = await import("../client/src/ingest/pptxFixture");
+  await newNotebook(page, `Slides ${Date.now()}`);
+  await page.getByRole("button", { name: "Add source" }).click();
+  await page.getByRole("dialog", { name: "Add a source" }).getByLabel("Files", { exact: true }).setInputFiles([{ name: "floods.pptx", mimeType: "application/vnd.openxmlformats-officedocument.presentationml.presentation", buffer: Buffer.from(await buildPptx(true)) }]);
+  const list = page.getByRole("list", { name: "Sources" });
+  await expect(list.getByText("Ready")).toBeVisible({ timeout: 20_000 });
+  await expect(list.getByText("Slides", { exact: true })).toBeVisible();
+  await expect(list.getByText("2 slides")).toBeVisible();
+  await page.getByRole("searchbox", { name: "Find in sources" }).fill("decade");
+  await page.getByRole("button", { name: /^Slide 2 .*Recovery took a decade/u }).click();
+  const reader = page.getByRole("complementary", { name: "Source reader" });
+  await expect(reader.getByRole("region", { name: "Slide 2" }).locator("mark.cited-passage")).toContainText("Recovery took a decade");
+});

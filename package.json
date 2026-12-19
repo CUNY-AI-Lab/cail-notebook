@@ -42,6 +42,7 @@
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "5.2.0",
     "jsdom": "27.4.0",
+    "jszip": "3.10.2",
     "mammoth": "1.13.1",
     "markdown-it": "15.1.0",
     "pdfjs-dist": "6.5.438",

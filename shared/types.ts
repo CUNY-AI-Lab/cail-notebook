@@ -1,7 +1,7 @@
 // API shapes shared by the Worker and the client. JSON only.
 
-export type SourceKind = "pdf" | "docx" | "text" | "url" | "transcript";
-export const SOURCE_KINDS: readonly SourceKind[] = ["pdf", "docx", "text", "url", "transcript"];
+export type SourceKind = "pdf" | "docx" | "text" | "url" | "transcript" | "pptx" | "image";
+export const SOURCE_KINDS: readonly SourceKind[] = ["pdf", "docx", "text", "url", "transcript", "pptx", "image"];
 export type SourceStatus = "received" | "ocr" | "indexing" | "ready" | "failed";
 export type JobStateName = "embedding" | "summarising" | "done";
 

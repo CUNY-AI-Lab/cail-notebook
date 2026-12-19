@@ -32,6 +32,11 @@ export interface NotebookState {
   /** Files being read and saved, each shown as a row until it becomes a source. */
   uploads: Upload[];
   uploadFiles: (files: File[], language?: string) => void;
+  /** Web addresses, each fetched as its own row; `replaces` marks "Fetch again" of that source. */
+  uploadUrls: (urls: string[], language?: string, replaces?: string) => void;
+  /** "Fetch again": an old source's ID → the newer copy's ID, until dismissed or removed. */
+  newerCopies: ReadonlyMap<string, string>;
+  dismissNewer: (sourceId: string) => void;
   uploadAction: (id: string, action: UploadAction) => void;
   /**
    * The sources questions and study aids use: the viewer's ticked ones that have not failed and are

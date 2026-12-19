@@ -5,6 +5,7 @@ import type { SourceSummary } from "../../../shared/types";
 import { endpoints, type NewSource } from "../api/endpoints";
 import { isAbort, messageOf } from "../api/client";
 import { readDocx } from "./docx";
+import { readPptx } from "./pptx";
 import { buildPageMap, isScanned } from "./pageMap";
 import { extractPages, openPdf, pageImage } from "./pdf";
 import { parseMediaToolsJson, parseSrt, parseVtt, transcriptToText } from "./transcripts";
@@ -12,6 +13,8 @@ import { parseMediaToolsJson, parseSrt, parseVtt, transcriptToText } from "./tra
 export const LIMITS = {
   pdfBytes: 50 * 1024 * 1024,
   docxBytes: 20 * 1024 * 1024,
+  pptxBytes: 50 * 1024 * 1024,
+  imageBytes: 30 * 1024 * 1024,
   textBytes: 8 * 1024 * 1024,
   chars: 1_500_000,
   pdfPages: 800,
@@ -22,16 +25,23 @@ export const LIMITS = {
 export const MIME = {
   pdf: "application/pdf",
   docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  jpeg: "image/jpeg",
 } as const;
 
-export type FileType = "pdf" | "docx" | "text" | "srt" | "vtt" | "json";
+export type FileType = "pdf" | "docx" | "pptx" | "image" | "text" | "srt" | "vtt" | "json";
 
-export const ACCEPT = ".pdf,.docx,.txt,.md,.markdown,.srt,.vtt,.json,application/pdf,text/plain,text/markdown";
+export const ACCEPT = ".pdf,.docx,.pptx,.jpg,.jpeg,.png,.webp,.txt,.md,.markdown,.srt,.vtt,.json,application/pdf,image/jpeg,image/png,image/webp,text/plain,text/markdown";
+
+/** A legacy PowerPoint file, which cannot be read here. */
+export const isLegacyPpt = (file: { name: string; type: string }) => /\.ppt$/iu.test(file.name) || file.type === "application/vnd.ms-powerpoint";
 
 export function fileType(file: { name: string; type: string }): FileType | null {
   const ext = /\.([a-z0-9]+)$/iu.exec(file.name)?.[1]?.toLowerCase() ?? "";
   if (ext === "pdf" || file.type === MIME.pdf) return "pdf";
   if (ext === "docx" || file.type === MIME.docx) return "docx";
+  if (ext === "pptx" || file.type === MIME.pptx) return "pptx";
+  if (["jpg", "jpeg", "png", "webp"].includes(ext) || ["image/jpeg", "image/png", "image/webp"].includes(file.type)) return "image";
   if (ext === "srt") return "srt";
   if (ext === "vtt" || file.type === "text/vtt") return "vtt";
   if (ext === "json" || file.type === "application/json") return "json";
@@ -71,8 +81,22 @@ function checkLength(text: string): void {
   if (text.length > LIMITS.chars) throw new IngestError("This source is longer than the 1.5 million characters one source can hold. Split it into parts.");
 }
 
-/** A text-like file (TXT/MD, SRT, VTT, Media Tools JSON, DOCX) read into a new source. */
-export async function readTextFile(file: File, type: Exclude<FileType, "pdf">): Promise<{ source: Omit<NewSource, "title" | "language">; original?: { blob: Blob; type: string } }> {
+/** A text-like file (TXT/MD, SRT, VTT, Media Tools JSON, DOCX, PPTX) read into a new source. */
+export async function readTextFile(file: File, type: Exclude<FileType, "pdf" | "image">): Promise<{ source: Omit<NewSource, "title" | "language">; original?: { blob: Blob; type: string } }> {
+  if (type === "pptx") {
+    if (file.size > LIMITS.pptxBytes) throw new IngestError("Slide decks can be up to 50 MB.");
+    let slides: Awaited<ReturnType<typeof readPptx>>;
+    try {
+      slides = await readPptx(await fileBytes(file));
+    } catch (error) {
+      throw new IngestError(messageOf(error));
+    }
+    if (!slides.length) throw new IngestError("No slides were found in this file.");
+    const { text, pages } = buildPageMap(slides.map((s) => s.text), slides.map((s) => String(s.number)));
+    checkLength(text);
+    // The deck itself is not kept.
+    return { source: { kind: "pptx", text, pages } };
+  }
   if (type === "docx") {
     if (file.size > LIMITS.docxBytes) throw new IngestError("Word files can be up to 20 MB.");
     let text: string;

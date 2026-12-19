@@ -12,6 +12,35 @@ import { askText, readSelection, selectionNote, type ReaderSelection } from "./s
 
 const NEED_SELECTION = "Select some text in the source first";
 
+/** The page unit a reader shows for a kind of source. */
+export const pageUnit = (kind: string | undefined) => (kind === "transcript" ? "At" : kind === "pptx" ? "Slide" : "Page");
+
+/** An image source's kept original, shown from a blob URL. */
+function OriginalImage({ notebookId, sourceId, title }: { notebookId: string; sourceId: string; title: string }) {
+  const [url, setUrl] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    let made: string | null = null;
+    endpoints.getOriginal(notebookId, sourceId, controller.signal).then(
+      (bytes) => {
+        made = URL.createObjectURL(new Blob([bytes], { type: "image/jpeg" }));
+        setUrl(made);
+      },
+      (e) => {
+        if (!controller.signal.aborted) setError(messageOf(e));
+      },
+    );
+    return () => {
+      controller.abort();
+      if (made) URL.revokeObjectURL(made);
+    };
+  }, [notebookId, sourceId]);
+  if (error) return <p className="error-text" role="alert">{error}</p>;
+  if (!url) return <Skeleton label="Loading the image"><span className="skeleton skeleton-line" /></Skeleton>;
+  return <img className="original-image" src={url} alt={`Original image of ${title}`} />;
+}
+
 /** "Ask about selection" and "Add selection to a note": enabled while text in the reader is selected. */
 function SelectionTools({ textRef, view, sourceN }: { textRef: RefObject<HTMLDivElement | null>; view: TextWindow; sourceN: number }) {
   const { notebookId, draftQuestion, setNotes } = useNotebook();
@@ -138,9 +167,10 @@ function SourceReader({ target }: { target: ViewerTarget }) {
   }, [view]);
 
   const transcript = source?.kind === "transcript";
-  const pages = view ? slicePages(view, target.seq, transcript ? "At" : "Page") : [];
+  const pages = view ? slicePages(view, target.seq, pageUnit(source?.kind)) : [];
   const highlightedPage = pages.find((p) => p.pieces.some((piece) => piece.mark))?.index ?? view?.from ?? 0;
   const canShowOriginal = Boolean(source?.has_original && source.original_type === "application/pdf");
+  const canShowImage = Boolean(source?.has_original && source.kind === "image");
   const citedPage = view?.pages.find((p) => p.index === highlightedPage);
 
   let content: ReactNode;
@@ -188,7 +218,7 @@ function SourceReader({ target }: { target: ViewerTarget }) {
       <div className="viewer-tools">
         {view ? (
           <p className="viewer-position">
-            {view.page_count > 1 ? `${transcript ? "Sections" : "Pages"} ${view.from + 1}–${view.to + 1} of ${view.page_count}` : ""}
+            {view.page_count > 1 ? `${transcript ? "Sections" : source?.kind === "pptx" ? "Slides" : "Pages"} ${view.from + 1}–${view.to + 1} of ${view.page_count}` : ""}
           </p>
         ) : null}
         <div className="viewer-buttons">
@@ -207,10 +237,17 @@ function SourceReader({ target }: { target: ViewerTarget }) {
               {original === null ? "Show original page" : "Show text"}
             </button>
           ) : null}
+          {canShowImage && view ? (
+            <button type="button" className="button secondary small" aria-pressed={original !== null} onClick={() => setOriginal((o) => (o === null ? 0 : null))}>
+              {original === null ? "Show original image" : "Show text"}
+            </button>
+          ) : null}
         </div>
       </div>
       {original === null && view && source ? <SelectionTools textRef={textRef} view={view} sourceN={source.n} /> : null}
-      {original !== null && canShowOriginal ? (
+      {original !== null && canShowImage && source ? (
+        <OriginalImage notebookId={notebookId} sourceId={target.sourceId} title={source.title} />
+      ) : original !== null && canShowOriginal ? (
         <OriginalPage notebookId={notebookId} sourceId={target.sourceId} pageIndex={original} pageLabel={citedPage?.label ?? null} />
       ) : (
         content

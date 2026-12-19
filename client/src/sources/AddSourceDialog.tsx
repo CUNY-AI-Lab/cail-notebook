@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { MAX_ADDRESSES, parseAddresses } from "./addresses";
 import type { SourceSummary } from "../../../shared/types";
 import { isAbort, messageOf } from "../api/client";
 import { endpoints, type NewSource } from "../api/endpoints";
@@ -30,7 +31,7 @@ const MODES: Array<{ id: Mode; label: string }> = [
  * dropped anywhere on the notebook). Pasted text and web addresses are added here.
  */
 export function AddSourceDialog({ onClose, initialMode = "file" }: { onClose: () => void; initialMode?: AddMode }) {
-  const { notebookId, updateSource, index, touched, uploadFiles } = useNotebook();
+  const { notebookId, updateSource, index, touched, uploadFiles, uploadUrls } = useNotebook();
   const { refreshQuota } = useApp();
   const [mode, setMode] = useState<Mode>(initialMode);
   const [phase, setPhase] = useState<Phase>("form");
@@ -148,8 +149,17 @@ export function AddSourceDialog({ onClose, initialMode = "file" }: { onClose: ()
         return;
       }
       if (mode === "url") {
-        const address = url.trim();
-        if (!/^https?:\/\/\S+$/iu.test(address)) throw new IngestError("Give a web address that starts with http:// or https://.");
+        const parsed = parseAddresses(url);
+        if (parsed.invalid.length) throw new IngestError(`Each line should be one web address that starts with http:// or https://. Check: ${parsed.invalid[0]}`);
+        if (parsed.tooMany) throw new IngestError(`Add up to ${MAX_ADDRESSES} addresses at a time.`);
+        if (!parsed.urls.length) throw new IngestError("Give a web address that starts with http:// or https://.");
+        if (parsed.urls.length > 1) {
+          // Several: each becomes a row in the sources list with its own result.
+          uploadUrls(parsed.urls, language || undefined);
+          onClose();
+          return;
+        }
+        const address = parsed.urls[0] as string;
         const signal = (controller.current = new AbortController()).signal;
         setPhase("reading");
         setProgress("Fetching the page…");
@@ -256,7 +266,7 @@ export function AddSourceDialog({ onClose, initialMode = "file" }: { onClose: ()
                     onClose();
                   }}
                 />
-                <p className="help">Choose one or several. PDF (up to 50 MB; scanned pages can be read by a vision model), Word .docx (20 MB), TXT or Markdown, SRT or VTT captions, or a Media Tools transcript (.json). You can also drop files anywhere on the notebook.</p>
+                <p className="help">Choose one or several. PDF (up to 50 MB; scanned pages can be read by a vision model), Word .docx (20 MB), PowerPoint .pptx (50 MB; the text and speaker notes), an image (JPEG, PNG or WebP, read by a vision model), TXT or Markdown, SRT or VTT captions, or a Media Tools transcript (.json). You can also drop files anywhere on the notebook.</p>
               </div>
             </>
           ) : null}
@@ -268,16 +278,16 @@ export function AddSourceDialog({ onClose, initialMode = "file" }: { onClose: ()
           ) : null}
           {mode === "url" ? (
             <div className="field">
-              <label htmlFor={ids.url}>Web address</label>
-              <input id={ids.url} type="url" inputMode="url" placeholder="https://" value={url} disabled={busy} onChange={(e) => setUrl(e.target.value)} />
-              <p className="help">The page's main text is kept, not its layout or images. A link to a PDF is read like an uploaded PDF.</p>
+              <label htmlFor={ids.url}>Web addresses</label>
+              <textarea id={ids.url} rows={3} inputMode="url" placeholder="https://" value={url} disabled={busy} onChange={(e) => setUrl(e.target.value)} spellCheck={false} autoComplete="off" />
+              <p className="help">One address per line, up to {MAX_ADDRESSES}. Each page's main text is kept, not its layout or images. A link to a PDF is read like an uploaded PDF.</p>
             </div>
           ) : null}
 
           {mode !== "file" ? (
             <div className="field-row">
               <div className="field">
-                <label htmlFor={ids.title}>Title {mode !== "paste" ? <span className="optional">(optional)</span> : null}</label>
+                <label htmlFor={ids.title}>Title {mode !== "paste" ? <span className="optional">{mode === "url" ? "(optional; one address only)" : "(optional)"}</span> : null}</label>
                 <input id={ids.title} value={title} maxLength={300} disabled={busy} onChange={(e) => setTitle(e.target.value)} />
               </div>
               <div className="field field-narrow">

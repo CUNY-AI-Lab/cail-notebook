@@ -99,6 +99,8 @@ export function NotebookView({ id }: { id: string }) {
   const uploadQueue = useRef<UploadQueue | null>(null);
   const [uploads, setUploads] = useState<Upload[]>([]);
   const [notices, setNotices] = useState<Map<string, string>>(new Map());
+  // "Fetch again": old source ID → the newer copy's ID.
+  const [newer, setNewer] = useState<Map<string, string>>(new Map());
   const [announce, setAnnounce] = useState("");
   // Sources removed but held for Undo: job updates must not bring them back.
   const removed = useRef<Set<string>>(new Set());
@@ -130,6 +132,7 @@ export function NotebookView({ id }: { id: string }) {
       updateSource(saved.source);
       jobs.enqueue(saved.source);
       if (saved.notice) setNotices((m) => new Map(m).set(saved.source.id, saved.notice as string));
+      if (saved.replaces) setNewer((m) => new Map(m).set(saved.replaces as string, saved.source.id));
       if (saved.usedOcr) refreshQuota();
       setNotebook((n) => (n ? { ...n, last_active_at: Date.now() } : n));
     });
@@ -186,6 +189,11 @@ export function NotebookView({ id }: { id: string }) {
     if (!files.length) return;
     uploadQueue.current?.add(files, language);
     setAnnounce(`${plural(files.length, "file")} added to the Sources list.`);
+  }, []);
+  const uploadUrls = useCallback((urls: string[], language?: string, replaces?: string) => {
+    if (!urls.length) return;
+    uploadQueue.current?.addUrls(urls, language, replaces);
+    setAnnounce(replaces ? "Fetching the page again." : `${plural(urls.length, "web address", "web addresses")} added to the Sources list.`);
   }, []);
   const role = notebook?.role ?? "owner";
   const canAdd = role === "owner" || settings.members_can_add;
@@ -298,6 +306,13 @@ export function NotebookView({ id }: { id: string }) {
       addSource: (mode = "file") => setAdding(mode),
       uploads,
       uploadFiles,
+      uploadUrls,
+      newerCopies: newer,
+      dismissNewer: (sid) => setNewer((m) => {
+        const next = new Map(m);
+        next.delete(sid);
+        return next;
+      }),
       uploadAction: (uid, action) => {
         const q = uploadQueue.current;
         if (!q) return;
@@ -326,7 +341,7 @@ export function NotebookView({ id }: { id: string }) {
         return next;
       }),
     }),
-    [id, loaded, sources, updateSource, jobErrors, activeJob, notes, touched, uploads, uploadFiles, removeWithUndo, sourceScope, notices, offer, role, notebook?.member_count, canAdd, settings, ticks, setTick, ticksDiffer, resetTicks],
+    [id, loaded, sources, updateSource, jobErrors, activeJob, notes, touched, uploads, uploadFiles, uploadUrls, newer, removeWithUndo, sourceScope, notices, offer, role, notebook?.member_count, canAdd, settings, ticks, setTick, ticksDiffer, resetTicks],
   );
 
   const keep = async () => {

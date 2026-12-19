@@ -5,12 +5,15 @@ import type { FindHit, FindResult } from "../../../shared/types";
 import { messageOf } from "../api/client";
 import { endpoints } from "../api/endpoints";
 import { useNotebook } from "../pages/notebookContext";
+import { pageUnit } from "../viewer/SourceViewer";
 
 export const FIND_DELAY_MS = 300;
 
 // The last find of each notebook, so the results are still there after a hit's reader closes (the
 // reader takes the sources pane's place on a wide screen, so the pane is mounted afresh).
 const remembered = new Map<string, { query: string; result: FindResult }>();
+/** Forgets every remembered find (for tests, and a fresh start). */
+export const forgetFinds = () => remembered.clear();
 
 /** What the polite status says about a result (pure). */
 export function findStatus(result: FindResult): string {
@@ -36,7 +39,8 @@ function Snippet({ hit }: { hit: FindHit }) {
 
 /** The results, grouped by source in source order. */
 function FindResults({ result }: { result: FindResult }) {
-  const { openViewer } = useNotebook();
+  const { openViewer, sources } = useNotebook();
+  const unitOf = (id: string) => pageUnit(sources.find((s) => s.id === id)?.kind);
   const groups: Array<{ id: string; n: number; title: string; hits: FindHit[] }> = [];
   for (const hit of result.hits) {
     const last = groups.at(-1);
@@ -54,7 +58,7 @@ function FindResults({ result }: { result: FindResult }) {
             {group.hits.map((hit) => (
               <li key={hit.seq}>
                 <button type="button" className="find-hit" onClick={(e) => openViewer({ sourceId: hit.source_id, seq: hit.seq, opener: e.currentTarget })}>
-                  {hit.page ? <span className="find-page">Page {hit.page}</span> : null}{" "}
+                  {hit.page ? <span className="find-page">{unitOf(hit.source_id)} {hit.page}</span> : null}{" "}
                   <span className="find-snippet">
                     <Snippet hit={hit} />
                   </span>

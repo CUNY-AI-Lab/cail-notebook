@@ -66,19 +66,30 @@ describe("adding a source", () => {
     expect((await within(dialog).findByRole("alert")).textContent).toBe("A notebook can hold 50 sources. Remove one to add another.");
   });
 
+  it("refuses an older .ppt file with a way forward", async () => {
+    mock({});
+    render(<NotebookView id="nb-1" />);
+    await userEvent.click(await screen.findByRole("button", { name: "Add source" }));
+    const dialog = await screen.findByRole("dialog", { name: "Add a source" });
+    await userEvent.upload(within(dialog).getByLabelText("Files"), new File(["x"], "old-deck.ppt"), { applyAccept: false });
+    const list = await screen.findByRole("list", { name: "Sources" });
+    const row = within(list).getByText("old-deck.ppt", { selector: ".upload-name" }).closest("li") as HTMLElement;
+    expect(row.textContent).toMatch(/Save it as \.pptx first\./u);
+  });
+
   it("refuses a file type it cannot read, in its own row, with a plain message", async () => {
     const calls = mock({});
     render(<NotebookView id="nb-1" />);
     await userEvent.click(await screen.findByRole("button", { name: "Add source" }));
     const dialog = await screen.findByRole("dialog", { name: "Add a source" });
-    await userEvent.upload(within(dialog).getByLabelText("Files"), new File(["x"], "slides.pptx"), { applyAccept: false });
+    await userEvent.upload(within(dialog).getByLabelText("Files"), new File(["x"], "budget.xlsx"), { applyAccept: false });
     const list = await screen.findByRole("list", { name: "Sources" });
-    const row = within(list).getByText("slides.pptx", { selector: ".upload-name" }).closest("li") as HTMLElement;
+    const row = within(list).getByText("budget.xlsx", { selector: ".upload-name" }).closest("li") as HTMLElement;
     expect(row.textContent).toMatch(/cannot be added/u);
     expect(within(row).queryByRole("button", { name: /Retry/u })).toBeNull();
     expect(calls.some((c) => c.key === "POST /notebook/api/notebooks/nb-1/sources")).toBe(false);
-    await userEvent.click(within(row).getByRole("button", { name: "Remove slides.pptx" }));
-    expect(screen.queryByText("slides.pptx")).toBeNull();
+    await userEvent.click(within(row).getByRole("button", { name: "Remove budget.xlsx" }));
+    expect(screen.queryByText("budget.xlsx")).toBeNull();
   });
 
   it("choosing three files creates three rows at once, saved one after another", async () => {

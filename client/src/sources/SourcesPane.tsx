@@ -10,9 +10,44 @@ import { useNotebook } from "../pages/notebookContext";
 import type { Upload } from "./uploads";
 import { useCommands, useQueryCommands } from "../lib/commands";
 import { FindInSources } from "./FindInSources";
+import { progressSummary } from "./addresses";
+
+export const SUMMARY_EVERY_MS = 5000;
+
+/** "12 of 40 ready" above the list while a big drop is in progress; announced at most every five seconds. */
+function DropProgress({ text }: { text: string | null }) {
+  const [spoken, setSpoken] = useState(text ?? "");
+  const last = useRef(0);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    const say = () => {
+      last.current = Date.now();
+      timer.current = null;
+      setSpoken(text ?? "");
+    };
+    const wait = SUMMARY_EVERY_MS - (Date.now() - last.current);
+    if (wait <= 0) say();
+    else if (!timer.current) timer.current = setTimeout(say, wait);
+  }, [text]);
+  useEffect(() => () => {
+    if (timer.current) clearTimeout(timer.current);
+  }, []);
+  return (
+    <>
+      {text ? (
+        <p className="pane-note drop-progress" aria-hidden="true">
+          {text}
+        </p>
+      ) : null}
+      <p className="sr-only" role="status" aria-live="polite">
+        {spoken}
+      </p>
+    </>
+  );
+}
 import { Skeleton } from "../components/Skeleton";
 
-const KIND_LABEL: Record<SourceKind, string> = { pdf: "PDF", docx: "Word", text: "Text", url: "Web page", transcript: "Transcript" };
+const KIND_LABEL: Record<SourceKind, string> = { pdf: "PDF", docx: "Word", text: "Text", url: "Web page", transcript: "Transcript", pptx: "Slides", image: "Image" };
 
 /** Above this, a source's summary is written from its opening pages only (the Worker's summary input). */
 const SUMMARY_COVERS_TOKENS = 20_000;
@@ -50,7 +85,7 @@ function leave(row: HTMLElement | null, done: () => void) {
 }
 
 function SourceItem({ source }: { source: SourceSummary }) {
-  const { notebookId, updateSource, openViewer, index, jobErrors, activeJob, removeWithUndo, notices, dismissNotice, ticks, setTick, role } = useNotebook();
+  const { notebookId, sources, updateSource, openViewer, index, jobErrors, activeJob, removeWithUndo, notices, dismissNotice, ticks, setTick, role, canAdd, uploadUrls, newerCopies, dismissNewer } = useNotebook();
   const [renaming, setRenaming] = useState(false);
   const [draft, setDraft] = useState(source.title);
   const [error, setError] = useState<string | null>(null);
@@ -138,9 +173,13 @@ function SourceItem({ source }: { source: SourceSummary }) {
   };
 
   const web = source.origin && /^https?:\/\//u.test(source.origin) ? source.origin : null;
+  // "Fetch again" adds a new copy (old citations stay valid); once it is ready, offer to remove this one.
+  const newerId = newerCopies.get(source.id);
+  const newerCopy = newerId ? sources.find((s) => s.id === newerId && s.status === "ready") : undefined;
   const items: MenuItem[] = [
     ...(mayChange ? [{ label: "Rename", onSelect: () => { setDraft(source.title); setRenaming(true); } }] : []),
     ...(web ? [{ label: "Open the web page", onSelect: () => window.open(web, "_blank", "noopener,noreferrer") }] : []),
+    ...(web && canAdd && source.status === "ready" ? [{ label: "Fetch again", onSelect: () => uploadUrls([web], source.language ?? undefined, source.id) }] : []),
     ...(mayChange && source.status === "ready" ? [{ label: "Refresh summary", onSelect: () => void refresh(), disabled: Boolean(source.job) }] : []),
     ...(mayChange ? [{ label: "Remove", onSelect: remove, danger: true }] : []),
   ];
@@ -177,7 +216,7 @@ function SourceItem({ source }: { source: SourceSummary }) {
       </div>
       <p className="source-meta">
         <span>{KIND_LABEL[source.kind]}</span>
-        {source.page_count > 0 ? <span>{plural(source.page_count, source.kind === "transcript" ? "section" : "page")}</span> : null}
+        {source.page_count > 0 ? <span>{plural(source.page_count, source.kind === "transcript" ? "section" : source.kind === "pptx" ? "slide" : "page")}</span> : null}
         <span ref={pill} className={`status-pill status-pill-${source.status}`}>
           {statusText(source)}
         </span>
@@ -191,6 +230,19 @@ function SourceItem({ source }: { source: SourceSummary }) {
           {notice}{" "}
           <button type="button" className="text-button" onClick={() => dismissNotice(source.id)}>
             OK<span className="sr-only">, hide this note about S{source.n}</span>
+          </button>
+        </p>
+      ) : null}
+      {newerCopy ? (
+        <p className="notice source-notice">
+          A newer copy was added as S{newerCopy.n}. {mayChange ? "Remove this one?" : null}{" "}
+          {mayChange ? (
+            <button type="button" className="text-button" onClick={() => { dismissNewer(source.id); remove(); }}>
+              Remove<span className="sr-only"> S{source.n}</span>
+            </button>
+          ) : null}{" "}
+          <button type="button" className="text-button" onClick={() => dismissNewer(source.id)}>
+            {mayChange ? "Keep both" : "OK"}<span className="sr-only">, hide this note about S{source.n}</span>
           </button>
         </p>
       ) : null}
@@ -243,7 +295,11 @@ function UploadItem({ upload }: { upload: Upload }) {
       </p>
       {upload.progress !== null ? <progress className="source-progress" max={1} value={upload.progress} aria-label={`Reading ${upload.name}`} /> : null}
       <div className="upload-actions">
-        {upload.state === "scanned" ? (
+        {upload.state === "scanned" && upload.image ? (
+          <button type="button" className="button primary small" onClick={act("read-scanned")}>
+            Read the image
+          </button>
+        ) : upload.state === "scanned" ? (
           <>
             <button type="button" className="button primary small" onClick={act("read-scanned")}>
               Read scanned pages
@@ -327,6 +383,7 @@ export function SourcesPane({ collapse }: { collapse?: ReactNode }) {
         </p>
       ) : null}
       {loaded && indexing ? <p className="pane-note">Indexing continues while this page is open.</p> : null}
+      {loaded ? <DropProgress text={progressSummary(sources, uploads.length)} /> : null}
       {loaded && sources.some((s) => s.status === "ready") ? <FindInSources onActive={setFinding} request={findRequest} /> : null}
       {!finding && (sources.length || uploads.length) ? (
         <ul ref={list} className="source-list" aria-labelledby="sources-heading">

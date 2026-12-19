@@ -4,7 +4,9 @@
 // with the other files meanwhile. Nothing about a file's content is logged.
 import type { SourceSummary } from "../../../shared/types";
 import { isAbort, messageOf } from "../api/client";
-import { fileBytes, fileType, IngestError, LIMITS, MIME, ocrPages, pdfSource, readPdf, readTextFile, submitSource, titleFromName, type PdfRead } from "../ingest/ingest";
+import { endpoints } from "../api/endpoints";
+import { scaleImage } from "../ingest/image";
+import { fileBytes, fileType, IngestError, isLegacyPpt, LIMITS, MIME, ocrPages, pdfSource, readPdf, readTextFile, submitSource, titleFromName, type PdfRead } from "../ingest/ingest";
 import { plural } from "../lib/format";
 
 export type UploadState = "waiting" | "reading" | "scanned" | "ocr" | "saving" | "failed";
@@ -19,6 +21,8 @@ export interface Upload {
   progress: number | null;
   /** Whether Retry can help (not for a kind of file that can't be added). */
   retry: boolean;
+  /** An image waiting for the person to agree to read it with the vision model. */
+  image?: boolean;
 }
 
 export interface Saved {
@@ -27,16 +31,27 @@ export interface Saved {
   notice?: string;
   /** The vision model was used, so the allowance changed. */
   usedOcr: boolean;
+  /** "Fetch again": the source this one is a newer copy of. */
+  replaces?: string;
 }
 
 interface Item extends Upload {
-  file: File;
+  /** A chosen or dropped file; a web address's PDF once fetched. */
+  file: File | null;
+  /** A web address to fetch. */
+  url?: string;
+  /** The address a fetched PDF came from. */
+  origin?: string;
+  replaces?: string;
   language?: string;
   read?: PdfRead;
+  /** A dropped image, scaled, waiting to be read. */
+  scaled?: { blob: Blob; base64: string };
   controller?: AbortController;
 }
 
-export const UNSUPPORTED = "This kind of file cannot be added. Use a PDF, a Word file (.docx), plain text or Markdown, SRT or VTT captions, or a Media Tools transcript (.json).";
+export const UNSUPPORTED = "This kind of file cannot be added. Use a PDF, a Word file (.docx), slides (.pptx), an image (JPEG, PNG or WebP), plain text or Markdown, SRT or VTT captions, or a Media Tools transcript (.json).";
+export const LEGACY_PPT = "Older PowerPoint files (.ppt) cannot be read. Save it as .pptx first.";
 
 let counter = 0;
 
@@ -53,7 +68,7 @@ export class UploadQueue {
   ) {}
 
   get uploads(): Upload[] {
-    return this.items.map(({ id, name, state, detail, progress, retry }) => ({ id, name, state, detail, progress, retry }));
+    return this.items.map(({ id, name, state, detail, progress, retry, image }) => ({ id, name, state, detail, progress, retry, ...(image ? { image } : {}) }));
   }
 
   /** Adds files: every one gets a row now; the readable ones are queued. */
@@ -63,8 +78,23 @@ export class UploadQueue {
       const item: Item = { id: `upload-${++counter}`, name: file.name, state: "waiting", detail: "Waiting", progress: null, retry: true, file, ...(language ? { language } : {}) };
       this.items.push(item);
       added.push(item);
-      if (!fileType(file)) this.fail(item, UNSUPPORTED, false);
+      if (isLegacyPpt(file)) this.fail(item, LEGACY_PPT, false);
+      else if (!fileType(file)) this.fail(item, UNSUPPORTED, false);
       else this.queue(item.id, () => this.read(item));
+    }
+    this.emit();
+    void this.pump();
+    return added.map(({ id, name, state, detail, progress, retry }) => ({ id, name, state, detail, progress, retry }));
+  }
+
+  /** Adds web addresses: each is a row, fetched in turn. `replaces` marks a "Fetch again". */
+  addUrls(urls: string[], language?: string, replaces?: string): Upload[] {
+    const added: Item[] = [];
+    for (const url of urls) {
+      const item: Item = { id: `upload-${++counter}`, name: url, state: "waiting", detail: "Waiting", progress: null, retry: true, file: null, url, ...(language ? { language } : {}), ...(replaces ? { replaces } : {}) };
+      this.items.push(item);
+      added.push(item);
+      this.queue(item.id, () => this.read(item));
     }
     this.emit();
     void this.pump();
@@ -79,9 +109,15 @@ export class UploadQueue {
     void this.pump();
   }
 
-  /** Reads the scanned pages of a waiting PDF with the vision model, then saves it. */
+  /** Reads the scanned pages of a waiting PDF (or a waiting image) with the vision model, then saves it. */
   readScanned(id: string): void {
     const item = this.find(id);
+    if (item?.scaled && item.state === "scanned") {
+      this.set(item, { state: "waiting", detail: "Waiting to read the image" });
+      this.queue(id, () => this.readImage(item));
+      void this.pump();
+      return;
+    }
     if (!item?.read || item.state !== "scanned") return;
     this.set(item, { state: "waiting", detail: "Waiting to read the scanned pages" });
     this.queue(id, () => this.ocr(item));
@@ -161,13 +197,28 @@ export class UploadQueue {
   }
 
   private async read(item: Item): Promise<void> {
-    const type = fileType(item.file);
+    if (item.url && !item.file) {
+      const controller = (item.controller = new AbortController());
+      this.set(item, { state: "reading", detail: "Fetching the page", progress: null });
+      const result = await endpoints.fromUrl(this.notebookId, item.url, controller.signal);
+      if ("source" in result) {
+        this.done(item, { source: result.source, usedOcr: false, ...(item.replaces ? { replaces: item.replaces } : {}) });
+        return;
+      }
+      // A link to a PDF: read like an uploaded one.
+      const name = decodeURIComponent(new URL(result.url).pathname.split("/").pop() || "") || new URL(result.url).hostname;
+      item.file = new File([result.pdf], /\.pdf$/iu.test(name) ? name : `${name}.pdf`, { type: MIME.pdf });
+      item.origin = result.url;
+    }
+    const file = item.file;
+    if (!file) return;
+    const type = fileType(file);
     if (!type) return this.fail(item, UNSUPPORTED, false);
     const controller = (item.controller = new AbortController());
     this.set(item, { state: "reading", detail: "Reading the file", progress: null });
     if (type === "pdf") {
-      if (item.file.size > LIMITS.pdfBytes) throw new IngestError("PDFs can be up to 50 MB.");
-      const read = await readPdf(await fileBytes(item.file), (done, total) => this.set(item, { detail: `Reading page ${done} of ${total}`, progress: done / total }), controller.signal);
+      if (file.size > LIMITS.pdfBytes) throw new IngestError("PDFs can be up to 50 MB.");
+      const read = await readPdf(await fileBytes(file), (done, total) => this.set(item, { detail: `Reading page ${done} of ${total}`, progress: done / total }), controller.signal);
       item.read = read;
       if (read.scanned.length) {
         const n = read.scanned.length;
@@ -176,9 +227,15 @@ export class UploadQueue {
       }
       return this.save(item, false);
     }
-    const read = await readTextFile(item.file, type);
+    if (type === "image") {
+      if (file.size > LIMITS.imageBytes) throw new IngestError("Images can be up to 30 MB.");
+      item.scaled = await scaleImage(file);
+      this.set(item, { state: "scanned", image: true, detail: "Read this image with a vision model? This uses your allowance.", progress: null });
+      return;
+    }
+    const read = await readTextFile(file, type);
     this.set(item, { state: "saving", detail: "Saving", progress: null });
-    const result = await submitSource(this.notebookId, { ...read.source, title: titleFromName(item.file.name), ...(item.language ? { language: item.language } : {}) }, read.original);
+    const result = await submitSource(this.notebookId, { ...read.source, title: titleFromName(file.name), ...(item.language ? { language: item.language } : {}) }, read.original);
     this.done(item, { source: result.source, ...(result.warning ? { notice: result.warning } : {}), usedOcr: false });
   }
 
@@ -193,16 +250,33 @@ export class UploadQueue {
     return this.save(item, true, extra || undefined);
   }
 
+  /** Reads a waiting image with the vision model and saves it as a one-page source, the scaled JPEG as its original. */
+  private async readImage(item: Item): Promise<void> {
+    const scaled = item.scaled;
+    if (!scaled) return;
+    const controller = (item.controller = new AbortController());
+    this.set(item, { state: "ocr", image: false, detail: "Reading the image", progress: null });
+    const result = await endpoints.ocr(scaled.base64, item.language, controller.signal);
+    if (!result.text.trim()) throw new IngestError("No text was found in this image.");
+    this.set(item, { state: "saving", detail: "Saving the text and the image", progress: null });
+    const saved = await submitSource(this.notebookId, { kind: "image", text: result.text, title: titleFromName(item.file?.name ?? item.name), ...(item.language ? { language: item.language } : {}) }, { blob: scaled.blob, type: MIME.jpeg });
+    item.scaled = undefined;
+    const notice = [result.truncated ? "The image had more text than the model could return." : "", saved.warning ?? ""].filter(Boolean).join(" ");
+    this.done(item, { source: saved.source, ...(notice ? { notice } : {}), usedOcr: true });
+  }
+
   private async save(item: Item, usedOcr: boolean, extra?: string): Promise<void> {
     const read = item.read;
     if (!read) return;
     this.set(item, { state: "saving", detail: "Saving the text and the original file", progress: null });
     const body = pdfSource(read);
-    const result = await submitSource(this.notebookId, { ...body, title: titleFromName(item.file.name), ...(item.language ? { language: item.language } : {}) }, { blob: item.file, type: MIME.pdf });
+    const file = item.file;
+    if (!file) return;
+    const result = await submitSource(this.notebookId, { ...body, title: titleFromName(file.name), ...(item.language ? { language: item.language } : {}), ...(item.origin ? { origin: item.origin } : {}) }, { blob: file, type: MIME.pdf });
     void read.doc.loadingTask.destroy();
     item.read = undefined;
     const notice = [extra, result.warning].filter(Boolean).join(" ");
-    this.done(item, { source: result.source, ...(notice ? { notice } : {}), usedOcr });
+    this.done(item, { source: result.source, ...(notice ? { notice } : {}), usedOcr, ...(item.replaces ? { replaces: item.replaces } : {}) });
   }
 
   private done(item: Item, saved: Saved) {
