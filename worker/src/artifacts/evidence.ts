@@ -259,7 +259,7 @@ export async function evidenceFor(input: StudioInput, source: SourceForModel, so
 /**
  * Used for an estimate when the catalog row carries no price: DeepSeek V4.1 Flash's, per million
  * tokens. cail-client's catalog snapshot keeps no prices today, so this is what the page shows; a
- * dearer model's real cost can be several times higher (see docs/eval/study-aids.md).
+ * dearer model's real cost can be several times higher (see docs/eval/release-2026-12-19.md).
  */
 const FALLBACK_PRICE = { input: 0.3, output: 1.2 };
 /** What one evidence call writes, on average, in tokens (measured in the phase 7 harness; see docs/eval). */
