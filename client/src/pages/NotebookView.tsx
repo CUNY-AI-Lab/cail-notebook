@@ -1,4 +1,5 @@
 import { rememberSources } from "../lib/citeLabel";
+import { CopyDialog } from "./CopyDialog";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import type { Note, NotebookSettings, NotebookSummary, SourceSummary, Thread } from "../../../shared/types";
 import { messageOf } from "../api/client";
@@ -69,11 +70,33 @@ const READER = { min: 320, initial: 440, max: 720 };
 const STUDIO_WIDE = 540;
 
 /** Until the notebook loads, and for fields an older response leaves out. */
-const DEFAULT_SETTINGS: NotebookSettings = { members_can_add: true, description: null, answer_mode: "standard", instructions: null };
+const DEFAULT_SETTINGS: NotebookSettings = { members_can_add: true, description: null, answer_mode: "standard", instructions: null, allow_copies: false };
 
 export function NotebookView({ id }: { id: string }) {
   // The list's summary, if it has one, shows the notebook's title and shell at once.
   const [notebook, setNotebook] = useState<NotebookSummary | null>(() => cachedNotebook(id));
+  const [copying, setCopying] = useState<"new" | "resume" | null>(null);
+  const [copyState, setCopyState] = useState<{ done: number; total: number } | null>(null);
+  // An unfinished copy (the page was closed while it was being filled) says how far it got.
+  const unfinished = Boolean(notebook?.copying && notebook.role === "owner");
+  useEffect(() => {
+    if (!unfinished) return;
+    let live = true;
+    endpoints.copyProgress(id).then(
+      (r) => live && setCopyState({ done: r.done.filter((n) => r.sources.some((s) => s.n === n)).length, total: r.sources.length }),
+      () => live && setCopyState({ done: 0, total: 0 }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [id, unfinished]);
+  const reloadCopy = () => {
+    endpoints.getNotebook(id).then((r) => {
+      setNotebook(r.notebook);
+      setSources(r.sources);
+      setCopyState(null);
+    }, () => undefined);
+  };
   const [loaded, setLoaded] = useState(false);
   const [sources, setSources] = useState<SourceSummary[]>([]);
   const [settings, setSettingsState] = useState<NotebookSettings>(DEFAULT_SETTINGS);
@@ -606,6 +629,7 @@ export function NotebookView({ id }: { id: string }) {
   const notebookMenu: MenuItem[] = [
     ...(notebook.role === "owner" ? [{ label: "Edit description", onSelect: () => setEditing("description") }] : []),
     { label: "How this notebook answers", onSelect: () => setEditing("answering") },
+    ...(notebook.copying ? [] : notebook.role === "owner" ? [{ label: "Duplicate", onSelect: () => setCopying("new") }] : settings.allow_copies ? [{ label: "Make my own copy", onSelect: () => setCopying("new") }] : []),
   ];
   const workspaceStyle = (narrow ? { "--tab": String(tabIndex) } : { "--wl": `${reading ? readerShown : fitted.left}px`, "--wr": `${rightShown}px` }) as Record<string, string> as CSSProperties;
 
@@ -645,6 +669,25 @@ export function NotebookView({ id }: { id: string }) {
             )}
           </div>
         </div>
+        {notebook.copying && copyState ? (
+          <div className="notice copy-notice">
+            <span>
+              Copying sources: {copyState.done} of {copyState.total}.
+            </span>
+            <button type="button" className="button primary small" onClick={() => setCopying("resume")}>
+              Continue copying
+            </button>
+          </div>
+        ) : null}
+        {copying ? (
+          <CopyDialog
+            notebookId={id}
+            title={notebook.title}
+            owner={notebook.role === "owner"}
+            {...(copying === "resume" ? { resume: true, onFinished: reloadCopy } : {})}
+            onClose={() => setCopying(null)}
+          />
+        ) : null}
         {sharing ? (
           <ShareDialog
             notebookId={id}

@@ -62,6 +62,7 @@ const STORE_ERRORS: Record<string, [number, string, string]> = {
   member_artifacts_limit: [409, "limit_reached", "You can keep 40 study aids of your own in a notebook shared with you. Delete some of yours to make more."],
   members_notes_full: [409, "limit_reached", "People with access to this notebook have made as many notes as it holds. Ask its owner to clear some."],
   members_artifacts_full: [409, "limit_reached", "People with access to this notebook have made as many study aids as it holds. Ask its owner to clear some."],
+  copy_out_of_order: [409, "copy_out_of_order", "Copy this source's parts in order, from the first."],
   vector_invalid: [502, "invalid_model_response", "The embedding service returned a response this tool could not read. Try again."],
 };
 

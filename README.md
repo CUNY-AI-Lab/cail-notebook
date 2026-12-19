@@ -24,7 +24,14 @@ It is an unlisted beta for CUNY AI Lab members, behind CUNY Login, at
   aids, and answers still cite the sources.
 - **Studio**: the tiles make a summary, a study guide, an FAQ, a timeline, a quiz, flashcards or
   discussion questions from the ticked sources, with an optional focus ("week 5 readings"). An
-  opened study aid says how many of the sources it drew on. Notes sit beside them.
+  opened study aid says how many of the sources it drew on. **Table** compares the sources side by
+  side: name up to six columns (or start from "Literature review"), and each ticked source becomes
+  a cited row, filled one source at a time. Notes sit beside them.
+- **Find in sources** finds exact words in every source, ticked or not; selecting text in the
+  reader offers "Ask about selection" and "Add selection to a note". Long sources get an outline
+  (sections with short summaries) that the reader's Sections list and study aids use. "Edit
+  details" sets a source's authors and year, which name it in citations ("Du Bois 1903").
+- **PDFs**: "Show original page" marks the cited passage on the page when it can be found there.
 - **Getting work out**, all in the browser: a study aid downloads as Markdown, flashcards and key
   terms as CSV, and a quiz as a Brightspace question-library CSV (not yet tried in a real course);
   answers and notes download as Markdown; a study aid or a note prints alone. Passage IDs in a note
@@ -108,6 +115,17 @@ address or the person's identity.
   deleting and sharing are the owner's. Their uploads count against the owner's storage; their
   questions spend their own Gateway allowance. Up to 100 people and 10 classes per notebook. The
   hand-made links of `0003_sharing.sql` are gone; people who joined by one keep their access.
+- Personal copies (`migrations/0007_copies.sql`): a member can make their own copy of a shared
+  notebook ("Make my own copy" in the notebook's options), and the owner can duplicate one. The copy
+  is a new notebook of the copier's with the sources' text, outline and search index (vectors
+  copied, the full-text index rebuilt), keeping the source numbers; not the original files,
+  conversations, notes, study aids, sharing or instructions. It is filled one part of one source at
+  a time, each step checking again that the copier still has access and copying is still allowed;
+  an unfinished copy says how far it got and offers Continue. No model call and no allowance. The
+  owner can forbid copies in the Share dialog; notebooks shared before this release start with
+  copying off, new ones allow it. A copy is the copier's: losing access later does not remove it.
+  **Storage:** every copy stores the text and index again in the copier's own 500 MB (a copy is
+  refused when the text would not fit); this is the approved standing cost of the feature.
 
 ## Develop
 

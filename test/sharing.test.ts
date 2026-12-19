@@ -465,7 +465,7 @@ describe("who sees notes and study aids", () => {
   it("the owner can stop members adding sources; the owner is never stopped", async () => {
     const { env, id } = await threePeople();
     const before = await json(await call(api(`/notebooks/${id}`), { as: BOB, env }));
-    expect(before.settings).toEqual({ members_can_add: true, description: null, answer_mode: "standard", instructions: null });
+    expect(before.settings).toEqual({ members_can_add: true, description: null, answer_mode: "standard", instructions: null, allow_copies: true });
     const { sources } = before;
     // Only the owner changes it.
     expect((await call(api(`/notebooks/${id}`), { method: "PATCH", as: BOB, env, body: { members_can_add: false } })).status).toBe(403);

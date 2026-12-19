@@ -60,6 +60,8 @@ export interface NotebookSummary {
   member_count: number;
   /** Who shared it, for a notebook shared with the caller (null for their own, or if unknown). */
   owner_name: string | null;
+  /** True while this notebook is a copy still being filled from the one it copies. */
+  copying?: boolean;
 }
 
 export type NotebookRole = "owner" | "member";
@@ -75,6 +77,8 @@ export interface NotebookSettings {
   answer_mode: AnswerMode;
   /** The owner's instructions for answers (plain text); null when none. */
   instructions: string | null;
+  /** Whether people with access may make their own copy of the sources. */
+  allow_copies: boolean;
 }
 
 /** Someone or some class a notebook is shared with, as its owner sees them. */

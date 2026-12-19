@@ -157,4 +157,24 @@ describe("retention at 400 days", () => {
     const row = await testEnv.DB.prepare("SELECT delete_after, answer_mode, description FROM notebooks WHERE id = ?").bind(id).first<{ delete_after: number; answer_mode: string; description: string | null }>();
     expect(row).toEqual({ delete_after: lastUsed + 400 * DAY_MS, answer_mode: "standard", description: null });
   });
+
+  it("migration 0007 adds allow_copies and copied_from, and turns copying off only for notebooks already shared", async () => {
+    const names = testEnv.TEST_MIGRATIONS.map((m) => m.name);
+    expect(names.indexOf("0007_copies.sql")).toBe(names.indexOf("0006_description_instructions_retention.sql") + 1);
+    const columns = (await testEnv.DB.prepare("PRAGMA table_info(notebooks)").all<{ name: string; dflt_value: string | null }>()).results;
+    expect(columns.find((c) => c.name === "allow_copies")?.dflt_value).toBe("1");
+    expect(columns.some((c) => c.name === "copied_from")).toBe(true);
+    const now = Date.now();
+    const [shared, member, alone] = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
+    for (const id of [shared, member, alone]) await testEnv.DB.prepare("INSERT INTO notebooks (id, owner_subject, title, created_at, last_active_at, delete_after) VALUES (?, ?, 'N', ?, ?, ?)").bind(id, ALICE, now, now, now + DAY_MS).run();
+    await testEnv.DB.prepare("INSERT INTO notebook_shares (id, notebook_id, kind, target, label, created_at) VALUES (?, ?, 'person', 'h-1', 'bob@hunter.cuny.edu', ?)").bind(crypto.randomUUID(), shared, now).run();
+    await testEnv.DB.prepare("INSERT INTO notebook_members (id, notebook_id, member_subject, label, joined_at) VALUES (?, ?, 'someone', 'Link', ?)").bind(crypto.randomUUID(), member, now).run();
+    const migration = testEnv.TEST_MIGRATIONS.find((m) => m.name === "0007_copies.sql")!;
+    const update = migration.queries.find((q) => q.includes("UPDATE notebooks SET allow_copies"))!;
+    await testEnv.DB.prepare(update.slice(update.indexOf("UPDATE"))).run();
+    const rows = (await testEnv.DB.prepare("SELECT id, allow_copies, copied_from FROM notebooks WHERE id IN (?, ?, ?)").bind(shared, member, alone).all<{ id: string; allow_copies: number; copied_from: string | null }>()).results;
+    const by = new Map(rows.map((r) => [r.id, r]));
+    expect([by.get(shared)?.allow_copies, by.get(member)?.allow_copies, by.get(alone)?.allow_copies]).toEqual([0, 0, 1]);
+    expect(by.get(alone)?.copied_from).toBeNull();
+  });
 });

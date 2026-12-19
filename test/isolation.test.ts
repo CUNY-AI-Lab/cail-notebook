@@ -64,6 +64,25 @@ describe("isolation between people", () => {
     for (const o of objects.objects) expect(o.key).not.toContain(ALICE);
   });
 
+  it("someone without access cannot copy a notebook, nor fill or finish a copy of it", async () => {
+    const env = await makeEnv();
+    const id = await createNotebook(env, ALICE, "Alice's");
+    await addSource(env, id, "Private research notes about the archive. ".repeat(20));
+    const res = await call(api(`/notebooks/${id}/copy`), { method: "POST", as: BOB, env });
+    expect(res.status).toBe(404);
+    expect((await json(res)).error.code).toBe("not_found");
+    for (const [method, path, body] of [
+      ["GET", `/notebooks/${id}/copy`],
+      ["POST", `/notebooks/${id}/copy/step`, { n: 1, part: 0 }],
+      ["POST", `/notebooks/${id}/copy/finish`],
+    ] as Array<[string, string, unknown?]>) {
+      const r = await call(api(path), { method, as: BOB, env, ...(body !== undefined ? { body } : {}) });
+      expect(r.status, `${method} ${path}`).toBe(404);
+    }
+    const list = await json(await call(api("/notebooks"), { as: BOB, env }));
+    expect(list.notebooks.some((n: any) => n.title === "Copy of Alice's")).toBe(false);
+  });
+
   it("a malformed ID is a 404, not an error", async () => {
     const res = await call(api("/notebooks/not-an-id"));
     expect(res.status).toBe(404);

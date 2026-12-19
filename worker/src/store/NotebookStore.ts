@@ -11,6 +11,36 @@ import { MIGRATIONS, SCHEMA_VERSION } from "./schema";
 
 /** Source text is stored in chunks: a SQLite row in a Durable Object holds at most 2 MB. */
 const TEXT_CHUNK = 200_000;
+/** A copy moves text this many characters at a time, and passages (with vectors) this many at a time. */
+export const COPY_TEXT_CHARS = 500_000;
+export const COPY_PASSAGES = 400;
+
+/** One part of a source on its way into a copy. */
+export interface CopyPart {
+  n: number;
+  part: number;
+  parts: number;
+  /** In the first part: the source's details and outline. */
+  source: {
+    kind: string;
+    title: string;
+    origin: string | null;
+    language: string | null;
+    page_count: number;
+    char_count: number;
+    token_estimate: number;
+    pages: string;
+    summary: string | null;
+    topics: string;
+    questions: string;
+    authors: string;
+    year: string | null;
+    created_at: number;
+    sections: Array<{ idx: number; title: string; from_seq: number; to_seq: number; summary: string | null }>;
+  } | null;
+  text: string | null;
+  passages: Array<{ seq: number; start: number; end: number; page: string | null; heading: string | null; tokens: number; vector: Uint8Array | null }> | null;
+}
 /** Sources without a page map are shown in windows of this many characters. */
 const VIRTUAL_PAGE = 20_000;
 const EMBED_BATCH = 96;
@@ -1077,6 +1107,128 @@ export class NotebookStore extends DurableObject {
     table.pending = table.pending.filter((p) => p !== sourceId);
     this.sql.exec("UPDATE artifacts SET body = ? WHERE id = ?", JSON.stringify(stored), id);
     return this.artifactRow(this.sql.exec("SELECT * FROM artifacts WHERE id = ?", id).one(), viewer);
+  }
+
+  // ---- Copies (phase 11) ----
+
+  /**
+   * One part of a ready source for a copy: the first parts carry its text, COPY_TEXT_CHARS at a
+   * time (the first also its details and outline); the rest its passages with their vectors,
+   * COPY_PASSAGES at a time. Kept small so each RPC message stays well under 4 MB. Null when there
+   * is no ready source with that number.
+   */
+  async exportSource(n: number, part: number): Promise<CopyPart | null> {
+    const row = this.sql.exec("SELECT * FROM sources WHERE n = ? AND status = 'ready'", n).toArray()[0];
+    if (!row) return null;
+    const id = String(row.id);
+    const chars = Number(row.char_count);
+    const textParts = Math.max(1, Math.ceil(chars / COPY_TEXT_CHARS));
+    const passageCount = Number(this.sql.exec("SELECT COUNT(*) AS c FROM passages WHERE source_id = ?", id).one().c);
+    const parts = textParts + Math.ceil(passageCount / COPY_PASSAGES);
+    if (!Number.isInteger(part) || part < 0 || part >= parts) return null;
+    const base: CopyPart = { n, part, parts, source: null, text: null, passages: null };
+    if (part < textParts) {
+      const text = this.text(id).slice(part * COPY_TEXT_CHARS, (part + 1) * COPY_TEXT_CHARS);
+      if (part > 0) return { ...base, text };
+      const sections = this.sql.exec("SELECT idx, title, from_seq, to_seq, summary FROM sections WHERE source_id = ? ORDER BY idx", id).toArray();
+      return {
+        ...base,
+        text,
+        source: {
+          kind: String(row.kind),
+          title: String(row.title),
+          origin: row.origin === null ? null : String(row.origin),
+          language: row.language === null ? null : String(row.language),
+          page_count: Number(row.page_count),
+          char_count: chars,
+          token_estimate: Number(row.token_estimate),
+          pages: String(row.pages),
+          summary: row.summary === null ? null : String(row.summary),
+          topics: String(row.topics ?? "[]"),
+          questions: String(row.questions ?? "[]"),
+          authors: String(row.authors ?? "[]"),
+          year: row.year === null || row.year === undefined ? null : String(row.year),
+          created_at: Number(row.created_at),
+          sections: sections.map((x) => ({ idx: Number(x.idx), title: String(x.title), from_seq: Number(x.from_seq), to_seq: Number(x.to_seq), summary: x.summary === null ? null : String(x.summary) })),
+        },
+      };
+    }
+    const from = (part - textParts) * COPY_PASSAGES;
+    const passages = this.sql
+      .exec("SELECT seq, start_char, end_char, page_label, heading, token_estimate, vector FROM passages WHERE source_id = ? ORDER BY seq LIMIT ? OFFSET ?", id, COPY_PASSAGES, from)
+      .toArray()
+      .map((p) => ({
+        seq: Number(p.seq),
+        start: Number(p.start_char),
+        end: Number(p.end_char),
+        page: p.page_label === null ? null : String(p.page_label),
+        heading: p.heading === null ? null : String(p.heading),
+        tokens: Number(p.token_estimate),
+        vector: p.vector === null ? null : new Uint8Array(p.vector as ArrayBuffer),
+      }));
+    return { ...base, passages };
+  }
+
+  /**
+   * Adds one part of a copied source, keeping its number. Idempotent: a part already added changes
+   * nothing. The copy's sources are the copier's own (author NULL), all ticked, with no original
+   * file. The search index is rebuilt from the text (the FTS table cannot be copied); the vectors
+   * come across as they are, so the passages are already embedded. The last part makes it ready.
+   */
+  async importSource(part: CopyPart): Promise<{ done: boolean }> {
+    const existing = this.sql.exec("SELECT id, status, char_count FROM sources WHERE n = ?", part.n).toArray()[0];
+    if (existing && String(existing.status) === "ready") return { done: true };
+    this.ctx.storage.transactionSync(() => {
+      let id = existing ? String(existing.id) : null;
+      if (!id) {
+        if (!part.source) throw new StoreError("copy_out_of_order");
+        const s = part.source;
+        id = crypto.randomUUID();
+        this.sql.exec(
+          `INSERT INTO sources (id, n, kind, title, origin, language, page_count, char_count, token_estimate, status, status_detail, pages, included, summary, topics, questions, authors, year, job_id, created_at, author)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'indexing', NULL, ?, 1, ?, ?, ?, ?, ?, NULL, ?, NULL)`,
+          id, part.n, s.kind, s.title, s.origin, s.language, s.page_count, s.char_count, s.token_estimate, s.pages, s.summary, s.topics, s.questions, s.authors, s.year, s.created_at,
+        );
+        for (const x of s.sections) this.sql.exec("INSERT INTO sections (source_id, idx, title, from_seq, to_seq, summary) VALUES (?, ?, ?, ?, ?, ?)", id, x.idx, x.title, x.from_seq, x.to_seq, x.summary);
+        const next = Number(this.meta("next_source_n") ?? "1");
+        if (part.n >= next) this.setMeta("next_source_n", String(part.n + 1));
+      }
+      if (part.text !== null) {
+        this.sql.exec("INSERT OR REPLACE INTO source_text (source_id, chunk, text) VALUES (?, ?, ?)", id, part.part, part.text);
+        this.texts.delete(id);
+      }
+      if (part.passages) {
+        const text = this.text(id);
+        const chars = Number(this.sql.exec("SELECT char_count FROM sources WHERE id = ?", id).one().char_count);
+        if (text.length !== chars) throw new StoreError("copy_out_of_order");
+        for (const p of part.passages) {
+          if (this.sql.exec("SELECT 1 FROM passages WHERE source_id = ? AND seq = ?", id, p.seq).toArray().length) continue;
+          if (p.vector && p.vector.byteLength !== DIMENSIONS) throw new StoreError("vector_invalid");
+          const passageId = Number(
+            this.sql.exec(
+              "INSERT INTO passages (source_id, seq, start_char, end_char, page_label, heading, token_estimate, embedded, vector) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+              id, p.seq, p.start, p.end, p.page, p.heading, p.tokens, p.vector ? 1 : 0, p.vector,
+            ).one().id,
+          );
+          this.sql.exec("INSERT INTO passages_fts (rowid, text) VALUES (?, ?)", passageId, text.slice(p.start, p.end));
+        }
+        this.vectors = null;
+      }
+      if (part.part === part.parts - 1) this.sql.exec("UPDATE sources SET status = 'ready' WHERE id = ?", id);
+    });
+    return { done: part.part === part.parts - 1 };
+  }
+
+  /** The source numbers already copied whole. */
+  async copiedNumbers(): Promise<number[]> {
+    return this.sql.exec("SELECT n FROM sources WHERE status = 'ready' ORDER BY n").toArray().map((r) => Number(r.n));
+  }
+
+  /** Ends a copy: a source only partly copied (no job, not ready) is removed. Returns how many. */
+  async finishCopy(): Promise<number> {
+    const partial = this.sql.exec("SELECT id FROM sources WHERE status = 'indexing' AND job_id IS NULL").toArray().map((r) => String(r.id));
+    for (const id of partial) await this.deleteSource(id);
+    return partial.length;
   }
 
   // ---- Deletion ----

@@ -78,13 +78,13 @@ export function ShareDialog({
     }
   };
 
-  const setMembersCanAdd = async (on: boolean) => {
+  const setSetting = async (key: "members_can_add" | "allow_copies", on: boolean) => {
     if (!settings) return;
     setError(null);
     setSavingSettings(true);
-    onSettingsChange?.({ ...settings, members_can_add: on });
+    onSettingsChange?.({ ...settings, [key]: on });
     try {
-      const r = await endpoints.updateSettings(notebookId, { members_can_add: on });
+      const r = await endpoints.updateSettings(notebookId, { [key]: on });
       onSettingsChange?.(r.settings);
     } catch (e) {
       onSettingsChange?.(settings);
@@ -320,11 +320,18 @@ export function ShareDialog({
       {settings ? (
         <div className="share-setting">
           <span className="check-row">
-            <input id={canAddId} type="checkbox" checked={settings.members_can_add} disabled={savingSettings} onChange={(e) => void setMembersCanAdd(e.target.checked)} aria-describedby={`${canAddId}-help`} />
+            <input id={canAddId} type="checkbox" checked={settings.members_can_add} disabled={savingSettings} onChange={(e) => void setSetting("members_can_add", e.target.checked)} aria-describedby={`${canAddId}-help`} />
             <label htmlFor={canAddId}>People with access can add sources</label>
           </span>
           <p className="help" id={`${canAddId}-help`}>
             Their uploads count toward your storage.
+          </p>
+          <span className="check-row">
+            <input id={`${canAddId}-copies`} type="checkbox" checked={settings.allow_copies} disabled={savingSettings} onChange={(e) => void setSetting("allow_copies", e.target.checked)} aria-describedby={`${canAddId}-copies-help`} />
+            <label htmlFor={`${canAddId}-copies`}>People with access can make their own copy of the sources</label>
+          </span>
+          <p className="help" id={`${canAddId}-copies-help`}>
+            A copy is theirs: removing their access later does not remove it.
           </p>
         </div>
       ) : null}

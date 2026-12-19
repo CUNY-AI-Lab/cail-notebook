@@ -673,3 +673,5 @@ p.uncited { box-shadow: inset 2px 0 0 var(--surface-3); padding-left: var(--s2);
 /* The cited passage marked on a drawn PDF page: a fill that keeps the print legible, and a line with 3:1 against white. */
 .original-stage { position: relative; width: fit-content; max-width: 100%; margin: 0 auto; }
 .page-mark { position: absolute; pointer-events: none; background: var(--page-mark-fill); mix-blend-mode: multiply; outline: 2px solid var(--page-mark-line); outline-offset: 1px; border-radius: 2px; scroll-margin: 96px; }
+.copy-notice { display: flex; align-items: center; gap: var(--s3); flex-wrap: wrap; margin: 0 var(--s4) var(--s2); }
+.copy-progress { width: 100%; }

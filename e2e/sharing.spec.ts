@@ -129,3 +129,42 @@ test("the owner sets a description and tutor mode; a member reads both @theme", 
     await bobContext.close();
   }
 });
+
+test("a member makes their own copy of a shared notebook and asks a question in it", async ({ page, browser }, info) => {
+  const title = `Copyable ${Date.now()}`;
+  await newNotebook(page, title);
+  const url = page.url();
+  await pasteSource(page);
+  await page.getByRole("button", { name: "Share" }).click();
+  const dialog = page.getByRole("dialog", { name: /^Share/u });
+  await dialog.getByRole("textbox", { name: "Add people by CUNY email" }).fill("bob@example.cuny.edu");
+  await dialog.getByRole("button", { name: "Share", exact: true }).click();
+  await expect(dialog.getByRole("status")).toContainText("Shared with 1 more person.");
+  // New notebooks allow copies.
+  await expect(dialog.getByRole("checkbox", { name: "People with access can make their own copy of the sources" })).toBeChecked();
+  await dialog.getByRole("button", { name: "Close" }).click();
+
+  const bobContext = await browser.newContext({ baseURL: info.project.use.baseURL, extraHTTPHeaders: { "x-dev-as": "bob" } });
+  const bob = await bobContext.newPage();
+  try {
+    await bob.goto(url);
+    await expect(bob.getByText(/^Shared (with you|by )/u)).toBeVisible();
+    await bob.getByRole("button", { name: "Notebook options" }).click();
+    await bob.getByRole("menuitem", { name: "Make my own copy" }).click();
+    const copy = bob.getByRole("dialog", { name: "Make your own copy" });
+    await expect(copy.getByText(/not copied/u)).toBeVisible();
+    expect(await seriousViolations(bob)).toEqual([]);
+    await copy.getByRole("button", { name: "Make my copy" }).click();
+    await expect(bob.getByRole("heading", { level: 1, name: `Copy of ${title}` })).toBeVisible({ timeout: 20_000 });
+    expect(bob.url()).not.toBe(url);
+    await expect(bob.getByText(/^Shared (with you|by )/u)).toHaveCount(0);
+    await expect(bob.getByRole("checkbox", { name: "Use S1 Madison notes in answers" })).toBeChecked();
+    const question = bob.getByRole("textbox", { name: "Your question" });
+    await question.fill("Where do factions come from?");
+    await question.press("Enter");
+    await expect(bob.getByText("The answer is complete.")).toBeAttached({ timeout: 20_000 });
+    await expect(bob.locator(".chip").first()).toBeVisible();
+  } finally {
+    await bobContext.close();
+  }
+});

@@ -20,6 +20,8 @@ interface Row {
   description?: string | null;
   instructions?: string | null;
   answer_mode?: string;
+  allow_copies?: number;
+  copied_from?: string | null;
 }
 
 const settingsOf = (row: Row): NotebookSettings => ({
@@ -27,6 +29,7 @@ const settingsOf = (row: Row): NotebookSettings => ({
   description: row.description || null,
   answer_mode: row.answer_mode === "tutor" ? "tutor" : "standard",
   instructions: row.instructions || null,
+  allow_copies: row.allow_copies !== 0,
 });
 
 /** People and classes a notebook is shared with (link members from before email sharing, plus shares). */
@@ -53,6 +56,7 @@ const summary = (row: Row, role: NotebookRole = "owner"): NotebookSummary => ({
   role,
   member_count: row.member_count ?? 0,
   owner_name: role === "member" ? (row.owner_name ?? null) : null,
+  ...(role === "owner" && row.copied_from ? { copying: true } : {}),
 });
 
 export async function listNotebooks(db: D1Database, subject: string): Promise<NotebookSummary[]> {
@@ -131,6 +135,7 @@ export async function setNotebookSettings(db: D1Database, subject: string, id: s
   if (settings.description !== undefined) columns.push(["description", settings.description]);
   if (settings.answer_mode !== undefined) columns.push(["answer_mode", settings.answer_mode]);
   if (settings.instructions !== undefined) columns.push(["instructions", settings.instructions]);
+  if (settings.allow_copies !== undefined) columns.push(["allow_copies", settings.allow_copies ? 1 : 0]);
   if (!columns.length) return;
   await db
     .prepare(`UPDATE notebooks SET ${columns.map(([name]) => `${name} = ?`).join(", ")} WHERE id = ? AND owner_subject = ?`)
@@ -141,6 +146,25 @@ export async function setNotebookSettings(db: D1Database, subject: string, id: s
 /** Resets the retention clock (any activity, or "Keep"). */
 export async function touchNotebook(db: D1Database, subject: string, id: string, retentionDays: number, now = Date.now()): Promise<void> {
   await db.prepare("UPDATE notebooks SET last_active_at = ?, delete_after = ? WHERE id = ? AND owner_subject = ?").bind(now, now + retentionDays * DAY_MS, id, subject).run();
+}
+
+/** The notebook a copy is being filled from, or null when it is not (or no longer) a copy in progress. */
+export async function copiedFrom(db: D1Database, subject: string, id: string): Promise<string | null> {
+  const row = await db.prepare("SELECT copied_from FROM notebooks WHERE id = ? AND owner_subject = ?").bind(id, subject).first<{ copied_from: string | null }>();
+  return row?.copied_from ?? null;
+}
+
+export async function setCopiedFrom(db: D1Database, subject: string, id: string, from: string | null): Promise<void> {
+  await db.prepare("UPDATE notebooks SET copied_from = ? WHERE id = ? AND owner_subject = ?").bind(from, id, subject).run();
+}
+
+/** Bytes the person has stored, with live upload reservations. */
+export async function usedBytes(db: D1Database, subject: string, now: number): Promise<number> {
+  const row = await db
+    .prepare("SELECT (SELECT COALESCE(SUM(stored_bytes), 0) FROM notebooks WHERE owner_subject = ?1) + (SELECT COALESCE(SUM(bytes), 0) FROM upload_reservations WHERE owner_subject = ?1 AND expires_at > ?2) AS b")
+    .bind(subject, now)
+    .first<{ b: number }>();
+  return row?.b ?? 0;
 }
 
 export async function setCounts(db: D1Database, subject: string, id: string, counts: { source_count: number; passage_count: number; stored_bytes: number }): Promise<void> {

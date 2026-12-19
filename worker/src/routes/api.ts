@@ -16,7 +16,7 @@ import { EMBED_BATCH, embed } from "../gateway/embeddings";
 import { cleanTitle, json, readJson, viaStore, type JsonObject } from "../http";
 import type { Caller } from "../identity";
 import { isId } from "../ids";
-import { accessibleNotebook, addShares, contacts, createNotebook, deleteNotebookRow, hasShares, leaveNotebook, listNotebooks, listSharedNotebooks, listSharedWith, rememberContacts, releaseUpload, forgetShareAuthor, recordShareAuthor, removeShare, sharePurgePlan, renameNotebook, setNotebookSettings, sharedWithClasses, type NotebookSettings, INVITE_TOKEN, newInviteToken, personShare, putInvitation, redeemInvitation, setDelivery, tokenHash, reserveUpload, setCounts, setOwnerIdentity, sharersWithMe, touchNotebook } from "../index-db";
+import { accessibleNotebook, addShares, contacts, copiedFrom, createNotebook, setCopiedFrom, usedBytes, deleteNotebookRow, hasShares, leaveNotebook, listNotebooks, listSharedNotebooks, listSharedWith, rememberContacts, releaseUpload, forgetShareAuthor, recordShareAuthor, removeShare, sharePurgePlan, renameNotebook, setNotebookSettings, sharedWithClasses, type NotebookSettings, INVITE_TOKEN, newInviteToken, personShare, putInvitation, redeemInvitation, setDelivery, tokenHash, reserveUpload, setCounts, setOwnerIdentity, sharersWithMe, touchNotebook } from "../index-db";
 import { handlesFor, INVITE_DAYS, sendInvitation, SHARE_LIMITS, sharingAvailable, sharingProfile, splitEmails, taughtClasses, type SharingProfile } from "../sharing";
 import { limits as limitsOf, type Limits, DAY_MS, wholeContextLimit } from "../limits";
 import { logChatTurn, logger } from "../logging";
@@ -56,8 +56,12 @@ const ownerOnly = () => new AppError("owner_only", "Only the notebook's owner ca
  * the Durable Object, R2 and storage limit); `viewer` scopes conversations to the caller.
  */
 async function owned(c: Ctx, options: { ownerOnly?: boolean } = {}) {
-  const id = c.req.param("id");
-  if (!isId(id)) throw notFound();
+  return ownedId(c, c.req.param("id"), options);
+}
+
+/** The same access check for a notebook named some other way (the one a copy is filled from). */
+async function ownedId(c: Ctx, id: string | undefined | null, options: { ownerOnly?: boolean } = {}) {
+  if (!id || !isId(id)) throw notFound();
   const caller = c.get("caller").subject;
   // Owners and link members are found without Admission; only a notebook with email or class
   // shares asks for the caller's handles and classes.
@@ -100,6 +104,23 @@ async function mayChangeItem(access: Access, kind: "note" | "artifact", id: stri
   if (item.mine) return;
   if (action === "delete" && access.role === "owner" && item.shared) return;
   throw notFound();
+}
+
+/** The owner may always copy a notebook; a member only while the owner allows it. */
+function mayCopy(access: Access): void {
+  if (access.role !== "owner" && !access.settings.allow_copies) throw new AppError("owner_only", "The owner has turned off copying for this notebook.", 403);
+}
+
+/**
+ * The notebook a copy is filled from, through the same access check as any notebook route: a 404
+ * once the caller has lost access, a 403 once the owner has turned copying off.
+ */
+async function copyOrigin(c: Ctx, subject: string, id: string) {
+  const fromId = await copiedFrom(c.env.DB, subject, id);
+  if (!fromId) throw new AppError("invalid_request", "This notebook is not a copy in progress.", 409);
+  const from = await ownedId(c, fromId);
+  mayCopy(from);
+  return from;
 }
 
 /** Members add sources only while the owner allows it; the owner always may. */
@@ -258,6 +279,10 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
       if (body.answer_mode !== "standard" && body.answer_mode !== "tutor") throw new AppError("invalid_request", "answer_mode must be standard or tutor.", 400);
       settings.answer_mode = body.answer_mode;
     }
+    if (body.allow_copies !== undefined) {
+      if (typeof body.allow_copies !== "boolean") throw new AppError("invalid_request", "allow_copies must be true or false.", 400);
+      settings.allow_copies = body.allow_copies;
+    }
     await setNotebookSettings(c.env.DB, subject, notebook.id, settings);
     await touchNotebook(c.env.DB, subject, notebook.id, limitsOf(c.env).retentionDays);
     const access = await accessibleNotebook(c.env.DB, subject, notebook.id);
@@ -274,6 +299,70 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
   api.post("/notebooks/:id/keep", async (c) => {
     const { subject, notebook } = await owned(c);
     await touchNotebook(c.env.DB, subject, notebook.id, limitsOf(c.env).retentionDays);
+    return json({ notebook: await reread(c, notebook.id) });
+  });
+
+  // ---- Copies (phase 11) ----
+
+  /**
+   * Starts a personal copy: a new notebook of the caller's, titled "Copy of …", to be filled with
+   * the ready sources' text and index one part at a time. The owner may always copy; a member only
+   * while the owner allows it. No model call.
+   */
+  api.post("/notebooks/:id/copy", async (c) => {
+    const l = limitsOf(c.env);
+    const access = await owned(c);
+    mayCopy(access);
+    const caller = c.get("caller").subject;
+    const sources = (await access.stub.listSources(access.viewer)).filter((s) => s.status === "ready");
+    if (!sources.length) throw new AppError("no_sources", "This notebook has no ready sources to copy.", 409);
+    // Copies keep no original files, so they add no counted storage; the text must still fit what is left.
+    const text = sources.reduce((sum, s) => sum + s.char_count, 0);
+    if ((await usedBytes(c.env.DB, caller, Date.now())) + text > l.storedBytes) throw new AppError("limit_reached", "There is not enough room left in your 500 MB for a copy of these sources.", 409);
+    const notebook = await createNotebook(c.env.DB, caller, cleanTitle(`Copy of ${access.notebook.title}`, 200), l.notebooks, l.retentionDays);
+    if (!notebook) throw new AppError("limit_reached", `You can keep ${l.notebooks} notebooks. Delete one to make a copy.`, 409);
+    try {
+      await setCopiedFrom(c.env.DB, caller, notebook.id, access.notebook.id);
+      await notebookStub(c.env, caller, notebook.id).init(caller, (await access.stub.embeddingModel()) ?? embeddingModelOf(c.env));
+    } catch (error) {
+      await deleteNotebookRow(c.env.DB, caller, notebook.id);
+      throw error;
+    }
+    logger(c.env).emit("notebook.copy", { request_id: c.get("requestId"), error_type: `started_s${sources.length}` });
+    return json({ notebook: { ...notebook, copying: true }, sources: sources.map((s) => ({ n: s.n, title: s.title })) }, 201);
+  });
+
+  /** What a copy in progress still needs: the original's ready sources, and those already copied. */
+  api.get("/notebooks/:id/copy", async (c) => {
+    const { subject, notebook, stub } = await owned(c, { ownerOnly: true });
+    const from = await copyOrigin(c, subject, notebook.id);
+    const sources = (await from.stub.listSources(from.viewer)).filter((s) => s.status === "ready").map((s) => ({ n: s.n, title: s.title }));
+    return json({ sources, done: await stub.copiedNumbers() });
+  });
+
+  /** Copies one part of one source into the copy, checking again that the caller may still copy. */
+  api.post("/notebooks/:id/copy/step", async (c) => {
+    const { subject, notebook, stub } = await owned(c, { ownerOnly: true });
+    const body = await readJson(c.req.raw, 1024);
+    const n = body.n;
+    const part = body.part;
+    if (typeof n !== "number" || !Number.isInteger(n) || n < 1 || typeof part !== "number" || !Number.isInteger(part) || part < 0) throw new AppError("invalid_request", "Say which source and part to copy.", 400);
+    const from = await copyOrigin(c, subject, notebook.id);
+    const exported = await from.stub.exportSource(n, part);
+    if (!exported) throw new AppError("source_gone", "This source is no longer in the original notebook.", 404);
+    const { done } = await viaStore(stub.importSource(exported));
+    return json({ n, part, parts: exported.parts, done });
+  });
+
+  /** Ends a copy: it becomes an ordinary notebook, and its counts are brought up to date. */
+  api.post("/notebooks/:id/copy/finish", async (c) => {
+    const { subject, notebook, stub } = await owned(c, { ownerOnly: true });
+    if (!(await copiedFrom(c.env.DB, subject, notebook.id))) throw new AppError("invalid_request", "This notebook is not a copy in progress.", 409);
+    const removed = await stub.finishCopy();
+    await setCopiedFrom(c.env.DB, subject, notebook.id, null);
+    await refreshCounts(c, subject, notebook.id, stub);
+    await touchNotebook(c.env.DB, subject, notebook.id, limitsOf(c.env).retentionDays);
+    logger(c.env).emit("notebook.copy", { request_id: c.get("requestId"), error_type: `finished_r${removed}` });
     return json({ notebook: await reread(c, notebook.id) });
   });
 
