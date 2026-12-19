@@ -9,6 +9,8 @@ import { drawPassages } from "../scripts/eval/sample-passages.mjs";
 import { disagreements, titleMatch } from "../scripts/eval/verify-manifest.mjs";
 // @ts-expect-error -- plain ESM script without types
 import { interval, retrievalGroups } from "../scripts/eval/lib.mjs";
+// @ts-expect-error -- plain ESM script without types
+import { hitsFrom, scoreHits, signTest } from "../scripts/eval/retrieval-variants.mjs";
 
 const TEXTS = {
   "a.pdf": "The harbour strike of 1910 began when the dockers refused the new wage scale offered by the shipping firms.",
@@ -92,5 +94,29 @@ describe("report groups", () => {
     expect(groups["names a source"]).toEqual([1, 1]);
     expect(groups["v1 questions"]).toEqual([1, 1]);
     expect(groups["new questions"]).toEqual([0, 1]);
+  });
+});
+
+describe("retrieval variants (BUILD-PLAN-5 phase 4)", () => {
+  it("the sign test is one-sided and exact", () => {
+    expect(signTest(0, 0)).toBe(1);
+    expect(signTest(5, 0)).toBeCloseTo(1 / 32);
+    expect(signTest(6, 1)).toBeCloseTo(8 / 128);
+    expect(signTest(1, 6)).toBeGreaterThan(0.9);
+  });
+
+  it("takes hits as the route does: skips a passage within two of one taken, stops at k", () => {
+    const row = (id: number, source_id: string, seq: number) => [id, { id, source_id, seq, text: `${source_id}${seq}` }] as const;
+    const rows = new Map([row(1, "a", 5), row(2, "a", 6), row(3, "a", 8), row(4, "b", 6), row(5, "a", 2), row(6, "a", 3)]);
+    expect(hitsFrom([1, 2, 3, 4, 6, 5, 99], rows, 12).map((h: { id: number }) => h.id)).toEqual([1, 3, 4, 5]);
+    expect(hitsFrom([1, 2, 3, 4, 5], rows, 2).map((h: { id: number }) => h.id)).toEqual([1, 3]);
+  });
+
+  it("scores a key in the hit's own passage as centre, and in a neighbour as shown", () => {
+    const bySeq = new Map([["a#4", { text: "before the strike" }], ["a#5", { text: "the dockers refused the wage scale" }], ["a#6", { text: "after which the firms gave way" }]]);
+    const hit = { source_id: "a", seq: 5, text: "the dockers refused the wage scale" };
+    expect(scoreHits([hit], ["refused the wage scale"], bySeq)).toEqual({ centre: true, shown: true });
+    expect(scoreHits([hit], ["the firms gave way"], bySeq)).toEqual({ centre: false, shown: true });
+    expect(scoreHits([hit], ["not there at all"], bySeq)).toEqual({ centre: false, shown: false });
   });
 });

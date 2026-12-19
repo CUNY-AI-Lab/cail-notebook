@@ -227,7 +227,8 @@ async function evalSearch(env: DevEnv, params: URLSearchParams): Promise<Respons
   const embedded = await fetch(`${env.GATEWAY_PROXY}/v1/embeddings`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ model: env.EMBEDDING_MODEL, input: [query] }) });
   if (embedded.ok) vector = ((await embedded.json()) as { data: Array<{ embedding: number[] }> }).data[0]?.embedding ?? null;
   const stub = notebookStub(env, subject, notebook);
-  return Response.json(await stub.search({ query, vector, k: Number(params.get("k") ?? "12") }));
+  // debug=1 adds the vector and keyword lists before fusion (scripts/eval/retrieval-variants.mjs).
+  return Response.json(await stub.search({ query, vector, k: Number(params.get("k") ?? "12"), debug: params.get("debug") === "1" }));
 }
 
 export default {

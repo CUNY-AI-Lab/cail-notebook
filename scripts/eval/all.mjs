@@ -14,6 +14,8 @@
 //     --fixtures <fixtures dir> --models <id,id> [--parts ingest,chat,studio] [--notebooks dh,kb]
 //     [--runs 5] [--persist <dir>] [--state <file>] [--out <dir>] [--label name] [--var K=V]
 //     [--heldout <dir with oa/ and extra/> --heldout-manifest <file>] [--fixtures-v2 <file>]
+//     [--retrieval-debug]  (retrieval rows keep the query, keys and both pre-fusion lists)
+//     [--sets dh,kb] [--only-v1]  (question sets to run; v1 questions alone)
 //
 // The stress material is copyrighted: it stays outside the repository, and so do the raw results
 // (they quote it). Only the Markdown summary (numbers, no text) is meant for docs/eval/.
@@ -30,6 +32,7 @@ const corpora = arg("--corpora");
 const stressDir = arg("--stress");
 const fixturesDir = arg("--fixtures");
 const models = (arg("--models", "") || "").split(",").filter(Boolean);
+const retrievalDebug = process.argv.includes("--retrieval-debug");
 const parts = new Set((arg("--parts", "ingest,chat,studio") || "").split(","));
 const onlyNotebooks = arg("--notebooks") ? new Set(arg("--notebooks").split(",")) : null;
 const runs = Number(arg("--runs", "5"));
@@ -348,8 +351,13 @@ async function ensurePublic() {
 
 const onlySets = arg("--sets") ? new Set(arg("--sets").split(",")) : null;
 
+// --only-v1: release 2026-12-19's questions alone (the gpt-oss-120b pilot of BUILD-PLAN-5 phase 3).
+const onlyV1 = process.argv.includes("--only-v1");
+
 function questionSets() {
-  return allQuestionSets().filter((set) => !onlySets || onlySets.has(set.name));
+  return allQuestionSets()
+    .filter((set) => !onlySets || onlySets.has(set.name))
+    .map((set) => (onlyV1 ? { ...set, questions: set.questions.filter((q) => q.v1) } : set));
 }
 
 function allQuestionSets() {
@@ -449,9 +457,9 @@ async function retrievalSet(set) {
   const notebook = state.notebooks[set.name].id;
   const origin = stack.base.replace(/\/notebook\/api$/u, "");
   const rows = await pool(set.questions.filter((q) => q.type !== "unanswerable" && (q.keys ?? []).length), 4, async (question) => {
-    const response = await fetch(`${origin}/__eval/search?notebook=${notebook}&k=12&q=${encodeURIComponent(question.q)}`);
+    const response = await fetch(`${origin}/__eval/search?notebook=${notebook}&k=12&q=${encodeURIComponent(question.q)}${retrievalDebug ? "&debug=1" : ""}`);
     if (!response.ok) return { id: question.id, error: response.status };
-    const { hits, vector_used } = await response.json();
+    const { hits, vector_used, lists } = await response.json();
     const keys = question.keys.map(squash);
     const has = (text) => keys.some((k) => squash(text).includes(k));
     return {
@@ -462,6 +470,8 @@ async function retrievalSet(set) {
       centre: hits.some((h) => has(h.passages.find((p) => p.id === h.id)?.text ?? "")),
       shown: hits.some((h) => has(h.passages.map((p) => p.text).join(" "))),
       rank: hits.findIndex((h) => has(h.passages.map((p) => p.text).join(" "))) + 1 || null,
+      // --retrieval-debug: what scripts/eval/retrieval-variants.mjs needs to rebuild this search offline.
+      ...(retrievalDebug ? { query: question.q, keys: question.keys, lists, hit_ids: hits.map((h) => h.id) } : {}),
     };
   });
   return {

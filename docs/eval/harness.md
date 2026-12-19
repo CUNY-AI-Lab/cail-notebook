@@ -103,3 +103,16 @@ subset"), so numbers stay comparable.
 - **Report.** Every gated rate has its Wilson 95% interval beside it; tables by question type and by
   tag (names a source, names a section, Spanish, which third, v1 or new) follow each chat run, and
   retrieval prints the same groups. The chat gate "at least 200 answered turns" is printed by number.
+
+## Keyword variants, offline (BUILD-PLAN-5 phase 4)
+
+`all.mjs --parts retrieval --retrieval-debug` keeps, per question, the query, its keys, the hits and
+the two lists before fusion (the local route `/__eval/search?debug=1` returns them; query embeddings
+are the only paid calls). `scripts/eval/retrieval-variants.mjs --persist <dir> --results <json>` then
+rebuilds each notebook's keyword index in memory with node:sqlite (the store's FTS5 tokenizer), ranks
+every query under each variant, fuses with the stored vector list using `fuse` and applies the
+route's adjacent-passage rule. It must first reproduce the route's keyword list and hits on every
+question, or it withholds the variants. Variants: K1 title and heading in front of the keyword row,
+K2 heading only, K3 separate title and heading columns at BM25 weight 0.3, 0.5 and 1. A variant is
+adopted only if shown recall is not below baseline on any corpus, more questions are gained than
+lost with a one-sided sign test under 0.05, and centre recall is not lower overall.

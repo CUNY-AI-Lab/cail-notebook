@@ -748,18 +748,23 @@ export class NotebookStore extends DurableObject {
     return { hits: [], total: 0, matched: "any" };
   }
 
-  /** Hybrid search: int8 vector scan plus FTS5 BM25, fused by reciprocal rank. */
-  async search(request: { query: string; vector: number[] | null; sourceIds?: string[]; k?: number }): Promise<{ hits: Hit[]; vector_used: boolean }> {
+  /**
+   * Hybrid search: int8 vector scan plus FTS5 BM25, fused by reciprocal rank. `debug` (the local
+   * eval route only) also returns the two ranked lists of passage row IDs before fusion.
+   */
+  async search(request: { query: string; vector: number[] | null; sourceIds?: string[]; k?: number; debug?: boolean }): Promise<{ hits: Hit[]; vector_used: boolean; lists?: { vector: number[]; keyword: number[] } }> {
     const allowed = this.allowedSources(request.sourceIds);
     if (allowed.size === 0) return { hits: [], vector_used: false };
     const k = Math.max(1, Math.min(30, request.k ?? 12));
     const lists: number[][] = [];
+    const debug = { vector: [] as number[], keyword: [] as number[] };
     let vectorUsed = false;
     if (request.vector && request.vector.length === DIMENSIONS) {
       const cache = this.loadVectors();
       const query = normalised(request.vector);
       const top = topRows(cache.matrix, DIMENSIONS, query, (row) => allowed.has(cache.sources[row] as string), 40);
-      lists.push(top.map(({ row }) => cache.ids[row] as number));
+      debug.vector = top.map(({ row }) => cache.ids[row] as number);
+      lists.push(debug.vector);
       vectorUsed = true;
     }
     const match = ftsQuery(request.query);
@@ -771,10 +776,11 @@ export class NotebookStore extends DurableObject {
         )
         .toArray()
         .map((row) => Number(row.id));
+      debug.keyword = ids;
       lists.push(ids);
     }
     const fused = fuse(lists);
-    return { hits: this.hitsFor(fused, k), vector_used: vectorUsed };
+    return { hits: this.hitsFor(fused, k), vector_used: vectorUsed, ...(request.debug ? { lists: debug } : {}) };
   }
 
   /** Turns ranked passage row IDs into hits, merging adjacent passages of one source. */
