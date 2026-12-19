@@ -11,6 +11,7 @@ import type { Env } from "../../worker/src/env";
 import type { AdmissionSharing } from "../../worker/src/sharing";
 import { APP_AUDIENCE } from "../../worker/src/identity";
 import { ORIGIN } from "../../worker/src/security";
+import { notebookStub } from "../../worker/src/store/address";
 
 export { NotebookStore } from "../../worker/src/store/NotebookStore";
 
@@ -218,10 +219,24 @@ function forwarder(base: string): Fetcher {
   } as unknown as Fetcher;
 }
 
+async function evalSearch(env: DevEnv, params: URLSearchParams): Promise<Response> {
+  const notebook = params.get("notebook") ?? "";
+  const query = (params.get("q") ?? "").slice(0, 2000);
+  const subject = env.DEV_SUBJECT || TEST_SUBJECTS.alice;
+  let vector: number[] | null = null;
+  const embedded = await fetch(`${env.GATEWAY_PROXY}/v1/embeddings`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ model: env.EMBEDDING_MODEL, input: [query] }) });
+  if (embedded.ok) vector = ((await embedded.json()) as { data: Array<{ embedding: number[] }> }).data[0]?.embedding ?? null;
+  const stub = notebookStub(env, subject, notebook);
+  return Response.json(await stub.search({ query, vector, k: Number(params.get("k") ?? "12") }));
+}
+
 export default {
   async fetch(request: Request, env: DevEnv, ctx: ExecutionContext): Promise<Response> {
     const iss = await (issuer ??= createTestIdentityIssuer());
     const local = new URL(request.url);
+    // Local evaluation only (scripts/eval/all.mjs, real-Gateway mode): the hybrid search a chat turn
+    // starts with, for one question, to measure retrieval apart from the model.
+    if (env.GATEWAY_PROXY && local.pathname === "/__eval/search") return evalSearch(env, local.searchParams);
     const url = new URL(`${local.pathname}${local.search}`, ORIGIN);
     if (local.pathname === "/" || local.pathname === "/launch/notebook") return Response.redirect(`${local.origin}/notebook/`, 302);
     // Local only: a browser test may act as another test person with `x-dev-as: bob`. This stand-in

@@ -24,21 +24,37 @@ export function startGatewayProxy(key, { port = 0, onCall } = {}) {
     const controller = new AbortController();
     res.on("close", () => controller.abort());
     try {
-      const upstream = await fetch(`${UPSTREAM}${url.pathname}${url.search}`, {
-        method: req.method,
-        headers,
-        body: req.method === "GET" || req.method === "HEAD" ? undefined : Readable.toWeb(req),
-        duplex: "half",
-        signal: controller.signal,
-      });
-      onCall?.({ path: url.pathname, status: upstream.status });
+      // The request is read whole so a caller can be told which model it named (for cost accounting).
+      const body = req.method === "GET" || req.method === "HEAD" ? undefined : Buffer.concat(await Array.fromAsync(Readable.toWeb(req)));
+      let model = null;
+      if (body && url.pathname !== "/v1/run") {
+        try {
+          model = JSON.parse(body.toString("utf8")).model ?? null;
+        } catch {
+          model = null;
+        }
+      }
+      const upstream = await fetch(`${UPSTREAM}${url.pathname}${url.search}`, { method: req.method, headers, body, signal: controller.signal });
       const out = {};
       upstream.headers.forEach((value, name) => {
         if (!["content-encoding", "content-length", "transfer-encoding", "connection"].includes(name)) out[name] = value;
       });
       res.writeHead(upstream.status, out);
-      if (upstream.body) for await (const chunk of upstream.body) res.write(chunk);
+      // The reply's token usage, when it carries one (the last "usage" object in a JSON body or stream).
+      let tail = "";
+      const decoder = new TextDecoder();
+      if (upstream.body)
+        for await (const chunk of upstream.body) {
+          res.write(chunk);
+          if (onCall) tail = (tail + decoder.decode(chunk, { stream: true })).slice(-8192);
+        }
       res.end();
+      // Token counts from the last "usage" object (it may nest details, so the two counts are read alone).
+      const last = (name) => [...tail.matchAll(new RegExp(`"${name}"\\s*:\\s*(\\d+)`, "gu"))].at(-1)?.[1];
+      const prompt = last("prompt_tokens");
+      const completion = last("completion_tokens");
+      const usage = prompt === undefined && completion === undefined ? null : { prompt_tokens: Number(prompt ?? 0), completion_tokens: Number(completion ?? 0) };
+      onCall?.({ path: url.pathname, status: upstream.status, model, app: req.headers["x-cail-app"] ?? null, usage });
     } catch {
       if (!res.headersSent) res.writeHead(502, { "content-type": "application/json" });
       res.end(JSON.stringify({ error: { code: "upstream_unavailable", message: "The local Gateway proxy could not reach the Gateway." } }));

@@ -18,7 +18,8 @@
     "check:release-config": "node scripts/verify-release.mjs",
     "check": "npm run typecheck && npm run check:logging && npm run check:release-config && npm run test && npm run build && wrangler deploy --dry-run --outdir .wrangler/dry-run",
     "e2e": "playwright test --config e2e/playwright.config.ts",
-    "eval:citations": "node scripts/eval/citations.mjs"
+    "eval:citations": "node scripts/eval/citations.mjs",
+    "eval:all": "node scripts/eval/all.mjs"
   },
   "dependencies": {
     "@cuny-ai-lab/cail-client": "6.4.0",
