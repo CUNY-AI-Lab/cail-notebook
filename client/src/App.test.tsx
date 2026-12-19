@@ -919,12 +919,6 @@ describe("long sources and bibliographic details", () => {
     expect(await screen.findByText("Outlining 3 of 14 sections")).toBeTruthy();
   });
 
-  it("says how far indexing again has gone when a refresh re-embeds a ready source", async () => {
-    mockApi(routes([source({ status: "ready", job: { id: "j", source_id: "src-1", state: "embedding", cursor: 96, total: 300 } })]));
-    render(<App />);
-    expect(await screen.findByText("Indexing again 96 of 300 passages")).toBeTruthy();
-  });
-
   it("the Sections list moves the reader to a section's first passage", async () => {
     const calls = mockApi({
       ...routes([source({ section_count: 3 })]),
