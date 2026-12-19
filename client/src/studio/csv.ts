@@ -5,6 +5,22 @@
 import type { Artifact } from "../../../shared/types";
 import { read, type Cites } from "./types";
 
+// Formula injection: model text (drawn from sources that may be any web page) must not run as a
+// formula when the file is opened in a spreadsheet. A cell that starts with = + - @, a tab or a
+// carriage return is a formula to Excel and Sheets.
+const FORMULA_START = /^[=+\-@\t\r]/u;
+
+/** For files meant for spreadsheets: a leading single quote makes such a cell plain text. */
+export const spreadsheetSafe = (value: string) => (FORMULA_START.test(value) ? `'${value}` : value);
+
+/**
+ * For the Brightspace file: D2L would show a single quote in the question, so such a cell gets a
+ * leading space instead (spreadsheets then read it as text; Brightspace trims it or shows a space).
+ * Only text cells are passed through this; the row keywords and the numeric Points and Option score
+ * cells are written as they are.
+ */
+export const brightspaceSafe = (value: string) => (FORMULA_START.test(value) ? ` ${value}` : value);
+
 const field = (value: string) => (/[",\r\n]/u.test(value) ? `"${value.replaceAll('"', '""')}"` : value);
 const rows = (lines: string[][]) => `${lines.map((cells) => cells.map(field).join(",")).join("\r\n")}\r\n`;
 
@@ -28,7 +44,7 @@ export function pairsCsv(artifact: Artifact): string {
     artifact.kind === "flashcards"
       ? read.flashcards(artifact.body).cards.map((c) => [c.front, c.back])
       : read.study_guide(artifact.body).key_terms.map((t) => [t.term, t.definition]);
-  return rows(pairs.map(([front = "", back = ""]) => [plainText(front), plainText(back)]));
+  return rows(pairs.map(([front = "", back = ""]) => [spreadsheetSafe(plainText(front)), spreadsheetSafe(plainText(back))]));
 }
 
 /** A quiz as Brightspace question-library rows: NewQuestion,MC … Feedback, per question. */
@@ -46,10 +62,10 @@ export function brightspaceCsv(artifact: Artifact): string {
     lines.push(
       ["NewQuestion", "MC"],
       ["Title", `Q${i + 1}: ${question.slice(0, 60)}`],
-      ["QuestionText", question],
+      ["QuestionText", brightspaceSafe(question)],
       ["Points", "1"],
-      ...q.choices.map((choice, c) => ["Option", c === q.correct_index ? "100" : "0", plainText(choice)]),
-      ["Feedback", `${plainText(q.explanation)}${cited.length ? ` Sources: ${cited.join("; ")}` : ""}`],
+      ...q.choices.map((choice, c) => ["Option", c === q.correct_index ? "100" : "0", brightspaceSafe(plainText(choice))]),
+      ["Feedback", brightspaceSafe(`${plainText(q.explanation)}${cited.length ? ` Sources: ${cited.join("; ")}` : ""}`)],
     );
   });
   return rows(lines);

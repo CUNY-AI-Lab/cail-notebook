@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Artifact, Citation } from "../../../shared/types";
-import { brightspaceCsv, pairsCsv, plainText } from "./csv";
+import { brightspaceCsv, brightspaceSafe, pairsCsv, plainText, spreadsheetSafe } from "./csv";
 import { fileSlug } from "../lib/download";
 
 const cite: Citation = { marker: 1, id: "S2.14", source_id: "s", source_n: 2, source_title: "Federalist 10", page: "12", seq: 14 };
@@ -48,5 +48,43 @@ describe("CSV", () => {
     expect(fileSlug("Città dell’uomo")).toBe("città-dell-uomo");
     expect(fileSlug("x".repeat(80))).toHaveLength(60);
     expect(fileSlug("???")).toBe("notebook");
+  });
+
+  it("flashcard cells that would run as formulas get a leading single quote, negative numbers included", () => {
+    const csv = pairsCsv(
+      artifact("flashcards", {
+        cards: [
+          { front: "=HYPERLINK(\"http://x\",\"y\")", back: "+1", citations: [] },
+          { front: "-3", back: "@SUM(A1)", citations: [] },
+          { front: "\tTab", back: "Fine", citations: [] },
+        ],
+      }),
+    );
+    // Leading white space is trimmed from model text before writing, so the tab goes.
+    expect(csv.split("\r\n")).toEqual(['"\'=HYPERLINK(""http://x"",""y"")",\'+1', "'-3,'@SUM(A1)", "Tab,Fine", ""]);
+    expect(spreadsheetSafe("\t=1")).toBe("'\t=1");
+    expect(spreadsheetSafe("\r=1")).toBe("'\r=1");
+    expect(spreadsheetSafe("3-1")).toBe("3-1");
+    expect(brightspaceSafe("\t=1")).toBe(" \t=1");
+    expect(brightspaceSafe("Plain")).toBe("Plain");
+  });
+
+  it("Brightspace text cells that would run as formulas get a leading space; keywords and scores are untouched", () => {
+    const csv = brightspaceCsv(
+      artifact("quiz", { questions: [{ question: "=1+1", choices: ["-3", "+3", "@3", "3"], correct_index: 0, explanation: "-3 is right.", citations: [] }] }),
+    );
+    expect(csv.split("\r\n")).toEqual([
+      "NewQuestion,MC",
+      "Title,Q1: =1+1",
+      "QuestionText, =1+1",
+      "Points,1",
+      "Option,100, -3",
+      "Option,0, +3",
+      "Option,0, @3",
+      "Option,0,3",
+      "Feedback, -3 is right.",
+      "",
+    ]);
+    expect(csv).not.toContain("'");
   });
 });
