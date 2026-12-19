@@ -78,6 +78,14 @@ export const MIGRATIONS: readonly (readonly string[])[] = [
   // v3: who added each source, note and output (a hash of their subject; NULL is the owner's), so a
   // member can change or delete only what they added.
   ["ALTER TABLE sources ADD COLUMN author TEXT", "ALTER TABLE notes ADD COLUMN author TEXT", "ALTER TABLE artifacts ADD COLUMN author TEXT"],
+  // v4: who sees a note or study aid. The owner's (author NULL) stay visible to everyone; a member's
+  // become visible only to that member until they choose to show them. Nothing is moved or deleted.
+  [
+    "ALTER TABLE notes ADD COLUMN shared INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE artifacts ADD COLUMN shared INTEGER NOT NULL DEFAULT 0",
+    "UPDATE notes SET shared = 1 WHERE author IS NULL",
+    "UPDATE artifacts SET shared = 1 WHERE author IS NULL",
+  ],
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

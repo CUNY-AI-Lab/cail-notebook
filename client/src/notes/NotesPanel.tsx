@@ -3,7 +3,7 @@ import type { Note } from "../../../shared/types";
 import { messageOf } from "../api/client";
 import { endpoints } from "../api/endpoints";
 import { renderMarkdown } from "../chat/render";
-import { Menu } from "../components/Menu";
+import { Menu, type MenuItem } from "../components/Menu";
 import { animate, EASE_IN } from "../lib/motion";
 import { useFlipList } from "../lib/useFlipList";
 import { formatDate } from "../lib/format";
@@ -53,8 +53,16 @@ function NoteEditor({ initial, onSave, onCancel, saveLabel }: { initial: { title
   );
 }
 
+/** "Only you" or "Everyone": who sees a note or study aid, as text. Shown only in a shared notebook. */
+export function Visibility({ shared }: { shared: boolean }) {
+  return <span className={`visibility${shared ? " everyone" : ""}`}>{shared ? "Everyone" : "Only you"}</span>;
+}
+
+/** The line a member sees about their own notes and study aids. */
+export const MEMBER_VISIBILITY = "Notes and study aids you make are visible only to you unless you choose to show them.";
+
 function NoteItem({ note }: { note: Note }) {
-  const { notebookId, setNotes, offerUndo } = useNotebook();
+  const { notebookId, setNotes, offerUndo, role, shared: sharedNotebook } = useNotebook();
   const [editing, setEditing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const row = useRef<HTMLLIElement>(null);
@@ -91,6 +99,23 @@ function NoteItem({ note }: { note: Note }) {
     else done();
   };
 
+  const setShared = async (shared: boolean) => {
+    setError(null);
+    try {
+      const { note: saved } = await endpoints.shareNote(notebookId, note.id, shared);
+      setNotes((notes) => notes.map((n) => (n.id === saved.id ? saved : n)));
+    } catch (e) {
+      setError(messageOf(e));
+    }
+  };
+
+  // The author edits, shows or hides and removes; the owner may also remove a note shown to everyone.
+  const items: MenuItem[] = [
+    ...(note.mine ? [{ label: "Edit", onSelect: () => setEditing(true) }] : []),
+    ...(note.mine && sharedNotebook ? [{ label: note.shared ? "Make private to me" : "Show to everyone in this notebook", onSelect: () => void setShared(!note.shared) }] : []),
+    ...(note.mine || (role === "owner" && note.shared) ? [{ label: "Remove", onSelect: remove, danger: true }] : []),
+  ];
+
   if (editing) {
     return (
       <li className="note">
@@ -113,17 +138,18 @@ function NoteItem({ note }: { note: Note }) {
         <details>
           <summary>
             <span className="note-title">{note.title}</span>
-            <span className="note-date">{formatDate(note.updated_at)}</span>
+            <span className="note-date">
+              {sharedNotebook ? (
+                <>
+                  <Visibility shared={note.shared} />{" "}
+                </>
+              ) : null}
+              {formatDate(note.updated_at)}
+            </span>
           </summary>
           <div className="prose note-body" dangerouslySetInnerHTML={{ __html: html }} />
         </details>
-        <Menu
-          label={`Actions for note ${note.title}`}
-          items={[
-            { label: "Edit", onSelect: () => setEditing(true) },
-            { label: "Remove", onSelect: remove, danger: true },
-          ]}
-        />
+        {items.length ? <Menu label={`Actions for note ${note.title}`} items={items} /> : null}
       </div>
       {error ? (
         <p className="error-text" role="alert">
@@ -135,12 +161,13 @@ function NoteItem({ note }: { note: Note }) {
 }
 
 export function NotesPanel() {
-  const { notebookId, notes, setNotes } = useNotebook();
+  const { notebookId, notes, setNotes, role } = useNotebook();
   const [adding, setAdding] = useState(false);
   const list = useRef<HTMLUListElement>(null);
   useFlipList(list, notes?.map((n) => n.id).join() ?? "");
   return (
     <div className="notes-panel">
+      {role === "member" ? <p className="pane-note">{MEMBER_VISIBILITY}</p> : null}
       {!adding ? (
         <div className="notes-tools">
           <button type="button" className="button secondary small notes-new" onClick={() => setAdding(true)}>

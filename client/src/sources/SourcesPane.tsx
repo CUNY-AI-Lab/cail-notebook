@@ -49,7 +49,7 @@ function leave(row: HTMLElement | null, done: () => void) {
 }
 
 function SourceItem({ source }: { source: SourceSummary }) {
-  const { notebookId, updateSource, openViewer, index, jobErrors, activeJob, removeWithUndo, notices, dismissNotice } = useNotebook();
+  const { notebookId, updateSource, openViewer, index, jobErrors, activeJob, removeWithUndo, notices, dismissNotice, ticks, setTick, role } = useNotebook();
   const [renaming, setRenaming] = useState(false);
   const [draft, setDraft] = useState(source.title);
   const [error, setError] = useState<string | null>(null);
@@ -63,6 +63,9 @@ function SourceItem({ source }: { source: SourceSummary }) {
   const jobError = jobErrors.get(source.id);
   const notice = notices.get(source.id);
   const indexing = source.status === "indexing";
+  const ticked = ticks.has(source.id);
+  // The owner may rename or remove any source; a member only the ones they added.
+  const mayChange = source.mine || role === "owner";
 
   // The status pulses once when the source becomes ready.
   useEffect(() => {
@@ -76,12 +79,11 @@ function SourceItem({ source }: { source: SourceSummary }) {
     wasRenaming.current = renaming;
   }, [renaming]);
 
-  const toggle = async (included: boolean) => {
-    updateSource({ ...source, included });
+  const toggle = async (on: boolean) => {
+    setError(null);
     try {
-      updateSource((await endpoints.updateSource(notebookId, source.id, { included })).source);
+      await setTick(source, on);
     } catch (e) {
-      updateSource(source);
       setError(messageOf(e));
     }
   };
@@ -124,15 +126,15 @@ function SourceItem({ source }: { source: SourceSummary }) {
 
   const web = source.origin && /^https?:\/\//u.test(source.origin) ? source.origin : null;
   const items: MenuItem[] = [
-    { label: "Rename", onSelect: () => { setDraft(source.title); setRenaming(true); } },
+    ...(mayChange ? [{ label: "Rename", onSelect: () => { setDraft(source.title); setRenaming(true); } }] : []),
     ...(web ? [{ label: "Open the web page", onSelect: () => window.open(web, "_blank", "noopener,noreferrer") }] : []),
-    { label: "Remove", onSelect: remove, danger: true },
+    ...(mayChange ? [{ label: "Remove", onSelect: remove, danger: true }] : []),
   ];
 
   return (
-    <li ref={row} className={`source-item status-${source.status}${source.included ? "" : " excluded"}`}>
+    <li ref={row} className={`source-item status-${source.status}${ticked ? "" : " excluded"}`}>
       <div className="source-row">
-        <input id={checkId} type="checkbox" checked={source.included} onChange={(e) => void toggle(e.target.checked)} aria-label={`Use S${source.n} ${source.title} in answers`} />
+        <input id={checkId} type="checkbox" checked={ticked} onChange={(e) => void toggle(e.target.checked)} aria-label={`Use S${source.n} ${source.title} in answers`} />
         <span className="source-tag" aria-hidden="true">
           S{source.n}
         </span>
@@ -157,7 +159,7 @@ function SourceItem({ source }: { source: SourceSummary }) {
             <span className="sr-only">Open S{source.n}:</span> {source.title}
           </button>
         )}
-        <Menu label={`Actions for S${source.n}`} items={items} />
+        {items.length ? <Menu label={`Actions for S${source.n}`} items={items} /> : <span className="menu-spacer" aria-hidden="true" />}
       </div>
       <p className="source-meta">
         <span>{KIND_LABEL[source.kind]}</span>
@@ -254,14 +256,14 @@ function UploadItem({ upload }: { upload: Upload }) {
 }
 
 export function SourcesPane({ collapse }: { collapse?: ReactNode }) {
-  const { sources, addSource, uploads, loaded, openViewer } = useNotebook();
+  const { sources, addSource, uploads, loaded, openViewer, ticks, canAdd, ticksDiffer, resetTicks } = useNotebook();
   useCommands("sources", () =>
     sources
       .filter((s) => s.status === "ready")
       .map((s) => ({ id: `source:${s.id}`, label: `S${s.n} · ${s.title}`, group: "Source" as const, icon: "sources" as const, run: () => openViewer({ sourceId: s.id }) })),
   );
   const list = useRef<HTMLUListElement>(null);
-  const included = sources.filter((s) => s.included && s.status === "ready").length;
+  const included = sources.filter((s) => ticks.has(s.id) && s.status === "ready").length;
   const indexing = sources.some((s) => s.status === "indexing" || s.status === "received" || s.status === "ocr");
   useFlipList(list, `${sources.map((s) => s.id).join()}|${uploads.map((u) => u.id).join()}`);
   return (
@@ -269,9 +271,11 @@ export function SourcesPane({ collapse }: { collapse?: ReactNode }) {
       <div className="pane-head">
         <h2 id="sources-heading">Sources</h2>
         <div className="pane-tools">
-          <button type="button" className="button primary small sources-add" onClick={() => addSource()} disabled={sources.length >= 50}>
-            Add source
-          </button>
+          {canAdd ? (
+            <button type="button" className="button primary small sources-add" onClick={() => addSource()} disabled={sources.length >= 50}>
+              Add source
+            </button>
+          ) : null}
           {collapse}
         </div>
       </div>
@@ -285,8 +289,19 @@ export function SourcesPane({ collapse }: { collapse?: ReactNode }) {
       <p className="pane-note" hidden={!loaded}>
         {sources.length || uploads.length
           ? `Answers and studio outputs use the ticked sources (${included} ready).`
-          : "Add PDFs, Word files, text, web pages or transcripts to begin. You can drop files anywhere here."}
+          : canAdd
+            ? "Add PDFs, Word files, text, web pages or transcripts to begin. You can drop files anywhere here."
+            : "No sources yet."}
       </p>
+      {loaded && !canAdd ? <p className="pane-note">The owner adds the sources for this notebook.</p> : null}
+      {loaded && ticksDiffer ? (
+        <p className="pane-note ticks-note">
+          Your ticks differ from the owner's.{" "}
+          <button type="button" className="text-button" onClick={resetTicks}>
+            Use the owner's selection
+          </button>
+        </p>
+      ) : null}
       {loaded && indexing ? <p className="pane-note">Indexing continues while this page is open.</p> : null}
       {sources.length || uploads.length ? (
         <ul ref={list} className="source-list" aria-labelledby="sources-heading">

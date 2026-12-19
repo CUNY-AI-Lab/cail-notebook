@@ -1,5 +1,5 @@
 import { createContext, useContext } from "react";
-import type { Note, SourceSummary } from "../../../shared/types";
+import type { Note, NotebookRole, SourceSummary } from "../../../shared/types";
 import type { Upload } from "../sources/uploads";
 import type { Undoable } from "../components/UndoBar";
 
@@ -34,10 +34,23 @@ export interface NotebookState {
   uploadFiles: (files: File[], language?: string) => void;
   uploadAction: (id: string, action: UploadAction) => void;
   /**
-   * While a removed source waits on its Undo bar, questions and study aids name the sources to use
-   * (the ticked ones still listed), so the removed one is left out at once. Undefined otherwise.
+   * The sources questions and study aids use: the viewer's ticked ones that have not failed and are
+   * not waiting on an Undo bar. Always sent, since each person ticks their own.
    */
-  sourceScope: string[] | undefined;
+  sourceScope: string[];
+  /** The owner's or a member's view. */
+  role: NotebookRole;
+  /** True when anyone besides the owner has access (labels and visibility choices show only then). */
+  shared: boolean;
+  /** True when the viewer may add sources (the owner always; members unless the owner turned it off). */
+  canAdd: boolean;
+  /** The sources the viewer has ticked. */
+  ticks: ReadonlySet<string>;
+  /** Ticks or unticks a source: for the owner this is also everyone's default; for a member, only theirs. */
+  setTick: (source: SourceSummary, ticked: boolean) => Promise<void>;
+  /** For a member whose ticks differ from the owner's: true, and `resetTicks` goes back to the owner's. */
+  ticksDiffer: boolean;
+  resetTicks: () => void;
   /** Removes a source at once, with Undo; the delete is sent when the Undo bar goes. */
   removeWithUndo: (source: SourceSummary) => void;
   /** Things to know about a source just added (pages not read, original not kept), until dismissed. */

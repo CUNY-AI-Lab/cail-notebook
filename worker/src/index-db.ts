@@ -1,5 +1,5 @@
 // D1 index of notebooks: listing, ownership, per-person limits, the retention clock. No source text.
-import type { NotebookRole, NotebookSummary, SharedWith } from "../../shared/types";
+import type { NotebookRole, NotebookSettings, NotebookSummary, SharedWith } from "../../shared/types";
 import type { SharingProfile } from "./sharing";
 import { DAY_MS } from "./limits";
 import { uuidv7 } from "./ids";
@@ -16,6 +16,7 @@ interface Row {
   delete_after: number;
   member_count?: number;
   owner_name?: string | null;
+  members_can_add?: number;
 }
 
 /** People and classes a notebook is shared with (link members from before email sharing, plus shares). */
@@ -69,7 +70,11 @@ export interface NotebookAccess {
   /** Whose notebook it is: its Durable Object, R2 prefix and storage limit are the owner's. */
   ownerSubject: string;
   role: NotebookRole;
+  /** The owner's choices for people the notebook is shared with. */
+  settings: NotebookSettings;
 }
+
+export type { NotebookSettings };
 
 /**
  * The notebook if the caller owns it or it is shared with them, else null. Anyone else gets the
@@ -83,7 +88,7 @@ export async function accessibleNotebook(db: D1Database, subject: string, id: st
     .first<Row>();
   if (!row) return null;
   const role: NotebookRole = row.owner_subject === subject ? "owner" : "member";
-  return { notebook: summary(row, role), ownerSubject: row.owner_subject, role };
+  return { notebook: summary(row, role), ownerSubject: row.owner_subject, role, settings: { members_can_add: row.members_can_add !== 0 } };
 }
 
 export async function countNotebooks(db: D1Database, subject: string): Promise<number> {
@@ -107,6 +112,12 @@ export async function createNotebook(db: D1Database, subject: string, title: str
 
 export async function renameNotebook(db: D1Database, subject: string, id: string, title: string): Promise<void> {
   await db.prepare("UPDATE notebooks SET title = ? WHERE id = ? AND owner_subject = ?").bind(title, id, subject).run();
+}
+
+/** The owner's sharing settings. */
+export async function setNotebookSettings(db: D1Database, subject: string, id: string, settings: Partial<NotebookSettings>): Promise<void> {
+  if (settings.members_can_add === undefined) return;
+  await db.prepare("UPDATE notebooks SET members_can_add = ? WHERE id = ? AND owner_subject = ?").bind(settings.members_can_add ? 1 : 0, id, subject).run();
 }
 
 /** Resets the retention clock (any activity, or "Keep"). */

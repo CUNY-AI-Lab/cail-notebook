@@ -144,8 +144,12 @@ export default {
     const local = new URL(request.url);
     const url = new URL(`${local.pathname}${local.search}`, ORIGIN);
     if (local.pathname === "/" || local.pathname === "/launch/notebook") return Response.redirect(`${local.origin}/notebook/`, 302);
-    const subject = env.DEV_SUBJECT || TEST_SUBJECTS.alice;
+    // Local only: a browser test may act as another test person with `x-dev-as: bob`. This stand-in
+    // for Doorway is never deployed, and the header is dropped before the request reaches the Worker.
+    const as = request.headers.get("x-dev-as");
+    const subject = (as && as in TEST_SUBJECTS ? TEST_SUBJECTS[as as keyof typeof TEST_SUBJECTS] : null) || env.DEV_SUBJECT || TEST_SUBJECTS.alice;
     const headers = new Headers(request.headers);
+    headers.delete("x-dev-as");
     headers.set("x-cail-identity-jwt", await iss.mintIdentityJwt({ audience: APP_AUDIENCE, subject }));
     headers.set("x-cail-gateway-identity-jwt", await iss.mintIdentityJwt({ audience: "cail:gateway", subject }));
     if (request.method !== "GET" && request.method !== "HEAD") headers.set("origin", ORIGIN);

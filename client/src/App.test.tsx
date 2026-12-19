@@ -13,7 +13,7 @@ const notebook = (over: Partial<NotebookSummary> = {}): NotebookSummary => ({
 });
 const source = (over: Partial<SourceSummary> = {}): SourceSummary => ({
   id: "src-1", n: 1, kind: "pdf", title: "Smith 2019", origin: null, language: null, page_count: 12, char_count: 1000, token_estimate: 250, status: "ready",
-  status_detail: null, included: true, has_original: true, original_type: "application/pdf", summary: "A history of the flood.", topics: ["floods"], job: null, created_at: now, ...over,
+  status_detail: null, included: true, has_original: true, original_type: "application/pdf", summary: "A history of the flood.", topics: ["floods"], job: null, created_at: now, mine: true, ...over,
 });
 const citation: Citation = { marker: 1, id: "S1.4", source_id: "src-1", source_n: 1, source_title: "Smith 2019", page: "7", seq: 4 };
 
@@ -235,7 +235,7 @@ describe("notebook view", () => {
     expect(await screen.findByText("Searched 1 source")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Citation 1: S1 Smith 2019, page 7" })).toBeTruthy();
     const post = calls.find((c) => c.method === "POST" && c.url.endsWith("/threads/t1/messages"));
-    expect(post?.body).toEqual({ content: "When?" });
+    expect(post?.body).toEqual({ content: "When?", sourceIds: ["src-1"] });
 
     await userEvent.click(screen.getByRole("button", { name: "Save to notes" }));
     await waitFor(() => expect(calls.some((c) => c.method === "POST" && c.url.endsWith("/notes"))).toBe(true));
@@ -493,6 +493,121 @@ describe("sharing", () => {
     expect(await screen.findByText("Shared with you")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Leave" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: /^Share/u })).toBeNull();
+  });
+
+  describe("each person's ticks and what they may change", () => {
+    const two = [source({ id: "src-1", n: 1, title: "Smith 2019", included: true, mine: false }), source({ id: "src-2", n: 2, title: "Jones 2020", included: false, mine: true })];
+    const memberRoutes = (over: Record<string, unknown> = {}) => ({
+      ...base,
+      "GET /notebook/api/notebooks/nb-1/notes": () =>
+        json({ notes: [{ id: "n1", title: "Owner's reading list", body: "Read Smith.", updated_at: now, mine: false, shared: true }, { id: "n2", title: "My thoughts", body: "Hmm.", updated_at: now, mine: true, shared: false }] }),
+      "GET /notebook/api/notebooks/nb-1/artifacts": () => json({ artifacts: [] }),
+      "GET /notebook/api/notebooks/nb-1": () => json({ notebook: notebook({ role: "member", member_count: 1, delete_after: now + 170 * DAY }), sources: two, threads: [], settings: { members_can_add: true }, ...over }),
+    });
+    beforeEach(() => {
+      localStorage.clear();
+      history.replaceState(null, "", "/notebook/n/nb-1");
+    });
+    const tick = (name: string) => screen.findByRole("checkbox", { name: `Use ${name} in answers` }) as Promise<HTMLInputElement>;
+
+    it("a member's ticks start from the owner's selection", async () => {
+      mockApi(memberRoutes());
+      render(<App />);
+      expect((await tick("S1 Smith 2019")).checked).toBe(true);
+      expect((await tick("S2 Jones 2020")).checked).toBe(false);
+      expect(screen.queryByRole("button", { name: "Use the owner's selection" })).toBeNull();
+    });
+
+    it("a member's tick stays in this browser, sends no change to the server, and can go back to the owner's", async () => {
+      const calls = mockApi(memberRoutes());
+      const view = render(<App />);
+      await userEvent.click(await tick("S2 Jones 2020"));
+      expect((await tick("S2 Jones 2020")).checked).toBe(true);
+      expect(calls.some((c) => c.method === "PATCH")).toBe(false);
+      expect(JSON.parse(localStorage.getItem("cail-notebook:ticks:nb-1") ?? "null")).toEqual([]);
+      // Opened again, the ticks are as the member left them.
+      view.unmount();
+      render(<App />);
+      expect((await tick("S2 Jones 2020")).checked).toBe(true);
+      await userEvent.click(screen.getByRole("button", { name: "Use the owner's selection" }));
+      expect((await tick("S2 Jones 2020")).checked).toBe(false);
+      expect(localStorage.getItem("cail-notebook:ticks:nb-1")).toBeNull();
+    });
+
+    it("the owner's tick changes everyone's default on the server", async () => {
+      const calls = mockApi({
+        ...base,
+        ...notebookRoutes,
+        "GET /notebook/api/notebooks/nb-1": () => json({ notebook: notebook({ member_count: 2, delete_after: now + 170 * DAY }), sources: two, threads: [], settings: { members_can_add: true } }),
+        "PATCH /notebook/api/notebooks/nb-1/sources/src-2": () => json({ source: { ...two[1], included: true } }),
+      });
+      render(<App />);
+      await userEvent.click(await tick("S2 Jones 2020"));
+      await waitFor(() => expect(calls.find((c) => c.method === "PATCH")?.body).toEqual({ included: true }));
+    });
+
+    it("a member can rename or remove only the sources they added, and edit only their own notes", async () => {
+      mockApi(memberRoutes());
+      render(<App />);
+      await tick("S1 Smith 2019");
+      expect(screen.queryByRole("button", { name: "Actions for S1" })).toBeNull();
+      await userEvent.click(screen.getByRole("button", { name: "Actions for S2" }));
+      expect(screen.getByRole("menuitem", { name: "Rename" })).toBeTruthy();
+      expect(screen.getByRole("menuitem", { name: "Remove" })).toBeTruthy();
+      await userEvent.keyboard("{Escape}");
+      await userEvent.click(screen.getByRole("tab", { name: /Notes/u }));
+      // The owner's note has no actions for a member; their own note can be shown to everyone.
+      expect(await screen.findByText("Owner's reading list")).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Actions for note Owner's reading list" })).toBeNull();
+      await userEvent.click(screen.getByRole("button", { name: "Actions for note My thoughts" }));
+      expect(screen.getByRole("menuitem", { name: "Show to everyone in this notebook" })).toBeTruthy();
+      expect(screen.getAllByText("Only you").length).toBeGreaterThan(0);
+      expect(screen.getAllByText("Everyone").length).toBeGreaterThan(0);
+      expect(screen.getAllByText("Notes and study aids you make are visible only to you unless you choose to show them.").length).toBeGreaterThan(0);
+    });
+
+    it("the owner of a notebook shared with nobody sees no visibility labels or line", async () => {
+      mockApi({
+        ...base,
+        "GET /notebook/api/notebooks/nb-1": view(),
+        "GET /notebook/api/notebooks/nb-1/notes": () => json({ notes: [{ id: "n1", title: "Mine", body: "x", updated_at: now, mine: true, shared: true }] }),
+        "GET /notebook/api/notebooks/nb-1/artifacts": () => json({ artifacts: [] }),
+      });
+      render(<App />);
+      await userEvent.click(await screen.findByRole("tab", { name: /Notes/u }));
+      expect(await screen.findByText("Mine")).toBeTruthy();
+      expect(screen.queryByText("Everyone")).toBeNull();
+      expect(screen.queryByText(/visible only to you/u)).toBeNull();
+      await userEvent.click(screen.getByRole("button", { name: "Actions for note Mine" }));
+      expect(screen.queryByRole("menuitem", { name: /Show to everyone|Make private/u })).toBeNull();
+    });
+
+    it("when the owner has turned off adding, a member sees no Add source and is told why", async () => {
+      mockApi(memberRoutes({ settings: { members_can_add: false } }));
+      render(<App />);
+      expect(await screen.findByText("The owner adds the sources for this notebook.")).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Add source" })).toBeNull();
+    });
+
+    it("the owner turns adding sources off in the Share dialog", async () => {
+      const calls = mockApi({
+        ...base,
+        ...notebookRoutes,
+        "GET /notebook/api/notebooks/nb-1": () => json({ notebook: notebook({ member_count: 1, delete_after: now + 170 * DAY }), sources: two, threads: [], settings: { members_can_add: true } }),
+        "GET /notebook/api/notebooks/nb-1/sharing": () => json({ shared_with: [], available: true }),
+        "GET /notebook/api/sharing/options": () => json({ available: true, suggestions: [], classes: [] }),
+        "PATCH /notebook/api/notebooks/nb-1": () => json({ notebook: notebook(), settings: { members_can_add: false } }),
+      });
+      render(<App />);
+      await userEvent.click(await screen.findByRole("button", { name: /^Share/u }));
+      const dialog = await screen.findByRole("dialog", { name: /Share/u });
+      const box = within(dialog).getByRole("checkbox", { name: "People with access can add sources" }) as HTMLInputElement;
+      expect(box.checked).toBe(true);
+      expect(within(dialog).getByText("Their uploads count toward your storage.")).toBeTruthy();
+      await userEvent.click(box);
+      await waitFor(() => expect(calls.find((c) => c.method === "PATCH")?.body).toEqual({ members_can_add: false }));
+      await waitFor(() => expect(box.checked).toBe(false));
+    });
   });
 
   it("an emailed invitation is used, its code leaves the address bar, and the notebook opens", async () => {

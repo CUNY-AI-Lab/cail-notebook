@@ -77,8 +77,15 @@ address or the person's identity.
     access. Only the link's SHA-256 is stored; removing the person withdraws it and the access of
     whoever used it. Sharing again or Resend sends a fresh link.
   Suggestions are only people the owner shared with before and people who shared with them. People
-  with access can read and add sources, chat, and use notes and studio outputs, and change or delete
-  only what they added; conversations stay private to the person who started them; renaming,
+  with access can read sources, chat, and make notes and study aids; they can add sources unless the
+  owner turns that off (`migrations/0005_sharing_settings.sql`), and change or delete only what they
+  added. Each person ticks their own sources: the owner's ticks are everyone's starting point and
+  are stored on the source; a member's are kept in their browser and sent with each question.
+  A member's notes and study aids are private to them until they show them to everyone (store
+  schema v4, `shared`); the owner's are shown to everyone until made private, and the owner may
+  delete what a member has shown. Conversations stay private to the person who started them.
+  Leaving deletes the member's private notes, study aids and conversations; when the owner removes
+  someone, what they made stays stored, visible to nobody, until the notebook is deleted. Renaming,
   deleting and sharing are the owner's. Their uploads count against the owner's storage; their
   questions spend their own Gateway allowance. Up to 100 people and 10 classes per notebook. The
   hand-made links of `0003_sharing.sql` are gone; people who joined by one keep their access.

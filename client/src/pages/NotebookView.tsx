@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
-import type { Note, NotebookSummary, SourceSummary, Thread } from "../../../shared/types";
+import type { Note, NotebookSettings, NotebookSummary, SourceSummary, Thread } from "../../../shared/types";
 import { messageOf } from "../api/client";
 import { endpoints } from "../api/endpoints";
 import { ConversationPane } from "../chat/ConversationPane";
@@ -39,6 +39,26 @@ const TABS = [
 type Tab = (typeof TABS)[number]["id"];
 
 const DAY_MS = 86_400_000;
+
+/** A member's own ticks, kept in this browser: the sources they unticked. Null: follow the owner's. */
+const ticksKey = (id: string) => `cail-notebook:ticks:${id}`;
+function storedUnticked(id: string): string[] | null {
+  try {
+    const raw = localStorage.getItem(ticksKey(id));
+    const value: unknown = raw ? JSON.parse(raw) : null;
+    return Array.isArray(value) && value.every((v) => typeof v === "string") ? value : null;
+  } catch {
+    return null;
+  }
+}
+function storeUnticked(id: string, unticked: string[] | null): void {
+  try {
+    if (unticked === null) localStorage.removeItem(ticksKey(id));
+    else localStorage.setItem(ticksKey(id), JSON.stringify(unticked));
+  } catch {
+    // Storage is full or blocked: the ticks last until the page closes.
+  }
+}
 /** The docked reader takes the Sources pane's place, at least this wide. */
 const READER = { min: 320, initial: 440, max: 720 };
 /** An opened study aid widens the Studio pane to about this. */
@@ -49,6 +69,8 @@ export function NotebookView({ id }: { id: string }) {
   const [notebook, setNotebook] = useState<NotebookSummary | null>(() => cachedNotebook(id));
   const [loaded, setLoaded] = useState(false);
   const [sources, setSources] = useState<SourceSummary[]>([]);
+  const [settings, setSettings] = useState<NotebookSettings>({ members_can_add: true });
+  const [unticked, setUnticked] = useState<string[] | null>(() => storedUnticked(id));
   const [threads, setThreads] = useState<Thread[] | null>(null);
   const [notes, setNotesState] = useState<Note[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -111,6 +133,7 @@ export function NotebookView({ id }: { id: string }) {
         setNotebook(r.notebook);
         rememberNotebooks([r.notebook]);
         setSources(r.sources);
+        if (r.settings) setSettings(r.settings);
         setThreads(r.threads);
         setLoaded(true);
         document.title = `${r.notebook.title} · CAIL Notebook`;
@@ -155,7 +178,9 @@ export function NotebookView({ id }: { id: string }) {
     uploadQueue.current?.add(files, language);
     setAnnounce(`${plural(files.length, "file")} added to the Sources list.`);
   }, []);
-  const dropping = useDropFiles(uploadFiles, Boolean(notebook));
+  const role = notebook?.role ?? "owner";
+  const canAdd = role === "owner" || settings.members_can_add;
+  const dropping = useDropFiles(uploadFiles, Boolean(notebook) && canAdd);
 
   // Sources removed but still within their Undo time.
   const [pending, setPending] = useState<ReadonlySet<string>>(() => new Set());
@@ -164,10 +189,34 @@ export function NotebookView({ id }: { id: string }) {
     next.delete(sid);
     return next;
   }), []);
-  const sourceScope = useMemo(
-    () => (pending.size ? sources.filter((s) => s.included && s.status !== "failed" && !pending.has(s.id)).map((s) => s.id) : undefined),
-    [pending, sources],
+  // Each person's ticks. The owner's are the sources' `included` (everyone's default); a member's
+  // start from those and, once changed, are kept in this browser. A source added later starts ticked.
+  const memberTicks = role === "member" ? unticked : null;
+  const ticks = useMemo(() => new Set(sources.filter((s) => (memberTicks ? !memberTicks.includes(s.id) : s.included)).map((s) => s.id)), [sources, memberTicks]);
+  const ticksDiffer = memberTicks !== null && sources.some((s) => ticks.has(s.id) !== s.included);
+  const setTick = useCallback(
+    async (source: SourceSummary, ticked: boolean) => {
+      if (role === "member") {
+        const next = sources.filter((s) => (s.id === source.id ? !ticked : !ticks.has(s.id))).map((s) => s.id);
+        setUnticked(next);
+        storeUnticked(id, next);
+        return;
+      }
+      updateSource({ ...source, included: ticked });
+      try {
+        updateSource((await endpoints.updateSource(id, source.id, { included: ticked })).source);
+      } catch (e) {
+        updateSource(source);
+        throw e;
+      }
+    },
+    [role, sources, ticks, id, updateSource],
   );
+  const resetTicks = useCallback(() => {
+    setUnticked(null);
+    storeUnticked(id, null);
+  }, [id]);
+  const sourceScope = useMemo(() => sources.filter((s) => ticks.has(s.id) && s.status !== "failed" && !pending.has(s.id)).map((s) => s.id), [pending, sources, ticks]);
 
   const removeWithUndo = useCallback(
     (source: SourceSummary) => {
@@ -237,6 +286,13 @@ export function NotebookView({ id }: { id: string }) {
       },
       removeWithUndo,
       sourceScope,
+      role,
+      shared: role === "member" || (notebook?.member_count ?? 0) > 0,
+      canAdd,
+      ticks,
+      setTick,
+      ticksDiffer,
+      resetTicks,
       offerUndo: offer,
       setStudioWide,
       notices,
@@ -246,7 +302,7 @@ export function NotebookView({ id }: { id: string }) {
         return next;
       }),
     }),
-    [id, loaded, sources, updateSource, jobErrors, activeJob, notes, touched, uploads, uploadFiles, removeWithUndo, sourceScope, notices, offer],
+    [id, loaded, sources, updateSource, jobErrors, activeJob, notes, touched, uploads, uploadFiles, removeWithUndo, sourceScope, notices, offer, role, notebook?.member_count, canAdd, ticks, setTick, ticksDiffer, resetTicks],
   );
 
   const keep = async () => {
@@ -356,9 +412,7 @@ export function NotebookView({ id }: { id: string }) {
 
   useCommands("notebook", () => {
     if (!notebook) return [];
-    const list: Command[] = [
-      { id: "add-source", label: "Add a source", group: "Action", icon: "plus", run: () => setAdding("file") },
-    ];
+    const list: Command[] = canAdd ? [{ id: "add-source", label: "Add a source", group: "Action", icon: "plus", run: () => setAdding("file") }] : [];
     if (notebook.role === "owner") list.push({ id: "share", label: "Share this notebook", group: "Action", icon: "share", run: () => setSharing(true) });
     if (!narrow) {
       list.push(
@@ -545,6 +599,8 @@ export function NotebookView({ id }: { id: string }) {
           <ShareDialog
             notebookId={id}
             title={notebook.title}
+            settings={settings}
+            onSettingsChange={setSettings}
             onClose={() => setSharing(false)}
             onCountChange={(member_count) => setNotebook((n) => (n && n.member_count !== member_count ? { ...n, member_count } : n))}
           />

@@ -1,5 +1,5 @@
 // Typed wrappers for the routes in worker/src/routes/api.ts.
-import type { Artifact, ArtifactKind, JobState, Message, ModelsResponse, Note, NotebookSummary, ShareableClass, SharedWith, ShareSuggestion, SourceKind, SourceSummary, TextWindow, Thread } from "../../../shared/types";
+import type { Artifact, ArtifactKind, JobState, Message, ModelsResponse, Note, NotebookSettings, NotebookSummary, ShareableClass, SharedWith, ShareSuggestion, SourceKind, SourceSummary, TextWindow, Thread } from "../../../shared/types";
 import { api } from "./client";
 
 export interface Limits {
@@ -40,8 +40,9 @@ export const endpoints = {
 
   listNotebooks: () => api.get<{ notebooks: NotebookSummary[]; shared: NotebookSummary[]; limits: Limits }>("/notebooks"),
   createNotebook: (title: string) => api.post<{ notebook: NotebookSummary }>("/notebooks", { title }),
-  getNotebook: (id: string) => api.get<{ notebook: NotebookSummary; sources: SourceSummary[]; threads: Thread[] }>(nb(id)),
-  renameNotebook: (id: string, title: string) => api.patch<{ notebook: NotebookSummary }>(nb(id), { title }),
+  getNotebook: (id: string) => api.get<{ notebook: NotebookSummary; sources: SourceSummary[]; threads: Thread[]; settings?: NotebookSettings }>(nb(id)),
+  renameNotebook: (id: string, title: string) => api.patch<{ notebook: NotebookSummary; settings: NotebookSettings }>(nb(id), { title }),
+  updateSettings: (id: string, settings: Partial<NotebookSettings>) => api.patch<{ notebook: NotebookSummary; settings: NotebookSettings }>(nb(id), settings),
   deleteNotebook: (id: string) => api.del(nb(id)),
   keepNotebook: (id: string) => api.post<{ notebook: NotebookSummary }>(`${nb(id)}/keep`, {}),
 
@@ -92,11 +93,13 @@ export const endpoints = {
   listNotes: (id: string) => api.get<{ notes: Note[] }>(`${nb(id)}/notes`),
   createNote: (id: string, note: { title: string; body: string }) => api.post<{ note: Note }>(`${nb(id)}/notes`, note),
   updateNote: (id: string, nid: string, note: { title: string; body: string }) => api.patch<{ note: Note }>(`${nb(id)}/notes/${nid}`, note),
+  shareNote: (id: string, nid: string, shared: boolean) => api.patch<{ note: Note }>(`${nb(id)}/notes/${nid}`, { shared }),
   deleteNote: (id: string, nid: string) => api.del(`${nb(id)}/notes/${nid}`),
   deleteNoteOnLeave: (id: string, nid: string) => void api.raw("DELETE", `${nb(id)}/notes/${nid}`, { keepalive: true }).catch(() => undefined),
 
   listArtifacts: (id: string) => api.get<{ artifacts: Artifact[] }>(`${nb(id)}/artifacts`),
   createArtifact: (id: string, body: { kind: ArtifactKind; model?: string; language?: string; sourceIds?: string[] }, signal: AbortSignal) =>
     api.post<{ artifact: Artifact }>(`${nb(id)}/artifacts`, body, { signal }),
+  shareArtifact: (id: string, aid: string, shared: boolean) => api.patch<{ artifact: Artifact }>(`${nb(id)}/artifacts/${aid}`, { shared }),
   deleteArtifact: (id: string, aid: string) => api.del(`${nb(id)}/artifacts/${aid}`),
 };

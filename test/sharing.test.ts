@@ -2,7 +2,7 @@
 // AdmissionSharing entrypoint: who can see what, and who can do what.
 import { env as testEnv } from "cloudflare:workers";
 import { canonicalTestSubject, TEST_SUBJECTS } from "@cuny-ai-lab/cail-identity/testing";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Env } from "../worker/src/env";
 import { SHARE_LIMITS, type AdmissionSharing, type TaughtClass } from "../worker/src/sharing";
 import { ALICE, BOB, addSource, api, call, createNotebook, json, makeEnv } from "./helpers";
@@ -286,7 +286,7 @@ describe("what members can do", () => {
     }
   });
 
-  it("a member changes or deletes only what they added; the owner can change anything", async () => {
+  it("a member changes or deletes only what they added; the owner can change any source", async () => {
     const { env, id } = await setup();
     const aliceSource = await addSource(env, id, "The owner's reading about the strike. ".repeat(20), { kind: "pdf" });
     const aliceNote = (await json(await call(api(`/notebooks/${id}/notes`), { method: "POST", body: { body: "Owner's note" }, env }))).note;
@@ -298,14 +298,18 @@ describe("what members can do", () => {
       ["DELETE", `/notebooks/${id}/sources/${aliceSource.id}`],
       ["PATCH", `/notebooks/${id}/sources/${aliceSource.id}`, { included: false }],
       ["PUT", `/notebooks/${id}/sources/${aliceSource.id}/original`, bytes, { "content-type": "application/pdf", "content-length": "4" }],
-      ["PATCH", `/notebooks/${id}/notes/${aliceNote.id}`, { body: "overwritten" }],
-      ["DELETE", `/notebooks/${id}/notes/${aliceNote.id}`],
     ] as Array<[string, string, unknown?, Record<string, string>?]>) {
       const res = await call(api(path), { method, as: BOB, env, ...(body !== undefined ? { body } : {}), ...(headers ? { headers } : {}) });
       expect(res.status, `${method} ${path}`).toBe(403);
     }
+    // Notes are the author's alone to change: someone else's is "not found", not "forbidden".
+    expect((await call(api(`/notebooks/${id}/notes/${aliceNote.id}`), { method: "PATCH", as: BOB, env, body: { body: "overwritten" } })).status).toBe(404);
+    expect((await call(api(`/notebooks/${id}/notes/${aliceNote.id}`), { method: "DELETE", as: BOB, env })).status).toBe(404);
     expect((await call(api(`/notebooks/${id}/notes/${bobNote.id}`), { method: "PATCH", as: BOB, env, body: { body: "Bob's edited note" } })).status).toBe(200);
     expect((await call(api(`/notebooks/${id}/sources/${bobSource.id}`), { method: "PATCH", as: BOB, env, body: { title: "Bob's renamed" } })).status).toBe(200);
+    // Bob's note is private to him, so the owner cannot delete it until he shows it to everyone.
+    expect((await call(api(`/notebooks/${id}/notes/${bobNote.id}`), { method: "DELETE", env })).status).toBe(404);
+    expect((await call(api(`/notebooks/${id}/notes/${bobNote.id}`), { method: "PATCH", as: BOB, env, body: { shared: true } })).status).toBe(200);
     expect((await call(api(`/notebooks/${id}/notes/${bobNote.id}`), { method: "DELETE", env })).status).toBe(204);
     expect((await call(api(`/notebooks/${id}/sources/${bobSource.id}`), { method: "DELETE", env })).status).toBe(204);
   });
@@ -327,6 +331,167 @@ describe("what members can do", () => {
     expect((await json(await call(api("/notebooks"), { as: BOB, env }))).shared.some((n: any) => n.id === id)).toBe(false);
     const left = await testEnv.DB.prepare("SELECT COUNT(*) AS n FROM notebook_shares WHERE notebook_id = ?").bind(id).first<{ n: number }>();
     expect(left?.n).toBe(0);
+  });
+});
+
+describe("who sees notes and study aids", () => {
+  // A study aid citing the first passage it was shown.
+  const study = (body: any) => {
+    const cited = /<passage id="(S\d+\.\d+)"/u.exec(body.messages.map((m: any) => String(m.content)).join("\n"))?.[1] ?? "S1.1";
+    return JSON.stringify({ title: "Summary", overview: "Letters about a strike.", sections: [{ heading: "Strike", points: [{ text: "Workers struck in 1910.", citations: [cited] }] }] });
+  };
+  const made: Array<{ env: Env; id: string }> = [];
+  afterEach(async () => {
+    for (const { env, id } of made.splice(0)) await call(api(`/notebooks/${id}`), { method: "DELETE", env });
+  });
+  async function threePeople() {
+    const env = await makeEnv({ ADMISSION_SHARING: admission(PEOPLE, TAUGHT) } as Partial<Env>, {
+      chat: async (body) => (body.response_format && String(body.messages[0]?.content).startsWith("You describe one source") ? { content: JSON.stringify({ summary: "Letters.", topics: ["strike"] }) } : body.response_format ? { content: study(body) } : { content: "ok [S1.1]" }),
+    });
+    const id = await createNotebook(env, ALICE, "Class notebook");
+    made.push({ env, id });
+    await addSource(env, id, "Letters from 1910 about the strike. ".repeat(20), { title: "Letters" });
+    await share(env, id, { emails: ["bob@hunter.cuny.edu"], classIds: ["class-hist210"] });
+    const note = async (as: string, text: string) => (await json(await call(api(`/notebooks/${id}/notes`), { method: "POST", as, env, body: { body: text } }))).note;
+    const notes = async (as: string) => (await json(await call(api(`/notebooks/${id}/notes`), { as, env }))).notes as Array<{ id: string; body: string; mine: boolean; shared: boolean }>;
+    const aid = async (as: string) => call(api(`/notebooks/${id}/artifacts`), { method: "POST", as, env, body: { kind: "summary" } });
+    const aids = async (as: string) => (await json(await call(api(`/notebooks/${id}/artifacts`), { as, env }))).artifacts as Array<{ id: string; mine: boolean; shared: boolean }>;
+    return { env, id, note, notes, aid, aids };
+  }
+
+  it("a member's notes are private by default; the owner's are everyone's; the author can show and hide", async () => {
+    const { env, id, note, notes } = await threePeople();
+    const aliceNote = await note(ALICE, "Owner's note");
+    const bobNote = await note(BOB, "Bob's private thought");
+    expect(aliceNote).toMatchObject({ mine: true, shared: true });
+    expect(bobNote).toMatchObject({ mine: true, shared: false });
+
+    // Bob sees the owner's and his own; Alice does not see Bob's; Carol sees only the owner's.
+    expect((await notes(BOB)).map((n) => [n.body, n.mine, n.shared])).toEqual(expect.arrayContaining([["Owner's note", false, true], ["Bob's private thought", true, false]]));
+    expect((await notes(BOB))).toHaveLength(2);
+    expect((await notes(ALICE)).map((n) => n.body)).toEqual(["Owner's note"]);
+    expect((await notes(CAROL)).map((n) => n.body)).toEqual(["Owner's note"]);
+    // A private note answers 404 to the owner, whatever she tries.
+    expect((await call(api(`/notebooks/${id}/notes/${bobNote.id}`), { method: "PATCH", env, body: { body: "x" } })).status).toBe(404);
+    expect((await call(api(`/notebooks/${id}/notes/${bobNote.id}`), { method: "DELETE", env })).status).toBe(404);
+    // Only the author changes who sees it; Carol cannot share Bob's note.
+    expect((await call(api(`/notebooks/${id}/notes/${bobNote.id}`), { method: "PATCH", as: CAROL, env, body: { shared: true } })).status).toBe(404);
+    const shown = await json(await call(api(`/notebooks/${id}/notes/${bobNote.id}`), { method: "PATCH", as: BOB, env, body: { shared: true } }));
+    expect(shown.note).toMatchObject({ body: "Bob's private thought", mine: true, shared: true });
+    for (const who of [ALICE, BOB, CAROL]) expect((await notes(who)).map((n) => n.body).sort()).toEqual(["Bob's private thought", "Owner's note"]);
+    expect((await notes(ALICE)).find((n) => n.id === bobNote.id)).toMatchObject({ mine: false, shared: true });
+    // The owner may delete a shared member note, but not edit it.
+    expect((await call(api(`/notebooks/${id}/notes/${bobNote.id}`), { method: "PATCH", env, body: { body: "edited by owner" } })).status).toBe(404);
+    expect((await call(api(`/notebooks/${id}/notes/${bobNote.id}`), { method: "PATCH", env, body: { shared: false } })).status).toBe(404);
+    expect((await call(api(`/notebooks/${id}/notes/${bobNote.id}`), { method: "DELETE", env })).status).toBe(204);
+    // The owner makes her own note private; then members no longer see it.
+    expect((await call(api(`/notebooks/${id}/notes/${aliceNote.id}`), { method: "PATCH", env, body: { shared: false } })).status).toBe(200);
+    expect(await notes(BOB)).toEqual([]);
+    expect((await call(api(`/notebooks/${id}/notes/${aliceNote.id}`), { method: "PATCH", env, body: { shared: "yes" } })).status).toBe(400);
+  });
+
+  it("study aids follow the same rules", async () => {
+    const { env, id, aid, aids } = await threePeople();
+    const mine = (await json(await aid(ALICE))).artifact;
+    const bobs = (await json(await aid(BOB))).artifact;
+    expect(mine).toMatchObject({ mine: true, shared: true });
+    expect(bobs).toMatchObject({ mine: true, shared: false });
+    expect((await aids(ALICE)).map((a) => a.id)).toEqual([mine.id]);
+    expect((await aids(CAROL)).map((a) => a.id)).toEqual([mine.id]);
+    expect((await aids(BOB)).map((a) => [a.id, a.mine]).sort()).toEqual([[mine.id, false], [bobs.id, true]].sort());
+    expect((await call(api(`/notebooks/${id}/artifacts/${bobs.id}`), { method: "DELETE", env })).status).toBe(404);
+    expect((await call(api(`/notebooks/${id}/artifacts/${mine.id}`), { method: "DELETE", as: BOB, env })).status).toBe(404);
+    expect((await call(api(`/notebooks/${id}/artifacts/${mine.id}`), { method: "PATCH", as: BOB, env, body: { shared: false } })).status).toBe(404);
+    const shown = await json(await call(api(`/notebooks/${id}/artifacts/${bobs.id}`), { method: "PATCH", as: BOB, env, body: { shared: true } }));
+    expect(shown.artifact).toMatchObject({ id: bobs.id, mine: true, shared: true });
+    expect((await aids(CAROL)).map((a) => a.id).sort()).toEqual([mine.id, bobs.id].sort());
+    expect((await call(api(`/notebooks/${id}/artifacts/${bobs.id}`), { method: "DELETE", env })).status).toBe(204);
+  });
+
+  it("mine is right on sources for the owner and a member", async () => {
+    const { env, id } = await threePeople();
+    const bobSource = (await json(await call(api(`/notebooks/${id}/sources`), { method: "POST", as: BOB, env, body: { kind: "text", title: "Bob's", text: "Bob added this text about the strike." } }))).source;
+    expect(bobSource.mine).toBe(true);
+    const mineFor = async (as: string) => Object.fromEntries((await json(await call(api(`/notebooks/${id}`), { as, env }))).sources.map((s: any) => [s.title, s.mine]));
+    expect(await mineFor(ALICE)).toEqual({ Letters: true, "Bob's": false });
+    expect(await mineFor(BOB)).toEqual({ Letters: false, "Bob's": true });
+    expect(await mineFor(CAROL)).toEqual({ Letters: false, "Bob's": false });
+    const text = JSON.stringify(await json(await call(api(`/notebooks/${id}`), { as: BOB, env })));
+    expect(text).not.toContain(BOB);
+    expect(text).not.toMatch(/"author"/u);
+  });
+
+  it("each person's ticks: a request that names sources uses them, even ones the owner unticked", async () => {
+    const { env, id } = await threePeople();
+    const second = await addSource(env, id, "A diary of the harbour lighthouse keeper. ".repeat(20), { title: "Diary" });
+    const { sources } = await json(await call(api(`/notebooks/${id}`), { env }));
+    const letters = sources.find((s: any) => s.title === "Letters");
+    // The owner unticks the diary: her default.
+    await call(api(`/notebooks/${id}/sources/${second.id}`), { method: "PATCH", env, body: { included: false } });
+    const thread = (await json(await call(api(`/notebooks/${id}/threads`), { method: "POST", as: BOB, env, body: {} }))).thread;
+    const ask = async (body: Record<string, unknown>) => {
+      const text = await (await call(api(`/notebooks/${id}/threads/${thread.id}/messages`), { method: "POST", as: BOB, env, body: { content: "What is in it?", ...body } })).text();
+      return /event: done\ndata: (.*)/u.exec(text)?.[1] ?? text;
+    };
+    // Without a list, the owner's ticks apply: only Letters.
+    expect(await ask({})).toContain("Read the source in full");
+    // Bob ticks the diary only: it is used although the owner unticked it.
+    expect(await ask({ sourceIds: [second.id] })).toContain("Read the source in full");
+    const bodies = (env.GATEWAY as any).calls.filter((r: Request) => new URL(r.url).pathname === "/v1/chat/completions");
+    const last = await bodies.at(-1).clone().json();
+    expect(last.messages[0].content).toContain('title="Diary"');
+    expect(last.messages[0].content).not.toContain('title="Letters"');
+    // Both ticked.
+    expect(await ask({ sourceIds: [letters.id, second.id] })).toContain("Read all 2 sources in full");
+    // A study aid with sourceIds naming the unticked source uses it too.
+    const made = await call(api(`/notebooks/${id}/artifacts`), { method: "POST", as: BOB, env, body: { kind: "summary", sourceIds: [second.id] } });
+    expect(made.status).toBe(201);
+  });
+
+  it("the owner can stop members adding sources; the owner is never stopped", async () => {
+    const { env, id } = await threePeople();
+    const before = await json(await call(api(`/notebooks/${id}`), { as: BOB, env }));
+    expect(before.settings).toEqual({ members_can_add: true });
+    const { sources } = before;
+    // Only the owner changes it.
+    expect((await call(api(`/notebooks/${id}`), { method: "PATCH", as: BOB, env, body: { members_can_add: false } })).status).toBe(403);
+    const patched = await json(await call(api(`/notebooks/${id}`), { method: "PATCH", env, body: { members_can_add: false } }));
+    expect(patched.settings).toEqual({ members_can_add: false });
+    expect(patched.notebook.title).toBe("Class notebook");
+    const bytes = new Uint8Array([37, 80, 68, 70]);
+    for (const [method, path, body, headers] of [
+      ["POST", `/notebooks/${id}/sources`, { kind: "text", title: "Bob's", text: "Bob tries to add this." }],
+      ["POST", `/notebooks/${id}/sources/from-url`, { url: "https://example.org/page" }],
+      ["PUT", `/notebooks/${id}/sources/${sources[0].id}/original`, bytes, { "content-type": "application/pdf", "content-length": "4" }],
+    ] as Array<[string, string, unknown, Record<string, string>?]>) {
+      const res = await call(api(path), { method, as: BOB, env, body, ...(headers ? { headers } : {}) });
+      expect(res.status, `${method} ${path}`).toBe(403);
+      expect((await json(res)).error).toMatchObject({ code: "owner_only", message: "The owner has turned off adding sources to this notebook." });
+    }
+    expect((await call(api(`/notebooks/${id}/sources`), { method: "POST", env, body: { kind: "text", title: "Alice's", text: "The owner adds this." } })).status).toBe(201);
+    expect((await json(await call(api(`/notebooks/${id}`), { as: BOB, env }))).settings).toEqual({ members_can_add: false });
+    // A rename alone leaves the setting as it is.
+    await call(api(`/notebooks/${id}`), { method: "PATCH", env, body: { title: "Renamed" } });
+    expect((await json(await call(api(`/notebooks/${id}`), { env }))).settings).toEqual({ members_can_add: false });
+  });
+
+  it("leaving deletes the leaver's private notes, private study aids and conversations; shared items and sources stay", async () => {
+    const { env, id, note, notes, aid, aids } = await threePeople();
+    const kept = await note(BOB, "Bob shares this");
+    await call(api(`/notebooks/${id}/notes/${kept.id}`), { method: "PATCH", as: BOB, env, body: { shared: true } });
+    await note(BOB, "Bob keeps this to himself");
+    await aid(BOB);
+    const bobSource = (await json(await call(api(`/notebooks/${id}/sources`), { method: "POST", as: BOB, env, body: { kind: "text", title: "Bob's", text: "Bob added this text about the strike." } }))).source;
+    const thread = (await json(await call(api(`/notebooks/${id}/threads`), { method: "POST", as: BOB, env, body: {} }))).thread;
+    expect((await call(api(`/notebooks/${id}/membership`), { method: "DELETE", as: BOB, env })).status).toBe(204);
+    expect((await notes(ALICE)).map((n) => n.body)).toEqual(["Bob shares this"]);
+    expect(await aids(ALICE)).toEqual([]);
+    expect((await json(await call(api(`/notebooks/${id}`), { env }))).sources.some((s: any) => s.id === bobSource.id)).toBe(true);
+    // His conversation is gone from the store (nobody could open it; check the row count).
+    const { notebookStub } = await import("../worker/src/store/address");
+    const counts = await notebookStub(env, ALICE, id).rowCounts();
+    expect(counts.threads).toBe(0);
+    void thread;
   });
 });
 

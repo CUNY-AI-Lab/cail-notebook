@@ -93,6 +93,33 @@ const AUTHORED_TABLES: Record<AuthoredKind, string> = { source: "sources", note:
 
 const PASSAGE_ID = /^S(\d{1,4})\.(\d{1,6})$/u;
 
+/**
+ * Brings a store's schema up to `target` (the latest by default), one version per transaction.
+ * Exported for the upgrade test, which builds an older version first.
+ */
+export function applyMigrations(storage: DurableObjectStorage, target = SCHEMA_VERSION): void {
+  const sql = storage.sql;
+  sql.exec("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)");
+  const row = sql.exec("SELECT value FROM meta WHERE key = 'schema_version'").toArray()[0];
+  const version = row ? Number(row.value) : 0;
+  for (let v = version; v < Math.min(target, SCHEMA_VERSION); v++) {
+    storage.transactionSync(() => {
+      for (const statement of MIGRATIONS[v] ?? []) sql.exec(statement);
+      sql.exec("INSERT OR REPLACE INTO meta (key, value) VALUES ('schema_version', ?)", String(v + 1));
+    });
+  }
+}
+
+/** The author column value for something the viewer creates: NULL for the owner's. */
+const authorFor = (viewer: ThreadViewer) => (viewer.owner ? null : viewer.author);
+
+/** Whether a row with this author is the viewer's own. */
+const isMine = (author: SqlStorageValue, viewer: ThreadViewer | undefined) => (viewer ? (viewer.owner ? author === null : author === viewer.author) : false);
+
+/** Notes and study aids a viewer may see: shared ones and their own. Parameters: author, owner flag. */
+const VISIBLE = "(shared = 1 OR author = ? OR (author IS NULL AND ? = 1))";
+const visibleArgs = (viewer: ThreadViewer) => [viewer.author, viewer.owner ? 1 : 0] as const;
+
 export class NotebookStore extends DurableObject {
   private sql: SqlStorage;
   private vectors: VectorCache | null = null;
@@ -105,15 +132,7 @@ export class NotebookStore extends DurableObject {
   }
 
   private migrate(): void {
-    this.sql.exec("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)");
-    const row = this.sql.exec("SELECT value FROM meta WHERE key = 'schema_version'").toArray()[0];
-    const version = row ? Number(row.value) : 0;
-    for (let v = version; v < SCHEMA_VERSION; v++) {
-      this.ctx.storage.transactionSync(() => {
-        for (const statement of MIGRATIONS[v] ?? []) this.sql.exec(statement);
-        this.sql.exec("INSERT OR REPLACE INTO meta (key, value) VALUES ('schema_version', ?)", String(v + 1));
-      });
-    }
+    applyMigrations(this.ctx.storage);
   }
 
   private meta(key: string): string | null {
@@ -149,7 +168,7 @@ export class NotebookStore extends DurableObject {
 
   // ---- Sources ----
 
-  async addSource(input: NewSource, limits: StoreLimits): Promise<SourceSummary> {
+  async addSource(input: NewSource, limits: StoreLimits, viewer?: ThreadViewer): Promise<SourceSummary> {
     const { text, pages } = normalise(input.text, input.pages);
     if (!text) throw new StoreError("source_empty");
     if (text.length > limits.sourceChars) throw new StoreError("source_too_long");
@@ -164,9 +183,9 @@ export class NotebookStore extends DurableObject {
       const n = Number(this.meta("next_source_n") ?? "1");
       this.setMeta("next_source_n", String(n + 1));
       this.sql.exec(
-        `INSERT INTO sources (id, n, kind, title, origin, language, page_count, char_count, token_estimate, status, status_detail, pages, included, topics, job_id, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'indexing', NULL, ?, 1, '[]', ?, ?)`,
-        id, n, input.kind, input.title, input.origin, input.language, pages.length, text.length, estimateTokens(text), JSON.stringify(pages), jobId, now,
+        `INSERT INTO sources (id, n, kind, title, origin, language, page_count, char_count, token_estimate, status, status_detail, pages, included, topics, job_id, created_at, author)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'indexing', NULL, ?, 1, '[]', ?, ?, ?)`,
+        id, n, input.kind, input.title, input.origin, input.language, pages.length, text.length, estimateTokens(text), JSON.stringify(pages), jobId, now, viewer ? authorFor(viewer) : null,
       );
       for (let at = 0, chunk = 0; at < text.length; at += TEXT_CHUNK, chunk++) {
         this.sql.exec("INSERT INTO source_text (source_id, chunk, text) VALUES (?, ?, ?)", id, chunk, text.slice(at, at + TEXT_CHUNK));
@@ -183,10 +202,10 @@ export class NotebookStore extends DurableObject {
       this.sql.exec("INSERT INTO jobs (id, source_id, kind, cursor, total, state, updated_at) VALUES (?, ?, 'embed', 0, ?, 'embedding', ?)", jobId, id, passages.length, now);
     });
     this.texts.set(id, text);
-    return this.summary(id);
+    return this.summary(id, viewer);
   }
 
-  private summaryRow(row: Row): SourceSummary {
+  private summaryRow(row: Row, viewer?: ThreadViewer): SourceSummary {
     const job = row.job_id ? this.jobRow(String(row.job_id)) : null;
     return {
       id: String(row.id),
@@ -207,35 +226,37 @@ export class NotebookStore extends DurableObject {
       topics: JSON.parse(String(row.topics ?? "[]")) as string[],
       job: job && job.state !== "done" ? job : null,
       created_at: Number(row.created_at),
+      mine: isMine(row.author ?? null, viewer),
     };
   }
 
-  private summary(id: string): SourceSummary {
+  /** One source as the viewer sees it (`mine` is false without a viewer). */
+  private summary(id: string, viewer?: ThreadViewer): SourceSummary {
     const row = this.sql.exec("SELECT * FROM sources WHERE id = ?", id).toArray()[0];
     if (!row) throw new StoreError("source_not_found");
-    return this.summaryRow(row);
+    return this.summaryRow(row, viewer);
   }
 
-  async listSources(): Promise<SourceSummary[]> {
-    return this.sql.exec("SELECT * FROM sources ORDER BY n").toArray().map((row) => this.summaryRow(row));
+  async listSources(viewer?: ThreadViewer): Promise<SourceSummary[]> {
+    return this.sql.exec("SELECT * FROM sources ORDER BY n").toArray().map((row) => this.summaryRow(row, viewer));
   }
 
-  async getSource(id: string): Promise<SourceSummary> {
-    return this.summary(id);
+  async getSource(id: string, viewer?: ThreadViewer): Promise<SourceSummary> {
+    return this.summary(id, viewer);
   }
 
-  async updateSource(id: string, patch: { title?: string; included?: boolean }): Promise<SourceSummary> {
+  async updateSource(id: string, patch: { title?: string; included?: boolean }, viewer?: ThreadViewer): Promise<SourceSummary> {
     this.summary(id);
     if (patch.title !== undefined) this.sql.exec("UPDATE sources SET title = ? WHERE id = ?", patch.title, id);
     if (patch.included !== undefined) this.sql.exec("UPDATE sources SET included = ? WHERE id = ?", patch.included ? 1 : 0, id);
-    return this.summary(id);
+    return this.summary(id, viewer);
   }
 
   /** Records an original file stored in R2 for a source. */
-  async setOriginal(id: string, r2Key: string, bytes: number, type: string): Promise<SourceSummary> {
+  async setOriginal(id: string, r2Key: string, bytes: number, type: string, viewer?: ThreadViewer): Promise<SourceSummary> {
     this.summary(id);
     this.sql.exec("UPDATE sources SET r2_key = ?, original_bytes = ?, original_type = ? WHERE id = ?", r2Key, bytes, type, id);
-    return this.summary(id);
+    return this.summary(id, viewer);
   }
 
   async original(id: string): Promise<{ r2_key: string; type: string } | null> {
@@ -416,11 +437,15 @@ export class NotebookStore extends DurableObject {
     return this.vectors;
   }
 
+  /**
+   * The sources a request may use. Each person ticks their own sources: when a request names them,
+   * exactly those (that exist and have not failed) are used, whatever the owner ticked; an empty list
+   * means none. Without a list, the owner's ticks (`included`) apply.
+   */
   private allowedSources(sourceIds?: string[]): Set<string> {
-    const included = this.sql.exec("SELECT id FROM sources WHERE included = 1 AND status != 'failed'").toArray().map((row) => String(row.id));
-    if (!sourceIds?.length) return new Set(included);
+    if (sourceIds === undefined || sourceIds === null) return new Set(this.sql.exec("SELECT id FROM sources WHERE included = 1 AND status != 'failed'").toArray().map((row) => String(row.id)));
     const wanted = new Set(sourceIds);
-    return new Set(included.filter((id) => wanted.has(id)));
+    return new Set(this.sql.exec("SELECT id FROM sources WHERE status != 'failed'").toArray().map((row) => String(row.id)).filter((id) => wanted.has(id)));
   }
 
   /** Hybrid search: int8 vector scan plus FTS5 BM25, fused by reciprocal rank. */
@@ -493,10 +518,10 @@ export class NotebookStore extends DurableObject {
     return hits;
   }
 
-  /** Up to 30 consecutive passages of one source, by its number. */
-  async readPassages(sourceN: number, fromSeq: number, toSeq: number): Promise<ContextPassage[]> {
-    const source = this.sql.exec("SELECT id FROM sources WHERE n = ? AND included = 1", sourceN).toArray()[0];
-    if (!source) return [];
+  /** Up to 30 consecutive passages of one source, by its number, if the request may use that source. */
+  async readPassages(sourceN: number, fromSeq: number, toSeq: number, sourceIds?: string[]): Promise<ContextPassage[]> {
+    const source = this.sql.exec("SELECT id FROM sources WHERE n = ?", sourceN).toArray()[0];
+    if (!source || !this.allowedSources(sourceIds).has(String(source.id))) return [];
     const id = String(source.id);
     const from = Math.max(1, Math.floor(fromSeq));
     const to = Math.min(from + 29, Math.max(from, Math.floor(toSeq)));
@@ -507,13 +532,13 @@ export class NotebookStore extends DurableObject {
       .map((row) => ({ id: `S${sourceN}.${Number(row.seq)}`, source_n: sourceN, page: row.page_label === null ? null : String(row.page_label), text: text.slice(Number(row.start_char), Number(row.end_char)).trim() }));
   }
 
-  /** The text of specific passages by ID (only from included sources), in the order asked. */
-  async passagesByIds(ids: string[]): Promise<ContextPassage[]> {
+  /** The text of specific passages by ID (only from sources the request may use), in the order asked. */
+  async passagesByIds(ids: string[], sourceIds?: string[]): Promise<ContextPassage[]> {
     const out: ContextPassage[] = [];
     for (const id of ids.slice(0, 60)) {
       const match = PASSAGE_ID.exec(id);
       if (!match) continue;
-      const [passage] = await this.readPassages(Number(match[1]), Number(match[2]), Number(match[2]));
+      const [passage] = await this.readPassages(Number(match[1]), Number(match[2]), Number(match[2]), sourceIds);
       if (passage) out.push(passage);
     }
     return out;
@@ -647,45 +672,113 @@ export class NotebookStore extends DurableObject {
 
   // ---- Notes ----
 
-  async listNotes(): Promise<Note[]> {
-    return this.sql.exec("SELECT id, title, body, updated_at FROM notes ORDER BY updated_at DESC").toArray().map((row) => ({ id: String(row.id), title: String(row.title), body: String(row.body), updated_at: Number(row.updated_at) }));
+  private noteRow(row: Row, viewer: ThreadViewer): Note {
+    return { id: String(row.id), title: String(row.title), body: String(row.body), updated_at: Number(row.updated_at), mine: isMine(row.author ?? null, viewer), shared: Number(row.shared) === 1 };
   }
 
-  async saveNote(note: { id?: string; title: string; body: string }): Promise<Note> {
-    const row = { id: note.id ?? crypto.randomUUID(), title: note.title, body: note.body, updated_at: Date.now() };
+  /** The notes this viewer may see: shared ones and their own. */
+  async listNotes(viewer: ThreadViewer): Promise<Note[]> {
+    return this.sql
+      .exec(`SELECT id, title, body, updated_at, author, shared FROM notes WHERE ${VISIBLE} ORDER BY updated_at DESC`, ...visibleArgs(viewer))
+      .toArray()
+      .map((row) => this.noteRow(row, viewer));
+  }
+
+  /**
+   * Writes a note. A new one is the viewer's: shown to everyone when the owner writes it, private
+   * when a member does. The route checks that the viewer may change an existing one.
+   */
+  async saveNote(note: { id?: string; title: string; body: string }, viewer: ThreadViewer): Promise<Note> {
+    const updatedAt = Date.now();
     if (note.id) {
-      const written = this.sql.exec("UPDATE notes SET title = ?, body = ?, updated_at = ? WHERE id = ?", row.title, row.body, row.updated_at, row.id).rowsWritten;
+      const written = this.sql.exec("UPDATE notes SET title = ?, body = ?, updated_at = ? WHERE id = ?", note.title, note.body, updatedAt, note.id).rowsWritten;
       if (written === 0) throw new StoreError("note_not_found");
-    } else {
-      if (Number(this.sql.exec("SELECT COUNT(*) AS c FROM notes").one().c) >= 500) throw new StoreError("too_many_notes");
-      this.sql.exec("INSERT INTO notes (id, title, body, updated_at) VALUES (?, ?, ?, ?)", row.id, row.title, row.body, row.updated_at);
+      return this.noteRow(this.sql.exec("SELECT * FROM notes WHERE id = ?", note.id).one(), viewer);
     }
-    return row;
+    if (Number(this.sql.exec("SELECT COUNT(*) AS c FROM notes").one().c) >= 500) throw new StoreError("too_many_notes");
+    const id = crypto.randomUUID();
+    this.sql.exec("INSERT INTO notes (id, title, body, updated_at, author, shared) VALUES (?, ?, ?, ?, ?, ?)", id, note.title, note.body, updatedAt, authorFor(viewer), viewer.owner ? 1 : 0);
+    return this.noteRow(this.sql.exec("SELECT * FROM notes WHERE id = ?", id).one(), viewer);
   }
 
   async deleteNote(id: string): Promise<boolean> {
     return this.sql.exec("DELETE FROM notes WHERE id = ?", id).rowsWritten > 0;
   }
 
+  // ---- Notes and study aids: who may see and change them ----
+
+  /** How a note or study aid stands for this viewer; undefined when it does not exist or is hidden from them. */
+  async itemAccess(kind: "note" | "artifact", id: string, viewer: ThreadViewer): Promise<{ mine: boolean; shared: boolean } | undefined> {
+    const row = this.sql.exec(`SELECT author, shared FROM ${AUTHORED_TABLES[kind]} WHERE id = ? AND ${VISIBLE}`, id, ...visibleArgs(viewer)).toArray()[0];
+    if (!row) return undefined;
+    return { mine: isMine(row.author ?? null, viewer), shared: Number(row.shared) === 1 };
+  }
+
+  /** Shows a note or study aid to everyone with access, or makes it private to its author again. */
+  async setShared(kind: "note" | "artifact", id: string, shared: boolean): Promise<void> {
+    this.sql.exec(`UPDATE ${AUTHORED_TABLES[kind]} SET shared = ? WHERE id = ?`, shared ? 1 : 0, id);
+  }
+
+  async getNote(id: string, viewer: ThreadViewer): Promise<Note> {
+    const row = this.sql.exec("SELECT * FROM notes WHERE id = ?", id).toArray()[0];
+    if (!row) throw new StoreError("note_not_found");
+    return this.noteRow(row, viewer);
+  }
+
+  async getArtifact(id: string, viewer: ThreadViewer): Promise<Artifact> {
+    const row = this.sql.exec("SELECT * FROM artifacts WHERE id = ?", id).toArray()[0];
+    if (!row) throw new StoreError("artifact_not_found");
+    return this.artifactRow(row, viewer);
+  }
+
+  /**
+   * What a member leaves behind when they leave: their private notes, private study aids and their
+   * conversations go; what they showed to everyone, and the sources they added, stay.
+   */
+  async deleteAuthored(author: string): Promise<{ notes: number; artifacts: number; threads: number }> {
+    let counts = { notes: 0, artifacts: 0, threads: 0 };
+    this.ctx.storage.transactionSync(() => {
+      const notes = this.sql.exec("DELETE FROM notes WHERE author = ? AND shared = 0", author).rowsWritten;
+      const artifacts = this.sql.exec("DELETE FROM artifacts WHERE author = ? AND shared = 0", author).rowsWritten;
+      this.sql.exec("DELETE FROM messages WHERE thread_id IN (SELECT id FROM threads WHERE author = ?)", author);
+      const threads = this.sql.exec("DELETE FROM threads WHERE author = ?", author).rowsWritten;
+      counts = { notes, artifacts, threads };
+    });
+    return counts;
+  }
+
   // ---- Studio outputs ----
 
-  private artifactRow(row: Row): Artifact {
+  private artifactRow(row: Row, viewer: ThreadViewer): Artifact {
     const stored = JSON.parse(String(row.body)) as { body: unknown; citations: Citation[]; mode: Artifact["mode"] };
-    return { id: String(row.id), kind: String(row.kind) as ArtifactKind, title: String(row.title), body: stored.body, citations: stored.citations, mode: stored.mode, model: row.model === null ? null : String(row.model), created_at: Number(row.created_at) };
+    return {
+      id: String(row.id),
+      kind: String(row.kind) as ArtifactKind,
+      title: String(row.title),
+      body: stored.body,
+      citations: stored.citations,
+      mode: stored.mode,
+      model: row.model === null ? null : String(row.model),
+      created_at: Number(row.created_at),
+      mine: isMine(row.author ?? null, viewer),
+      shared: Number(row.shared) === 1,
+    };
   }
 
-  async listArtifacts(): Promise<Artifact[]> {
-    return this.sql.exec("SELECT * FROM artifacts ORDER BY created_at DESC").toArray().map((row) => this.artifactRow(row));
+  /** The study aids this viewer may see: shared ones and their own. */
+  async listArtifacts(viewer: ThreadViewer): Promise<Artifact[]> {
+    return this.sql.exec(`SELECT * FROM artifacts WHERE ${VISIBLE} ORDER BY created_at DESC`, ...visibleArgs(viewer)).toArray().map((row) => this.artifactRow(row, viewer));
   }
 
-  async addArtifact(artifact: Omit<Artifact, "id" | "created_at">): Promise<Artifact> {
-    const row = { ...artifact, id: crypto.randomUUID(), created_at: Date.now() };
+  /** Saves a study aid as the viewer's: shown to everyone when the owner made it, private when a member did. */
+  async addArtifact(artifact: Omit<Artifact, "id" | "created_at" | "mine" | "shared">, viewer: ThreadViewer): Promise<Artifact> {
+    const id = crypto.randomUUID();
     if (Number(this.sql.exec("SELECT COUNT(*) AS c FROM artifacts").one().c) >= 200) throw new StoreError("too_many_artifacts");
     this.sql.exec(
-      "INSERT INTO artifacts (id, kind, title, body, model, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-      row.id, row.kind, row.title, JSON.stringify({ body: row.body, citations: row.citations, mode: row.mode }), row.model, row.created_at,
+      "INSERT INTO artifacts (id, kind, title, body, model, created_at, author, shared) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      id, artifact.kind, artifact.title, JSON.stringify({ body: artifact.body, citations: artifact.citations, mode: artifact.mode }), artifact.model, Date.now(), authorFor(viewer), viewer.owner ? 1 : 0,
     );
-    return row;
+    return this.artifactRow(this.sql.exec("SELECT * FROM artifacts WHERE id = ?", id).one(), viewer);
   }
 
   async deleteArtifact(id: string): Promise<boolean> {

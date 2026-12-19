@@ -1,7 +1,7 @@
 // The owner's sharing dialog: add people by CUNY email (typed, pasted or suggested), share with a
 // class they teach, and see or remove who has access.
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
-import type { ShareableClass, SharedWith, ShareSuggestion } from "../../../shared/types";
+import type { NotebookSettings, ShareableClass, SharedWith, ShareSuggestion } from "../../../shared/types";
 import { messageOf } from "../api/client";
 import { endpoints } from "../api/endpoints";
 import { Modal } from "../components/Modal";
@@ -22,7 +22,21 @@ function accessNote(s: SharedWith): string {
   return "";
 }
 
-export function ShareDialog({ notebookId, title, onClose, onCountChange }: { notebookId: string; title: string; onClose: () => void; onCountChange?: (count: number) => void }) {
+export function ShareDialog({
+  notebookId,
+  title,
+  onClose,
+  onCountChange,
+  settings,
+  onSettingsChange,
+}: {
+  notebookId: string;
+  title: string;
+  onClose: () => void;
+  onCountChange?: (count: number) => void;
+  settings?: NotebookSettings;
+  onSettingsChange?: (settings: NotebookSettings) => void;
+}) {
   const [sharedWith, setSharedWith] = useState<SharedWith[] | null>(null);
   const [available, setAvailable] = useState(true);
   const [suggestions, setSuggestions] = useState<ShareSuggestion[]>([]);
@@ -38,6 +52,24 @@ export function ShareDialog({ notebookId, title, onClose, onCountChange }: { not
   const emailsId = useId();
   const classSelectId = useId();
   const suggestionsId = useId();
+  const canAddId = useId();
+  const [savingSettings, setSavingSettings] = useState(false);
+
+  const setMembersCanAdd = async (on: boolean) => {
+    if (!settings) return;
+    setError(null);
+    setSavingSettings(true);
+    onSettingsChange?.({ ...settings, members_can_add: on });
+    try {
+      const r = await endpoints.updateSettings(notebookId, { members_can_add: on });
+      onSettingsChange?.(r.settings);
+    } catch (e) {
+      onSettingsChange?.(settings);
+      setError(messageOf(e));
+    } finally {
+      setSavingSettings(false);
+    }
+  };
 
   const show = useCallback(
     (list: SharedWith[]) => {
@@ -259,10 +291,24 @@ export function ShareDialog({ notebookId, title, onClose, onCountChange }: { not
         </ul>
       ) : null}
 
+      {settings ? (
+        <div className="share-setting">
+          <span className="check-row">
+            <input id={canAddId} type="checkbox" checked={settings.members_can_add} disabled={savingSettings} onChange={(e) => void setMembersCanAdd(e.target.checked)} aria-describedby={`${canAddId}-help`} />
+            <label htmlFor={canAddId}>People with access can add sources</label>
+          </span>
+          <p className="help" id={`${canAddId}-help`}>
+            Their uploads count toward your storage.
+          </p>
+        </div>
+      ) : null}
+
       <p className="help share-rules">
-        People you share with can read and add sources, ask questions, and use notes and study outputs. They can change or delete
-        only what they added. Their conversations stay private to them, and their questions use their own CAIL allowance. Files
-        they add count toward your storage. Only you can rename, delete or share this notebook.
+        People you share with can read the sources, ask questions and make notes and study aids
+        {settings?.members_can_add === false ? "" : ", and add sources"}. Each person ticks their own sources. Notes and study aids
+        they make are visible only to them unless they choose to show them to everyone; yours are shown to everyone unless you make
+        them private. They can change only what they added. Their conversations stay private to them, and their questions use their
+        own CAIL allowance. Only you can rename, delete or share this notebook.
       </p>
     </Modal>
   );

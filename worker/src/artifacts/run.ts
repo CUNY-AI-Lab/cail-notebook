@@ -87,7 +87,7 @@ export function citeOutput(body: unknown, supplied: Map<string, CitationTarget>)
   return { body, citations, dropped };
 }
 
-export async function makeArtifact(input: StudioInput): Promise<Omit<Artifact, "id" | "created_at"> & { dropped: number }> {
+export async function makeArtifact(input: StudioInput): Promise<Omit<Artifact, "id" | "created_at" | "mine" | "shared"> & { dropped: number }> {
   const { stub, env, credential, kind, signal, requestId, model } = input;
   const sources: SourceForModel[] = await stub.sourcesForModel(input.sourceIds);
   if (sources.length === 0) throw new AppError("no_sources", "Add a source, or include one, first.", 409);

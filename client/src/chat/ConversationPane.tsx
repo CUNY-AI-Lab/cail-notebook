@@ -135,8 +135,16 @@ function Answer({
 }
 
 function EmptyState({ onStarter }: { onStarter: (text: string) => void }) {
-  const { sources, addSource } = useNotebook();
-  const ready = sources.some((s) => s.included && s.status === "ready");
+  const { sources, addSource, ticks, canAdd } = useNotebook();
+  const ready = sources.some((s) => ticks.has(s.id) && s.status === "ready");
+  if (!sources.length && !canAdd) {
+    return (
+      <div className="empty-state">
+        <h3>No sources yet</h3>
+        <p>The owner adds the sources for this notebook. Once they have, you can ask questions of them here.</p>
+      </div>
+    );
+  }
   if (!sources.length) {
     return (
       <div className="empty-state">
@@ -183,7 +191,7 @@ function EmptyState({ onStarter }: { onStarter: (text: string) => void }) {
 }
 
 export function ConversationPane({ initialThreads }: { initialThreads: Thread[] }) {
-  const { notebookId, sources, openViewer, touched, showPane, sourceScope } = useNotebook();
+  const { notebookId, sources, openViewer, touched, showPane, sourceScope, ticks } = useNotebook();
   const { model, refreshQuota } = useApp();
   const [threads, setThreads] = useState<Thread[]>(initialThreads);
   const [threadId, setThreadId] = useState<string | null>(initialThreads[0]?.id ?? null);
@@ -200,7 +208,7 @@ export function ConversationPane({ initialThreads }: { initialThreads: Thread[] 
   const buffer = useStreamBuffer();
   const stick = useStickToBottom();
   const ids = { thread: useId(), question: useId(), count: useId() };
-  const ready = sources.filter((s) => s.included && s.status === "ready").length;
+  const ready = sources.filter((s) => ticks.has(s.id) && s.status === "ready").length;
 
   useEffect(() => () => controller.current?.abort(), []);
 
@@ -288,7 +296,7 @@ export function ConversationPane({ initialThreads }: { initialThreads: Thread[] 
       const done = await runTurn(
         notebookId,
         tid,
-        { content, ...modelParam(model), ...(sourceScope ? { sourceIds: sourceScope } : {}) },
+        { content, ...modelParam(model), sourceIds: sourceScope },
         {
           onStatus: (text) => {
             setPending((p) => (p ? { ...p, status: text } : p));

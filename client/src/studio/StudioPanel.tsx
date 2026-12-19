@@ -10,7 +10,7 @@ import { formatDate, plural } from "../lib/format";
 import { animate, EASE_OUT, flyFrom, pulse } from "../lib/motion";
 import { useFlipList } from "../lib/useFlipList";
 import { useNarrow } from "../lib/useNarrow";
-import { NotesPanel } from "../notes/NotesPanel";
+import { MEMBER_VISIBILITY, NotesPanel, Visibility } from "../notes/NotesPanel";
 import { useNotebook } from "../pages/notebookContext";
 import { ArtifactBody } from "./ArtifactView";
 import { artifactToMarkdown } from "./markdown";
@@ -51,7 +51,7 @@ interface Making {
 let made = 0;
 
 /** A saved study aid, or one being written. The same card goes from one to the other. */
-function Card({ artifact, making, elapsed, onOpen, onCancel, fly }: { artifact?: Artifact; making?: Making; elapsed: number; onOpen?: () => void; onCancel?: () => void; fly?: DOMRect | null }) {
+function Card({ artifact, making, elapsed, onOpen, onCancel, fly, showVisibility }: { artifact?: Artifact; making?: Making; elapsed: number; onOpen?: () => void; onCancel?: () => void; fly?: DOMRect | null; showVisibility?: boolean }) {
   const row = useRef<HTMLLIElement>(null);
   const icon = useRef<HTMLSpanElement>(null);
   const wasMaking = useRef(Boolean(making));
@@ -81,6 +81,11 @@ function Card({ artifact, making, elapsed, onOpen, onCancel, fly }: { artifact?:
             {artifact.title !== kindOf(artifact.kind).label ? <span className="sr-only">, {kindOf(artifact.kind).label}</span> : null}
           </b>
           <small>
+            {showVisibility ? (
+              <>
+                <Visibility shared={artifact.shared} />{" "}
+              </>
+            ) : null}
             {contents(artifact)} · {formatDate(artifact.created_at)}
           </small>
         </button>
@@ -100,7 +105,23 @@ function Card({ artifact, making, elapsed, onOpen, onCancel, fly }: { artifact?:
 }
 
 /** An opened study aid: in the Studio pane (widened) on a wide screen, a sheet on a phone. */
-function ArtifactDoc({ artifact, onClose, onDelete, onCite, sheet }: { artifact: Artifact; onClose: () => void; onDelete: () => void; onCite: (c: Citation, chip?: HTMLElement) => void; sheet: boolean }) {
+function ArtifactDoc({
+  artifact,
+  onClose,
+  onDelete,
+  onCite,
+  sheet,
+  onShare,
+}: {
+  artifact: Artifact;
+  onClose: () => void;
+  /** Absent when the viewer may not delete it. */
+  onDelete?: () => void;
+  onCite: (c: Citation, chip?: HTMLElement) => void;
+  sheet: boolean;
+  /** Present for the author in a shared notebook: shows it to everyone or makes it private. */
+  onShare?: (shared: boolean) => void;
+}) {
   const [copied, setCopied] = useState<string | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const headingId = useId();
@@ -128,6 +149,11 @@ function ArtifactDoc({ artifact, onClose, onDelete, onCite, sheet }: { artifact:
   const body = (
     <>
       <p className="artifact-mode">
+        {onShare || !artifact.mine ? (
+          <>
+            <Visibility shared={artifact.shared} />{" "}
+          </>
+        ) : null}
         {kindOf(artifact.kind).label} · {formatDate(artifact.created_at)} · {artifact.mode === "whole" ? "Made from every passage of the ticked sources." : "Made from source summaries and the passages found for it."}
       </p>
       <ArtifactBody artifact={artifact} onCite={onCite} />
@@ -135,9 +161,16 @@ function ArtifactDoc({ artifact, onClose, onDelete, onCite, sheet }: { artifact:
         <button type="button" className="button secondary small" onClick={() => void copy()}>
           Copy as Markdown
         </button>
-        <button type="button" className="text-button danger" onClick={onDelete}>
-          Delete{" "}<span className="sr-only">{artifact.title}</span>
-        </button>
+        {onShare ? (
+          <button type="button" className="button secondary small" onClick={() => onShare(!artifact.shared)}>
+            {artifact.shared ? "Make private to me" : "Show to everyone in this notebook"}
+          </button>
+        ) : null}
+        {onDelete ? (
+          <button type="button" className="text-button danger" onClick={onDelete}>
+            Delete{" "}<span className="sr-only">{artifact.title}</span>
+          </button>
+        ) : null}
         <span className="copy-status" role="status">
           {copied}
         </span>
@@ -167,7 +200,7 @@ function ArtifactDoc({ artifact, onClose, onDelete, onCite, sheet }: { artifact:
 }
 
 export function StudioPanel({ collapse }: { collapse?: ReactNode }) {
-  const { notebookId, sources, openViewer, touched, notes, setStudioWide, showPane, sourceScope } = useNotebook();
+  const { notebookId, sources, openViewer, touched, notes, setStudioWide, showPane, sourceScope, ticks, role, shared: sharedNotebook } = useNotebook();
   const { model, refreshQuota } = useApp();
   const narrow = useNarrow();
   const [artifacts, setArtifacts] = useState<Artifact[] | null>(null);
@@ -188,7 +221,7 @@ export function StudioPanel({ collapse }: { collapse?: ReactNode }) {
   const returnTo = useRef<string | null>(null);
   const languageId = useId();
   const tabIds = { aids: useId(), notes: useId() };
-  const ready = sources.some((s) => s.included && s.status === "ready");
+  const ready = sources.some((s) => ticks.has(s.id) && s.status === "ready");
   const open = artifacts?.find((a) => a.id === openId) ?? null;
 
   useEffect(() => {
@@ -244,7 +277,7 @@ export function StudioPanel({ collapse }: { collapse?: ReactNode }) {
     setAnnounce(`Writing ${kindOf(kind).noun}.`);
     const abort = (controller.current = new AbortController());
     try {
-      const { artifact } = await endpoints.createArtifact(notebookId, { kind, ...modelParam(model), ...(language ? { language } : {}), ...(sourceScope ? { sourceIds: sourceScope } : {}) }, abort.signal);
+      const { artifact } = await endpoints.createArtifact(notebookId, { kind, ...modelParam(model), ...(language ? { language } : {}), sourceIds: sourceScope }, abort.signal);
       keys.current.set(artifact.id, job.key);
       setArtifacts((list) => [artifact, ...(list ?? [])]);
       setAnnounce(`${artifact.title} is ready.`);
@@ -288,6 +321,22 @@ export function StudioPanel({ collapse }: { collapse?: ReactNode }) {
     }
   };
 
+  const share = async (artifact: Artifact, shared: boolean) => {
+    setError(null);
+    try {
+      const { artifact: saved } = await endpoints.shareArtifact(notebookId, artifact.id, shared);
+      setArtifacts((list) => (list ?? []).map((a) => (a.id === saved.id ? saved : a)));
+      setAnnounce(shared ? "Shown to everyone in this notebook." : "Now private to you.");
+    } catch (e) {
+      setError(messageOf(e));
+    }
+  };
+  // The author deletes, and shows or hides; the owner may also delete one shown to everyone.
+  const actions = (artifact: Artifact) => ({
+    ...(artifact.mine || (role === "owner" && artifact.shared) ? { onDelete: () => setDeleting(artifact) } : {}),
+    ...(artifact.mine && sharedNotebook ? { onShare: (shared: boolean) => void share(artifact, shared) } : {}),
+  });
+
   const close = () => {
     returnTo.current = openId;
     setOpenId(null);
@@ -306,7 +355,15 @@ export function StudioPanel({ collapse }: { collapse?: ReactNode }) {
   if (open && !narrow)
     return (
       <div className="pane-inner studio studio-open">
-        <ArtifactDoc artifact={open} onClose={close} onDelete={() => setDeleting(open)} onCite={onCite} sheet={false} />
+        <ArtifactDoc artifact={open} onClose={close} {...actions(open)} onCite={onCite} sheet={false} />
+        <p className="sr-only" aria-live="polite">
+          {announce}
+        </p>
+        {error ? (
+          <p className="error-text" role="alert">
+            {error}
+          </p>
+        ) : null}
         {deleting ? <ConfirmDialog title="Delete this output?" message={<p>“{deleting.title}” will be deleted for good.</p>} confirmLabel="Delete" onConfirm={() => remove(deleting)} onClose={() => setDeleting(null)} /> : null}
       </div>
     );
@@ -344,6 +401,7 @@ export function StudioPanel({ collapse }: { collapse?: ReactNode }) {
             Study aids are made from ticked sources once they have been indexed.
           </p>
         ) : null}
+        {role === "member" ? <p className="pane-note">{MEMBER_VISIBILITY}</p> : null}
         <details className="studio-options" open={language ? true : undefined}>
           <summary>Options</summary>
           <div className="studio-language">
@@ -371,7 +429,7 @@ export function StudioPanel({ collapse }: { collapse?: ReactNode }) {
             <ul ref={list} className="saved" aria-label="Saved study aids">
               {[
                 ...(making ? [<Card key={making.key} making={making} elapsed={elapsed} fly={flyRect.current} onCancel={() => controller.current?.abort()} />] : []),
-                ...(artifacts ?? []).map((artifact) => <Card key={keys.current.get(artifact.id) ?? artifact.id} artifact={artifact} elapsed={0} onOpen={() => setOpenId(artifact.id)} />),
+                ...(artifacts ?? []).map((artifact) => <Card key={keys.current.get(artifact.id) ?? artifact.id} artifact={artifact} elapsed={0} onOpen={() => setOpenId(artifact.id)} showVisibility={sharedNotebook} />),
               ]}
             </ul>
           </>
@@ -380,7 +438,7 @@ export function StudioPanel({ collapse }: { collapse?: ReactNode }) {
       <div role="tabpanel" id={`${tabIds.notes}-panel`} aria-labelledby={tabIds.notes} hidden={tab !== "notes"} className="studio-panel">
         <NotesPanel />
       </div>
-      {open && narrow ? <ArtifactDoc artifact={open} onClose={close} onDelete={() => setDeleting(open)} onCite={onCite} sheet /> : null}
+      {open && narrow ? <ArtifactDoc artifact={open} onClose={close} {...actions(open)} onCite={onCite} sheet /> : null}
       {deleting ? <ConfirmDialog title="Delete this output?" message={<p>“{deleting.title}” will be deleted for good.</p>} confirmLabel="Delete" onConfirm={() => remove(deleting)} onClose={() => setDeleting(null)} /> : null}
     </div>
   );

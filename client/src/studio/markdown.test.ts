@@ -3,7 +3,7 @@ import type { Artifact, Citation } from "../../../shared/types";
 import { artifactToMarkdown } from "./markdown";
 
 const cite = (marker: number, id: string, page: string | null): Citation => ({ marker, id, source_id: "s", source_n: Number(id.slice(1).split(".")[0]), source_title: "Reading", page, seq: 1 });
-const artifact = (kind: Artifact["kind"], title: string, body: unknown): Artifact => ({ id: "a", kind, title, body, citations: [cite(1, "S1.4", "12"), cite(2, "S2.9", null)], model: "m", mode: "whole", created_at: 0 });
+const artifact = (kind: Artifact["kind"], title: string, body: unknown): Artifact => ({ id: "a", kind, title, body, citations: [cite(1, "S1.4", "12"), cite(2, "S2.9", null)], model: "m", mode: "whole", created_at: 0, mine: true, shared: true });
 
 describe("Copy as Markdown", () => {
   it("writes a summary with passage IDs and a source list", () => {

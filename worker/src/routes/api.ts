@@ -14,7 +14,7 @@ import { EMBED_BATCH, embed } from "../gateway/embeddings";
 import { cleanTitle, json, readJson, viaStore, type JsonObject } from "../http";
 import type { Caller } from "../identity";
 import { isId } from "../ids";
-import { accessibleNotebook, addShares, contacts, createNotebook, deleteNotebookRow, hasShares, leaveNotebook, listNotebooks, listSharedNotebooks, listSharedWith, rememberContacts, releaseUpload, removeShare, renameNotebook, sharedWithClasses, INVITE_TOKEN, newInviteToken, personShare, putInvitation, redeemInvitation, setDelivery, tokenHash, reserveUpload, setCounts, setOwnerIdentity, sharersWithMe, touchNotebook } from "../index-db";
+import { accessibleNotebook, addShares, contacts, createNotebook, deleteNotebookRow, hasShares, leaveNotebook, listNotebooks, listSharedNotebooks, listSharedWith, rememberContacts, releaseUpload, removeShare, renameNotebook, setNotebookSettings, sharedWithClasses, INVITE_TOKEN, newInviteToken, personShare, putInvitation, redeemInvitation, setDelivery, tokenHash, reserveUpload, setCounts, setOwnerIdentity, sharersWithMe, touchNotebook } from "../index-db";
 import { handlesFor, INVITE_DAYS, sendInvitation, SHARE_LIMITS, sharingAvailable, sharingProfile, splitEmails, taughtClasses } from "../sharing";
 import { limits as limitsOf, type Limits, DAY_MS, wholeContextLimit } from "../limits";
 import { logChatTurn, logger } from "../logging";
@@ -22,7 +22,7 @@ import { validPages, type PageRange } from "../passages";
 import { sourceSummaryMessages } from "../prompts/chat";
 import { deleteNotebook } from "../retention";
 import { notebookStub, originalKey, subjectHash } from "../store/address";
-import type { AuthoredKind } from "../store/NotebookStore";
+import type { AuthoredKind, ThreadViewer } from "../store/NotebookStore";
 import { quantise } from "../store/search";
 
 export interface Vars {
@@ -61,7 +61,7 @@ async function owned(c: Ctx, options: { ownerOnly?: boolean } = {}) {
   if (options.ownerOnly && access.role !== "owner") throw ownerOnly();
   const subject = access.ownerSubject;
   const viewer = { author: await subjectHash(caller), owner: access.role === "owner" };
-  return { notebook: access.notebook, stub: notebookStub(c.env, subject, id), subject, role: access.role, viewer };
+  return { notebook: access.notebook, stub: notebookStub(c.env, subject, id), subject, role: access.role, viewer, settings: access.settings };
 }
 
 type Access = Awaited<ReturnType<typeof owned>>;
@@ -77,9 +77,28 @@ async function mayChange(access: Access, kind: AuthoredKind, id: string): Promis
   if (author !== access.viewer.author) throw new AppError("owner_only", "Only the notebook's owner, or the person who added it, can change or delete this.", 403);
 }
 
-/** Notes who added an item when a member adds it (the owner's items carry no author). */
-async function stamp(access: Access, kind: AuthoredKind, id: string): Promise<void> {
-  if (access.role !== "owner") await access.stub.markAuthor(kind, id, access.viewer.author);
+/**
+ * Notes and study aids: their author may edit, delete and show or hide them; the owner may also
+ * delete (not edit) one shown to everyone. Anything else, including an item the caller cannot see,
+ * is a 404, so a private item's existence is not revealed.
+ */
+async function mayChangeItem(access: Access, kind: "note" | "artifact", id: string, action: "edit" | "delete"): Promise<void> {
+  const item = await access.stub.itemAccess(kind, id, access.viewer);
+  if (!item) throw notFound();
+  if (item.mine) return;
+  if (action === "delete" && access.role === "owner" && item.shared) return;
+  throw notFound();
+}
+
+/** Members add sources only while the owner allows it; the owner always may. */
+function mayAddSources(access: Access): void {
+  if (access.role !== "owner" && !access.settings.members_can_add) throw new AppError("owner_only", "The owner has turned off adding sources to this notebook.", 403);
+}
+
+function optionalShared(value: unknown): boolean | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== "boolean") throw new AppError("invalid_request", "shared must be true or false.", 400);
+  return value;
 }
 
 /** Makes a fresh invitation link for a person share and asks Admission to email it. */
@@ -174,17 +193,24 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
   });
 
   api.get("/notebooks/:id", async (c) => {
-    const { notebook, stub, viewer } = await owned(c);
-    const [sources, threads] = await Promise.all([stub.listSources(), stub.listThreads(viewer)]);
-    return json({ notebook, sources, threads });
+    const { notebook, stub, viewer, settings } = await owned(c);
+    const [sources, threads] = await Promise.all([stub.listSources(viewer), stub.listThreads(viewer)]);
+    return json({ notebook, sources, threads, settings });
   });
 
+  /** The owner renames the notebook or changes its settings; each field is optional. */
   api.patch("/notebooks/:id", async (c) => {
     const { subject, notebook } = await owned(c, { ownerOnly: true });
     const body = await readJson(c.req.raw, 64 * 1024);
-    await renameNotebook(c.env.DB, subject, notebook.id, cleanTitle(body.title, 200));
+    if (body.title !== undefined) await renameNotebook(c.env.DB, subject, notebook.id, cleanTitle(body.title, 200));
+    if (body.members_can_add !== undefined) {
+      if (typeof body.members_can_add !== "boolean") throw new AppError("invalid_request", "members_can_add must be true or false.", 400);
+      await setNotebookSettings(c.env.DB, subject, notebook.id, { members_can_add: body.members_can_add });
+    }
     await touchNotebook(c.env.DB, subject, notebook.id, limitsOf(c.env).retentionDays);
-    return json({ notebook: await reread(c, notebook.id) });
+    const access = await accessibleNotebook(c.env.DB, subject, notebook.id);
+    if (!access) throw notFound();
+    return json({ notebook: access.notebook, settings: access.settings });
   });
 
   api.delete("/notebooks/:id", async (c) => {
@@ -343,7 +369,7 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
 
   /** Someone leaves a notebook shared with them (the owner deletes instead). */
   api.delete("/notebooks/:id/membership", async (c) => {
-    const { notebook, role } = await owned(c);
+    const { notebook, role, stub, viewer } = await owned(c);
     if (role === "owner") throw new AppError("invalid_request", "You own this notebook. Delete it instead of leaving.", 400);
     const caller = c.get("caller").subject;
     const profile = await sharingProfile(c.env, caller);
@@ -352,23 +378,25 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
       throw new AppError("shared_with_class", "You have this notebook through a class you are in. Ask its owner to stop sharing it with the class.", 409);
     }
     await leaveNotebook(c.env.DB, notebook.id, caller, profile);
+    // Their private notes, private study aids and conversations go with them.
+    await stub.deleteAuthored(viewer.author);
     return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
   });
 
   // ---- Sources ----
 
   api.get("/notebooks/:id/sources", async (c) => {
-    const { stub } = await owned(c);
-    return json({ sources: await stub.listSources() });
+    const { stub, viewer } = await owned(c);
+    return json({ sources: await stub.listSources(viewer) });
   });
 
   api.post("/notebooks/:id/sources", async (c) => {
     const l = limitsOf(c.env);
     const access = await owned(c);
     const { subject, notebook, stub } = access;
+    mayAddSources(access);
     const body = await readJson(c.req.raw, l.jsonBytes);
-    const source = await addSourceFrom(c, l, stub, body);
-    await stamp(access, "source", source.id);
+    const source = await addSourceFrom(c, l, stub, body, access.viewer);
     await refreshCounts(c, subject, notebook.id, stub);
     await touchNotebook(c.env.DB, subject, notebook.id, l.retentionDays);
     return json({ source }, 201);
@@ -378,6 +406,7 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
     const l = limitsOf(c.env);
     const access = await owned(c);
     const { subject, notebook, stub } = access;
+    mayAddSources(access);
     const body = await readJson(c.req.raw, 16 * 1024);
     if (typeof body.url !== "string" || !body.url.trim() || body.url.length > MAX_URL_CHARS) throw new AppError("invalid_request", "Give a web address.", 400);
     const fetched = await fetchSource(body.url, fetch, c.get("signal"));
@@ -385,16 +414,15 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
       // The page reads PDFs itself (pdf.js), as for uploads.
       return new Response(fetched.body, { status: 200, headers: { "content-type": "application/pdf", "cache-control": "no-store", "x-content-type-options": "nosniff", "x-notebook-source-url": fetched.url } });
     }
-    const source = await viaStore(stub.addSource({ kind: "url", title: cleanTitle(fetched.title, 300, fetched.url), origin: fetched.url, language: fetched.language, text: fetched.text, pages: [] }, { sources: l.sources, passages: l.passages, sourceChars: l.sourceChars }));
-    await stamp(access, "source", source.id);
+    const source = await viaStore(stub.addSource({ kind: "url", title: cleanTitle(fetched.title, 300, fetched.url), origin: fetched.url, language: fetched.language, text: fetched.text, pages: [] }, { sources: l.sources, passages: l.passages, sourceChars: l.sourceChars }, access.viewer));
     await refreshCounts(c, subject, notebook.id, stub);
     await touchNotebook(c.env.DB, subject, notebook.id, l.retentionDays);
     return json({ source }, 201);
   });
 
   api.get("/notebooks/:id/sources/:sid", async (c) => {
-    const { stub } = await owned(c);
-    return json({ source: await viaStore(stub.getSource(sourceId(c))) });
+    const { stub, viewer } = await owned(c);
+    return json({ source: await viaStore(stub.getSource(sourceId(c), viewer)) });
   });
 
   api.patch("/notebooks/:id/sources/:sid", async (c) => {
@@ -408,7 +436,7 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
       if (typeof body.included !== "boolean") throw new AppError("invalid_request", "included must be true or false.", 400);
       patch.included = body.included;
     }
-    return json({ source: await viaStore(stub.updateSource(sourceId(c), patch)) });
+    return json({ source: await viaStore(stub.updateSource(sourceId(c), patch, access.viewer)) });
   });
 
   api.delete("/notebooks/:id/sources/:sid", async (c) => {
@@ -441,6 +469,7 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
     const access = await owned(c);
     const { subject, notebook, stub, role } = access;
     const sid = sourceId(c);
+    mayAddSources(access);
     await mayChange(access, "source", sid);
     const type = (c.req.header("content-type") ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
     const kind = ORIGINAL_TYPES[type];
@@ -464,7 +493,7 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
       const piping = body.pipeTo(fixed.writable);
       try {
         await Promise.all([c.env.FILES.put(key, fixed.readable, { httpMetadata: { contentType: type } }), piping]);
-        source = await viaStore(stub.setOriginal(sid, key, length, type));
+        source = await viaStore(stub.setOriginal(sid, key, length, type, access.viewer));
       } catch (error) {
         await c.env.FILES.delete(key).catch(() => undefined);
         if (error instanceof AppError) throw error;
@@ -493,14 +522,14 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
 
   api.post("/notebooks/:id/jobs/:jid/step", async (c) => {
     const started = Date.now();
-    const { subject, notebook, stub } = await owned(c);
+    const { subject, notebook, stub, viewer } = await owned(c);
     const jobId = sourceId(c, "jid");
     const body = c.req.header("content-type")?.startsWith("application/json") ? await readJson(c.req.raw, 4096) : {};
     const credential = c.get("caller").gatewayCredential;
     const signal = c.get("signal");
     const requestId = c.get("requestId");
     let job: JobState = await viaStore(stub.job(jobId));
-    if (typeof body.cursor === "number" && body.cursor !== job.cursor) return json({ job, source: await viaStore(stub.getSource(job.source_id)) });
+    if (typeof body.cursor === "number" && body.cursor !== job.cursor) return json({ job, source: await viaStore(stub.getSource(job.source_id, viewer)) });
     let embedded = 0;
     if (job.state === "embedding") {
       const batch = await viaStore(stub.nextBatch(jobId));
@@ -535,7 +564,7 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
       await refreshCounts(c, subject, notebook.id, stub);
     }
     logger(c.env).emit("notebook.index.step", { request_id: requestId, duration_ms: Date.now() - started, error_type: `p${embedded}_d${job.state === "done" ? 1 : 0}` });
-    return json({ job, source: await viaStore(stub.getSource(job.source_id)) });
+    return json({ job, source: await viaStore(stub.getSource(job.source_id, viewer)) });
   });
 
   // ---- OCR ----
@@ -626,29 +655,34 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
   };
 
   api.get("/notebooks/:id/notes", async (c) => {
-    const { stub } = await owned(c);
-    return json({ notes: await stub.listNotes() });
+    const { stub, viewer } = await owned(c);
+    return json({ notes: await stub.listNotes(viewer) });
   });
 
   api.post("/notebooks/:id/notes", async (c) => {
-    const access = await owned(c);
-    const note = await viaStore(access.stub.saveNote(noteBody(await readJson(c.req.raw, 256 * 1024))));
-    await stamp(access, "note", note.id);
+    const { stub, viewer } = await owned(c);
+    const note = await viaStore(stub.saveNote(noteBody(await readJson(c.req.raw, 256 * 1024)), viewer));
     return json({ note }, 201);
   });
 
+  /** The author edits a note, or shows it to everyone (`shared`), or both. */
   api.patch("/notebooks/:id/notes/:nid", async (c) => {
     const access = await owned(c);
-    const { stub } = access;
+    const { stub, viewer } = access;
     const id = sourceId(c, "nid");
-    await mayChange(access, "note", id);
-    return json({ note: await viaStore(stub.saveNote({ id, ...noteBody(await readJson(c.req.raw, 256 * 1024)) })) });
+    await mayChangeItem(access, "note", id, "edit");
+    const body = await readJson(c.req.raw, 256 * 1024);
+    const shared = optionalShared(body.shared);
+    if (body.body === undefined && shared === undefined) throw new AppError("invalid_request", "Nothing to change.", 400);
+    if (body.body !== undefined) await viaStore(stub.saveNote({ id, ...noteBody(body) }, viewer));
+    if (shared !== undefined) await stub.setShared("note", id, shared);
+    return json({ note: await viaStore(stub.getNote(id, viewer)) });
   });
 
   api.delete("/notebooks/:id/notes/:nid", async (c) => {
     const access = await owned(c);
     const { stub } = access;
-    await mayChange(access, "note", sourceId(c, "nid"));
+    await mayChangeItem(access, "note", sourceId(c, "nid"), "delete");
     if (!(await stub.deleteNote(sourceId(c, "nid")))) throw notFound();
     return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
   });
@@ -656,8 +690,8 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
   // ---- Studio ----
 
   api.get("/notebooks/:id/artifacts", async (c) => {
-    const { stub } = await owned(c);
-    return json({ artifacts: await stub.listArtifacts() });
+    const { stub, viewer } = await owned(c);
+    return json({ artifacts: await stub.listArtifacts(viewer) });
   });
 
   api.post("/notebooks/:id/artifacts", async (c) => {
@@ -682,16 +716,26 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
       embeddingModel: (await stub.embeddingModel()) ?? embeddingModelOf(c.env),
     });
     const { dropped: _dropped, ...artifact } = made;
-    const saved = await viaStore(stub.addArtifact(artifact));
-    await stamp(access, "artifact", (saved as { id: string }).id);
+    const saved = await viaStore(stub.addArtifact(artifact, access.viewer));
     await touchNotebook(c.env.DB, subject, notebook.id, l.retentionDays);
     return json({ artifact: saved }, 201);
+  });
+
+  /** The author shows a study aid to everyone, or makes it private again. */
+  api.patch("/notebooks/:id/artifacts/:aid", async (c) => {
+    const access = await owned(c);
+    const id = sourceId(c, "aid");
+    await mayChangeItem(access, "artifact", id, "edit");
+    const shared = optionalShared((await readJson(c.req.raw, 4096)).shared);
+    if (shared === undefined) throw new AppError("invalid_request", "Nothing to change.", 400);
+    await access.stub.setShared("artifact", id, shared);
+    return json({ artifact: await viaStore(access.stub.getArtifact(id, access.viewer)) });
   });
 
   api.delete("/notebooks/:id/artifacts/:aid", async (c) => {
     const access = await owned(c);
     const { stub } = access;
-    await mayChange(access, "artifact", sourceId(c, "aid"));
+    await mayChangeItem(access, "artifact", sourceId(c, "aid"), "delete");
     if (!(await stub.deleteArtifact(sourceId(c, "aid")))) throw notFound();
     return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
   });
@@ -699,7 +743,7 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
   return api;
 }
 
-async function addSourceFrom(c: Ctx, l: Limits, stub: ReturnType<typeof notebookStub>, body: JsonObject) {
+async function addSourceFrom(c: Ctx, l: Limits, stub: ReturnType<typeof notebookStub>, body: JsonObject, viewer: ThreadViewer) {
   const kind = body.kind;
   if (typeof kind !== "string" || !SOURCE_KINDS.includes(kind as SourceKind) || kind === "url") throw new AppError("invalid_request", "Choose what kind of source this is.", 400);
   if (typeof body.text !== "string" || !body.text.trim()) throw new AppError("source_empty", "This source has no text to read.", 400);
@@ -708,5 +752,5 @@ async function addSourceFrom(c: Ctx, l: Limits, stub: ReturnType<typeof notebook
   if (!validPages(pages, body.text.length)) throw new AppError("invalid_request", "The page map of this source could not be read.", 400);
   const origin = body.origin === undefined || body.origin === null ? null : cleanTitle(body.origin, 500);
   const title = cleanTitle(body.title, 300, origin ?? "Untitled source");
-  return viaStore(stub.addSource({ kind: kind as SourceKind, title, origin, language: optionalLanguage(body.language), text: body.text, pages: pages as PageRange[] }, { sources: l.sources, passages: l.passages, sourceChars: l.sourceChars }));
+  return viaStore(stub.addSource({ kind: kind as SourceKind, title, origin, language: optionalLanguage(body.language), text: body.text, pages: pages as PageRange[] }, { sources: l.sources, passages: l.passages, sourceChars: l.sourceChars }, viewer));
 }

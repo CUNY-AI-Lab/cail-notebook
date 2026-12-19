@@ -164,7 +164,7 @@ export async function runTurn(input: TurnInput, send: Send): Promise<TurnOutcome
       // A follow-up often builds on passages cited before. They go back in with their text, and count
       // as supplied this turn, so the model can cite them again without a fresh search.
       const earlierIds = [...new Set(history.flatMap((m: Message) => (m.role === "assistant" ? m.citations.map((c) => c.id) : [])).reverse())].slice(0, EARLIER_PASSAGES);
-      const earlier: ContextPassage[] = earlierIds.length ? await stub.passagesByIds(earlierIds) : [];
+      const earlier: ContextPassage[] = earlierIds.length ? await stub.passagesByIds(earlierIds, input.sourceIds) : [];
       await register(earlier);
       messages.push({ role: "system", content: retrievalPrompt(sources, earlier) }, ...historyMessages, { role: "user", content: input.content });
       let vectorFailed = false;
@@ -306,7 +306,7 @@ async function runTool(
     const to = Number(args.to_seq);
     if (!Number.isFinite(from) || !Number.isFinite(to)) return { text: "Give from_seq and to_seq as numbers.", passages: [] };
     await send("status", { text: `Reading ${source.title.slice(0, 60)}${from === to ? "" : `, passages ${from}–${to}`}` });
-    const passages = capByTokens(await input.stub.readPassages(source.n, from, to), budget);
+    const passages = capByTokens(await input.stub.readPassages(source.n, from, to, input.sourceIds), budget);
     return { text: passages.length ? passageBlock(passages) : "No passages in that range.", passages };
   }
   if (call.function.name === "list_sources") {

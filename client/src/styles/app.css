@@ -122,7 +122,8 @@ main:has(> .workspace-page) { display: flex; flex-direction: column; min-height:
 .source-row .source-title, .source-row .rename-field, .upload-name { flex: 1; min-width: 0; }
 .source-row .menu-button { margin: -6px -4px -6px auto; width: var(--control-h-sm); height: var(--control-h-sm); flex-shrink: 0; opacity: 0.7; }
 .source-item:hover .menu-button, .menu-button:focus-visible, .menu-button[aria-expanded="true"] { opacity: 1; }
-.source-item.excluded .source-title, .source-item.excluded .source-meta { opacity: 0.6; }
+/* An unticked source reads quieter but keeps AA contrast: the title drops to the secondary ink. */
+.source-item.excluded .source-title { color: var(--ink-2); }
 .rename-field input { width: 100%; height: var(--control-h-sm); padding: 0 var(--s2); margin: -6px 0; font-weight: var(--w-bold); }
 .source-notice { margin-left: 26px; padding: var(--s2) var(--s3); }
 .upload-name { font-weight: var(--w-bold); overflow-wrap: anywhere; line-height: var(--lh-head); }
@@ -424,6 +425,15 @@ p.uncited { box-shadow: inset 2px 0 0 var(--surface-3); padding-left: var(--s2);
 .share-class select { flex: 1; min-width: 0; }
 .share-status { background: var(--ok-soft); color: var(--ok); border-radius: var(--r-control); padding: var(--s2) var(--s3); font-size: var(--t-sm); }
 .share-actions { display: inline-flex; gap: var(--s1); flex-shrink: 0; }
+.share-setting { display: grid; gap: var(--s1); padding: var(--s3); border-radius: var(--r-control); background: var(--surface-1); }
+.check-row { display: flex; align-items: center; gap: var(--s2); min-height: var(--control-h-sm); }
+.check-row label { font-weight: var(--w-bold); }
+
+/* Who sees a note or study aid, in a shared notebook */
+.visibility { display: inline-block; font-size: var(--t-sm); font-weight: var(--w-bold); color: var(--ink-2); background: var(--surface-3); border-radius: var(--r-pill); padding: 0 var(--s2); line-height: 1.5; white-space: nowrap; }
+.visibility.everyone { color: var(--accent-strong); background: var(--accent-soft); }
+.source-row .menu-spacer { width: var(--control-h-sm); margin-left: auto; flex-shrink: 0; }
+.ticks-note { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--s1); }
 
 /* ---- Narrow screens ---- */
 @media (max-width: 1100px) {

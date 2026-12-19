@@ -33,6 +33,8 @@ export interface SourceSummary {
   topics: string[];
   job: JobState | null;
   created_at: number;
+  /** True when the viewer added this source (for the owner: the sources they added themselves). */
+  mine: boolean;
 }
 
 export interface NotebookSummary {
@@ -53,6 +55,11 @@ export interface NotebookSummary {
 }
 
 export type NotebookRole = "owner" | "member";
+
+/** The owner's choices for the people a notebook is shared with. */
+export interface NotebookSettings {
+  members_can_add: boolean;
+}
 
 /** Someone or some class a notebook is shared with, as its owner sees them. */
 export interface SharedWith {
@@ -118,6 +125,10 @@ export interface Note {
   title: string;
   body: string;
   updated_at: number;
+  /** True when the viewer wrote it. */
+  mine: boolean;
+  /** True when everyone with access sees it; false when only its author does. */
+  shared: boolean;
 }
 
 export type ArtifactKind = "summary" | "study_guide" | "faq" | "timeline" | "quiz";
@@ -134,6 +145,10 @@ export interface Artifact {
   /** "whole" when every passage was read, "summaries" when summaries plus searched passages were. */
   mode: "whole" | "summaries";
   created_at: number;
+  /** True when the viewer made it. */
+  mine: boolean;
+  /** True when everyone with access sees it; false when only its author does. */
+  shared: boolean;
 }
 
 export interface TextWindow {

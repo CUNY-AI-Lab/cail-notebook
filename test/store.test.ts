@@ -1,7 +1,9 @@
 import { env } from "cloudflare:workers";
+import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { quantise } from "../worker/src/store/search";
 import { MIGRATIONS } from "../worker/src/store/schema";
+import { applyMigrations, type NotebookStore } from "../worker/src/store/NotebookStore";
 import frozenV1 from "./fixtures/schema-v1.json";
 
 const LIMITS = { sources: 50, passages: 8000, sourceChars: 1_500_000 };
@@ -42,6 +44,79 @@ describe("NotebookStore schema", () => {
     await s.init("test-subject", "bge-m3");
     expect(await s.schemaVersion()).toBe(MIGRATIONS.length);
     expect(MIGRATIONS[0]).toEqual(frozenV1);
+  });
+});
+
+/** The schema as SQLite records it, comparable between two databases. */
+function schemaOf(sql: SqlStorage): string[] {
+  return sql
+    .exec("SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' ORDER BY type, name")
+    .toArray()
+    .map((row) => `${row.type} ${row.name}: ${String(row.sql ?? "").replace(/\s+/gu, " ")}`);
+}
+
+/** Empties a store's database, then builds it up to `version` only. */
+function rebuildAt(state: DurableObjectState, version: number): void {
+  const sql = state.storage.sql;
+  for (const row of sql.exec("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' AND name NOT LIKE 'passages_fts_%'").toArray()) {
+    sql.exec(`DROP TABLE IF EXISTS "${String(row.name)}"`);
+  }
+  applyMigrations(state.storage, version);
+}
+
+describe("NotebookStore upgrades", () => {
+  it("a database migrated from v1 has the same schema as a fresh one", async () => {
+    const fresh = store();
+    await fresh.init("test-subject", "bge-m3");
+    const freshSchema = await runInDurableObject(fresh, (_: NotebookStore, state) => schemaOf(state.storage.sql));
+    const old = store();
+    const migrated = await runInDurableObject(old, (_: NotebookStore, state) => {
+      rebuildAt(state, 1);
+      applyMigrations(state.storage);
+      return schemaOf(state.storage.sql);
+    });
+    expect(migrated).toEqual(freshSchema);
+    expect(freshSchema.some((line) => line.includes("shared INTEGER NOT NULL DEFAULT 0"))).toBe(true);
+  });
+
+  it("v3 to v4: the owner's notes and study aids stay visible to everyone, members' become their own", async () => {
+    const s = store();
+    const result = await runInDurableObject(s, (_: NotebookStore, state) => {
+      rebuildAt(state, 3);
+      const sql = state.storage.sql;
+      sql.exec("INSERT INTO notes (id, title, body, updated_at, author) VALUES ('n-owner', 'o', 'Owner note', 1, NULL), ('n-bob', 'b', 'Bob note', 2, 'bob-hash')");
+      sql.exec("INSERT INTO artifacts (id, kind, title, body, model, created_at, author) VALUES ('a-owner', 'summary', 'S', '{}', NULL, 1, NULL), ('a-bob', 'faq', 'F', '{}', NULL, 2, 'bob-hash')");
+      const before = { notes: sql.exec("SELECT COUNT(*) AS c FROM notes").one().c, artifacts: sql.exec("SELECT COUNT(*) AS c FROM artifacts").one().c };
+      applyMigrations(state.storage);
+      return {
+        before,
+        version: Number(sql.exec("SELECT value FROM meta WHERE key = 'schema_version'").one().value),
+        notes: sql.exec("SELECT id, author, shared, body FROM notes ORDER BY id").toArray(),
+        artifacts: sql.exec("SELECT id, author, shared FROM artifacts ORDER BY id").toArray(),
+      };
+    });
+    expect(result.version).toBe(MIGRATIONS.length);
+    // Nothing moved or deleted.
+    expect(result.before).toEqual({ notes: 2, artifacts: 2 });
+    expect(result.notes).toEqual([
+      { id: "n-bob", author: "bob-hash", shared: 0, body: "Bob note" },
+      { id: "n-owner", author: null, shared: 1, body: "Owner note" },
+    ]);
+    expect(result.artifacts).toEqual([
+      { id: "a-bob", author: "bob-hash", shared: 0 },
+      { id: "a-owner", author: null, shared: 1 },
+    ]);
+    // Through the store: the owner sees only her own; Bob sees both, his own marked mine.
+    const owner = { author: "owner-hash", owner: true };
+    const bob = { author: "bob-hash", owner: false };
+    const carol = { author: "carol-hash", owner: false };
+    expect((await s.listNotes(owner)).map((n) => [n.id, n.mine, n.shared])).toEqual([["n-owner", true, true]]);
+    expect((await s.listNotes(bob)).map((n) => [n.id, n.mine, n.shared])).toEqual([["n-bob", true, false], ["n-owner", false, true]]);
+    expect((await s.listNotes(carol)).map((n) => n.id)).toEqual(["n-owner"]);
+    // (Artifact bodies are `unknown`, which the RPC types cannot carry; read the IDs only.)
+    const ids = async (viewer: typeof owner) => ((await s.listArtifacts(viewer)) as unknown as Array<{ id: string }>).map((a) => a.id);
+    expect(await ids(owner)).toEqual(["a-owner"]);
+    expect(await ids(bob)).toEqual(["a-bob", "a-owner"]);
   });
 });
 
@@ -180,7 +255,7 @@ describe("NotebookStore deletion", () => {
     const s = store();
     await s.init("test-subject", "bge-m3");
     await s.addSource({ kind: "text", title: "A", origin: null, language: "en", text: FARMING, pages: [] }, LIMITS);
-    await s.saveNote({ title: "n", body: "b" });
+    await s.saveNote({ title: "n", body: "b" }, { author: "owner-hash", owner: true });
     await s.destroy();
     const counts = await s.rowCounts();
     expect(Object.values(counts).every((c) => c === 0)).toBe(true);

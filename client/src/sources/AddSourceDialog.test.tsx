@@ -9,7 +9,7 @@ const json = (data: unknown, status = 200) => new Response(JSON.stringify(data),
 const job = (cursor: number, state: JobState["state"]): JobState => ({ id: "job-1", source_id: "src-9", state, cursor, total: 40 });
 const source = (status: SourceSummary["status"], j: JobState | null, over: Partial<SourceSummary> = {}): SourceSummary => ({
   id: "src-9", n: 3, kind: "transcript", title: "Interview", origin: null, language: null, page_count: 2, char_count: 100, token_estimate: 25, status,
-  status_detail: null, included: true, has_original: false, original_type: null, summary: null, topics: [], job: j, created_at: now, ...over,
+  status_detail: null, included: true, has_original: false, original_type: null, summary: null, topics: [], job: j, created_at: now, mine: true, ...over,
 });
 
 afterEach(() => vi.unstubAllGlobals());
@@ -153,7 +153,8 @@ describe("adding a source", () => {
     expect(tick.checked).toBe(true);
     await userEvent.type(screen.getByLabelText("Your question"), "And now?{Enter}");
     await waitFor(() => expect(asked()).toHaveLength(2));
-    expect(asked()[1]).toEqual({ content: "And now?" });
+    // Ticks are always sent now (each person ticks their own); after Undo both are in again.
+    expect(asked()[1]).toEqual({ content: "And now?", sourceIds: ["src-9", "src-8"] });
     expect(calls.some((c) => c.key.startsWith("DELETE"))).toBe(false);
   });
 

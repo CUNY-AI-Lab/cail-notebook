@@ -8,14 +8,14 @@ const now = Date.now();
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json" } });
 const source: SourceSummary = {
   id: "src-1", n: 1, kind: "text", title: "Smith 2019", origin: null, language: null, page_count: 0, char_count: 100, token_estimate: 25, status: "ready",
-  status_detail: null, included: true, has_original: false, original_type: null, summary: null, topics: [], job: null, created_at: now,
+  status_detail: null, included: true, has_original: false, original_type: null, summary: null, topics: [], job: null, created_at: now, mine: true,
 };
 const artifact: Artifact = {
-  id: "art-1", kind: "summary", title: "Floods in the valley", model: "m-1", mode: "whole", created_at: now,
+  id: "art-1", kind: "summary", title: "Floods in the valley", model: "m-1", mode: "whole", created_at: now, mine: true, shared: true,
   citations: [{ marker: 1, id: "S1.4", source_id: "src-1", source_n: 1, source_title: "Smith 2019", seq: 4, page: "7" }] as Artifact["citations"],
   body: { title: "Floods in the valley", overview: "The river flooded.", sections: [{ heading: "Causes", points: [{ text: "Rain upstream.", citations: [1] }] }] },
 };
-const note: Note = { id: "note-1", title: "Reading list", body: "Read Smith first.", created_at: now, updated_at: now } as Note;
+const note: Note = { id: "note-1", title: "Reading list", body: "Read Smith first.", created_at: now, updated_at: now, mine: true, shared: true } as Note;
 
 afterEach(() => vi.unstubAllGlobals());
 

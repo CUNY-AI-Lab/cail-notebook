@@ -16,7 +16,7 @@ export interface TurnHandlers {
 export async function runTurn(
   notebookId: string,
   threadId: string,
-  body: { content: string; model?: string },
+  body: { content: string; model?: string; sourceIds?: string[] },
   handlers: TurnHandlers,
   signal: AbortSignal,
   start: typeof endpoints.ask = endpoints.ask,
