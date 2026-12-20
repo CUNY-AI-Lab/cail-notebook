@@ -106,6 +106,18 @@ export function printedTitle(title: string, head: string): boolean {
 }
 
 /**
+ * The first heading the page marked ("# …") near the start of the document, as a title: what a
+ * how-to guide or report prints as its title when it has no usable metadata. Null when there is none
+ * in the first 2,000 characters or it does not look like a title.
+ */
+export function firstHeading(head: string): string | null {
+  const line = /^#{1,3}\s+(.+)$/mu.exec(head.slice(0, 2_000))?.[1];
+  const title = (line ?? "").replace(/\s+/gu, " ").trim();
+  if (title.length < 6 || title.length > 300 || !/\p{L}{2}/u.test(title) || /^(?:\d+(?:\.\d+)*\.?\s+)?(?:abstract|contents|table of contents|introduction|preface|foreword|acknowledg\w*|references|bibliography|notes|chapter\s+\w+)$/iu.test(title)) return null;
+  return title;
+}
+
+/**
  * The authors a model read from the document, kept only when each surname is printed in the
  * byline region: the first page, or the first two when the first is nearly empty (a cover). A
  * name in a screenshot or worked example further on ("Derek Jeter" in a form on page 2) is dropped.

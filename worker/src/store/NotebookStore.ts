@@ -370,15 +370,16 @@ export class NotebookStore extends DurableObject {
 
   /**
    * Records what identified a source. Its title changes only when the person has not set it and the
-   * new title comes from a better step (crossref.ts TITLE_FROM); a DOI is kept once found; authors
+   * new title comes from a better step (crossref.ts TITLE_FROM), or from the same step when `stale`
+   * (the current automatic title is not printed in the document); a DOI is kept once found; authors
    * and year fill only what is empty.
    */
-  async identify(id: string, found: { title?: string | null; from: number; authors?: string[]; year?: string | null; doi?: string | null }, viewer?: ThreadViewer): Promise<SourceSummary> {
+  async identify(id: string, found: { title?: string | null; from: number; stale?: boolean; authors?: string[]; year?: string | null; doi?: string | null }, viewer?: ThreadViewer): Promise<SourceSummary> {
     const row = this.sql.exec("SELECT title_auto, doi FROM sources WHERE id = ?", id).toArray()[0];
     if (!row) throw new StoreError("source_not_found");
     const current = Number(row.title_auto ?? 0);
     this.ctx.storage.transactionSync(() => {
-      if (found.title && current > 0 && found.from > current) this.sql.exec("UPDATE sources SET title = ?, title_auto = ? WHERE id = ?", found.title, found.from, id);
+      if (found.title && current > 0 && (found.from > current || (found.stale === true && found.from === current))) this.sql.exec("UPDATE sources SET title = ?, title_auto = ? WHERE id = ?", found.title, found.from, id);
       if (found.doi && row.doi === null) this.sql.exec("UPDATE sources SET doi = ? WHERE id = ?", found.doi, id);
       if (found.authors?.length) this.sql.exec("UPDATE sources SET authors = ? WHERE id = ? AND authors = '[]'", JSON.stringify(found.authors), id);
       if (found.year) this.sql.exec("UPDATE sources SET year = ? WHERE id = ? AND year IS NULL", found.year, id);

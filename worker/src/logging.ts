@@ -21,7 +21,7 @@ const catalog = defineEventCatalog({
   "notebook.find": { source: "tenant", severity: "info", required: ["request_id", "error_type"], optional: ["duration_ms"] },
   // One per transcribed part of a recording: "s<seconds of audio>_g<segments>". Never the words.
   "notebook.transcribe": { source: "tenant", severity: "info", required: ["request_id", "error_type"], optional: ["duration_ms"] },
-  // One per source identification: "crossref", "metadata" or "none". Never the title or DOI.
+  // One per source identification: "crossref", "cover", "front", "metadata", "heading", "issue" or "none". Never the title or DOI.
   // No model on CHAT_MODELS_VERIFIED is active, so the Gateway's top pick answered: "no_verified_model".
   "notebook.model.unverified_default": { source: "tenant", severity: "warn", required: ["error_type"], optional: [] },
   "notebook.source.identify": { source: "tenant", severity: "info", required: ["request_id", "error_type"], optional: ["duration_ms"] },

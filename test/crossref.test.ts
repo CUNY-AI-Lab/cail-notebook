@@ -2,7 +2,11 @@
 // to the fields read), and the title chain that never replaces a title the person set.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanDoi, doiFromName, doiInText, lookupDoi, plainTitle, readWork } from "../worker/src/crossref";
-import { api, call, createNotebook, json, makeEnv } from "./helpers";
+import { runInDurableObject } from "cloudflare:test";
+import { notebookStub } from "../worker/src/store/address";
+import type { NotebookStore } from "../worker/src/store/NotebookStore";
+import { TITLE_FROM } from "../worker/src/crossref";
+import { ALICE, api, call, createNotebook, json, makeEnv } from "./helpers";
 import ngo from "./fixtures/crossref/ngo2012.json";
 import nyongo from "./fixtures/crossref/nyongo2008.json";
 
@@ -121,6 +125,22 @@ describe("identifying a source", () => {
     // Nor is a Title field the pages never print: a template's leftover (issue #1).
     const guide = await add(env, id, "how-a-pi-creates-a-partial-received-receipt-final", "How a PI Creates a Partial Receipt\n1. Log in to Workday using your ID and Password.");
     expect((await identify(env, id, guide.id, "Absence Management")).title).toBe("how-a-pi-creates-a-partial-received-receipt-final");
+    // With its heading marked, the guide takes the heading as its title instead.
+    const marked = await add(env, id, "how-a-pi-does-a-one-time-stipend-payment-final", "1\n# How a PI Creates a One-Time Stipend Payment\n1. Log in to Workday using your ID and Password.");
+    expect((await identify(env, id, marked.id, "Absence Management")).title).toBe("How a PI Creates a One-Time Stipend Payment");
+  });
+
+  it("a metadata title the pages do not print, stored before this check, is replaced by the heading", async () => {
+    crossref();
+    const env = await makeEnv();
+    const id = await createNotebook(env);
+    const guide = await add(env, id, "guide-final", "1\n# How a PI Creates a Partial Receipt\n1. Log in to Workday.");
+    await runInDurableObject(notebookStub(env, ALICE, id), (store: NotebookStore) => store.identify(guide.id, { title: "Absence Management", from: TITLE_FROM.metadata }));
+    expect((await identify(env, id, guide.id, "Absence Management")).title).toBe("How a PI Creates a Partial Receipt");
+    // A printed metadata title is not stale: the heading does not replace it.
+    const paper = await add(env, id, "paper-final", "Text Mining Imagined\n# Introduction to the corpus\nBody.");
+    expect((await identify(env, id, paper.id, "Text Mining Imagined")).title).toBe("Text Mining Imagined");
+    expect((await identify(env, id, paper.id, null)).title).toBe("Text Mining Imagined");
   });
 
   it("never replaces a title the person set, at upload or later", async () => {

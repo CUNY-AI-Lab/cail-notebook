@@ -1,6 +1,6 @@
 // The rule-based readers of bibliographic details (BUILD-PLAN-5 phase 2), on invented strings only.
 import { describe, expect, it } from "vitest";
-import { bestYear, bylineAuthors, fileNameDetails, frontMatter, issueYear, jstorCover, metadataAuthors, printedTitle, stripChapterNumber } from "../worker/src/bibliography";
+import { bestYear, bylineAuthors, fileNameDetails, firstHeading, frontMatter, issueYear, jstorCover, metadataAuthors, printedTitle, stripChapterNumber } from "../worker/src/bibliography";
 
 describe("printedTitle and bylineAuthors", () => {
   it("a title counts only when its words are printed; one may be missing from a long title", () => {
@@ -8,6 +8,15 @@ describe("printedTitle and bylineAuthors", () => {
     expect(printedTitle("Absence Management", "How a PI Creates a Partial Receipt\n1. Log in to the absence form")).toBe(false);
     expect(printedTitle("Punk in the Shadow of the Long War", "Punk in the Shadow of the Long Wa-\nr")).toBe(true);
     expect(printedTitle("PI", "PI")).toBe(false);
+  });
+
+  it("reads the first marked heading near the start as a title", () => {
+    expect(firstHeading("1\n# How a PI Creates a Partial Receipt\n1. Log in")).toBe("How a PI Creates a Partial Receipt");
+    expect(firstHeading("## Abstract\nText")).toBeNull();
+    expect(firstHeading("# 1. Introduction\nText")).toBeNull();
+    expect(firstHeading("# Chapter 3\nText")).toBeNull();
+    expect(firstHeading("No headings here.")).toBeNull();
+    expect(firstHeading(`${"x ".repeat(1_100)}\n# Too Far Down`)).toBeNull();
   });
 
   it("keeps authors whose surname the byline prints", () => {

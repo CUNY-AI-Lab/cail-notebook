@@ -24,7 +24,7 @@ import { ADMIN_LIMITS, limits as limitsOf, limitsFor, type Limits, DAY_MS, whole
 import { logChatTurn, logger } from "../logging";
 import { validPages, type PageRange } from "../passages";
 import { sectionSummaryMessages, sourceSummaryMessages } from "../prompts/chat";
-import { bestYear, bylineAuthors, fileNameDetails, frontMatter, issueYear, jstorCover, metadataAuthors, printedTitle, stripChapterNumber } from "../bibliography";
+import { bestYear, bylineAuthors, fileNameDetails, firstHeading, frontMatter, issueYear, jstorCover, metadataAuthors, printedTitle, stripChapterNumber } from "../bibliography";
 import { cleanDoi, doiFromName, doiInText, lookupDoi, MAX_AUTHORS, TITLE_FROM } from "../crossref";
 import { deleteNotebook } from "../retention";
 import { notebookStub, originalKey, subjectHash } from "../store/address";
@@ -674,10 +674,14 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
       const metaAuthors = typeof body.metadata_author === "string" ? metadataAuthors(body.metadata_author, known.front) : null;
       const authors = work?.authors.length ? work.authors : cover?.authors.length ? cover.authors : metaAuthors?.length ? metaAuthors : (book?.authors ?? []);
       const year = bestYear({ crossrefPrint: work?.yearPrint, issue: issueYear(known.head), jstor: cover?.year, copyright: book?.year, crossrefOther: work?.yearOther });
-      const title = work ? work.title : metaTitle ? stripChapterNumber(metaTitle) : null;
-      found = work ? "crossref" : cover ? "cover" : book?.year || book?.authors.length ? "front" : metaTitle || metaAuthors ? "metadata" : year ? "issue" : "none";
+      // Without a printed metadata title, the first heading the page marked (a how-to guide's title).
+      const heading = !work && !metaTitle ? firstHeading(known.head) : null;
+      const title = work ? work.title : metaTitle ? stripChapterNumber(metaTitle) : heading;
+      // A title taken earlier from metadata the pages do not print may be replaced at the same rank.
+      const stale = known.title_auto === TITLE_FROM.metadata && !printedTitle(known.title, known.head);
+      found = work ? "crossref" : cover ? "cover" : book?.year || book?.authors.length ? "front" : metaTitle || metaAuthors ? "metadata" : heading ? "heading" : year ? "issue" : "none";
       if (title || authors.length || year || work)
-        await viaStore(stub.identify(sourceId(c), { title, from: work ? TITLE_FROM.crossref : TITLE_FROM.metadata, authors, year, doi: work?.doi ?? null }));
+        await viaStore(stub.identify(sourceId(c), { title, from: work ? TITLE_FROM.crossref : TITLE_FROM.metadata, stale, authors, year, doi: work?.doi ?? null }));
     }
     logger(c.env).emit("notebook.source.identify", { request_id: c.get("requestId"), duration_ms: Date.now() - started, error_type: found });
     return json({ source: await viaStore(stub.getSource(sourceId(c), access.viewer)) });
