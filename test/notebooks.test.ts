@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { ALICE, BOB, addSource, api, call, createNotebook, json, makeEnv } from "./helpers";
 import { sweep } from "../worker/src/retention";
 import { DAY_MS } from "../worker/src/limits";
+import { uuidv7 } from "../worker/src/ids";
 import { notebookStub } from "../worker/src/store/address";
 import { setCounts, usedBytes } from "../worker/src/index-db";
 
@@ -56,6 +57,21 @@ describe("notebooks", () => {
     expect(over.status).toBe(409);
     expect((await json(over)).error).toMatchObject({ code: "limit_reached", message: "A notebook can hold 2 sources. Remove one to add another." });
     expect((await json(await call(api(`/notebooks/${others}`), { as: BOB, env }))).limits).toEqual({ sources: 2 });
+  });
+
+  it("answers with up to 100 sources ticked, the most an admin's notebook holds", async () => {
+    const env = await makeEnv({ ADMIN_SUBJECTS: ALICE });
+    const id = await createNotebook(env);
+    const source = await addSource(env, id, ESSAY, { title: "Federalist 10" });
+    const thread = (await json(await call(api(`/notebooks/${id}/threads`), { method: "POST", body: {}, env }))).thread;
+    const ask = (sourceIds: string[]) => call(api(`/notebooks/${id}/threads/${thread.id}/messages`), { method: "POST", body: { content: "What is a faction?", sourceIds }, env });
+    const others = (n: number) => Array.from({ length: n }, () => uuidv7());
+    const ticked = await ask([source.id, ...others(92)]);
+    expect(ticked.status).toBe(200);
+    await ticked.text();
+    const over = await ask([source.id, ...others(100)]);
+    expect(over.status).toBe(400);
+    expect((await json(over)).error.message).toBe("The list of sources could not be read.");
   });
 
   it("adds a text source, indexes it, and serves its text window", async () => {

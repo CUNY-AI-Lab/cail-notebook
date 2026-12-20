@@ -20,7 +20,7 @@ import type { Caller } from "../identity";
 import { isId } from "../ids";
 import { accessibleNotebook, addShares, contacts, copiedFrom, createNotebook, setCopiedFrom, usedBytes, originalBytes, evidenceBytes, deleteNotebookRow, hasShares, leaveNotebook, listNotebooks, listSharedNotebooks, notebooksWithEvidence, listSharedWith, rememberContacts, releaseUpload, forgetShareAuthor, recordShareAuthor, removeShare, sharePurgePlan, renameNotebook, setNotebookSettings, sharedWithClasses, type NotebookSettings, INVITE_TOKEN, newInviteToken, personShare, putInvitation, redeemInvitation, setDelivery, tokenHash, reserveUpload, setCounts, setOwnerIdentity, sharersWithMe, touchNotebook } from "../index-db";
 import { handlesFor, INVITE_DAYS, sendInvitation, SHARE_LIMITS, sharingAvailable, sharingProfile, splitEmails, taughtClasses, type SharingProfile } from "../sharing";
-import { limits as limitsOf, limitsFor, type Limits, DAY_MS, wholeContextLimit } from "../limits";
+import { ADMIN_LIMITS, limits as limitsOf, limitsFor, type Limits, DAY_MS, wholeContextLimit } from "../limits";
 import { logChatTurn, logger } from "../logging";
 import { validPages, type PageRange } from "../passages";
 import { sectionSummaryMessages, sourceSummaryMessages } from "../prompts/chat";
@@ -216,9 +216,10 @@ function sourceId(c: Ctx, name = "sid"): string {
   return id;
 }
 
+/** Ticked source IDs: at most as many as the largest notebook holds (an admin's); the store ignores IDs not in this notebook. */
 function optionalSourceIds(value: unknown): string[] | undefined {
   if (value === undefined || value === null) return undefined;
-  if (!Array.isArray(value) || value.length > 50 || !value.every((v) => typeof v === "string" && isId(v))) throw new AppError("invalid_request", "The list of sources could not be read.", 400);
+  if (!Array.isArray(value) || value.length > ADMIN_LIMITS.sources || !value.every((v) => typeof v === "string" && isId(v))) throw new AppError("invalid_request", "The list of sources could not be read.", 400);
   return value as string[];
 }
 
