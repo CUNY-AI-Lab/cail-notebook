@@ -1,6 +1,20 @@
 // The rule-based readers of bibliographic details (BUILD-PLAN-5 phase 2), on invented strings only.
 import { describe, expect, it } from "vitest";
-import { bestYear, fileNameDetails, frontMatter, issueYear, jstorCover, metadataAuthors, stripChapterNumber } from "../worker/src/bibliography";
+import { bestYear, bylineAuthors, fileNameDetails, frontMatter, issueYear, jstorCover, metadataAuthors, printedTitle, stripChapterNumber } from "../worker/src/bibliography";
+
+describe("printedTitle and bylineAuthors", () => {
+  it("a title counts only when its words are printed; one may be missing from a long title", () => {
+    expect(printedTitle("How a PI Creates a Partial Receipt", "How a PI Creates a Partial Receipt\n1. Log in")).toBe(true);
+    expect(printedTitle("Absence Management", "How a PI Creates a Partial Receipt\n1. Log in to the absence form")).toBe(false);
+    expect(printedTitle("Punk in the Shadow of the Long War", "Punk in the Shadow of the Long Wa-\nr")).toBe(true);
+    expect(printedTitle("PI", "PI")).toBe(false);
+  });
+
+  it("keeps authors whose surname the byline prints", () => {
+    expect(bylineAuthors(["Ana Byline", "Derek Jeter"], "Title\nAna Byline\n1. Log in")).toEqual(["Ana Byline"]);
+    expect(bylineAuthors(["Fiona I.B. Ngô"], "Punk in the Shadow of War\nFIONA NGO")).toEqual(["Fiona I.B. Ngô"]);
+  });
+});
 
 describe("issueYear", () => {
   it.each([

@@ -71,6 +71,28 @@ describe("DOIs and Crossref records", () => {
 });
 
 describe("identifying a source", () => {
+  it("keeps only what the document prints: a byline author on page 1, not a sample name on page 2; not a stale metadata title echoed back", async () => {
+    crossref();
+    const env = await makeEnv({}, {
+      chat: (body) => {
+        const text = String(body.messages[1]?.content ?? "");
+        // The model gives a stale metadata title and names the sample employee in a screenshot.
+        const title = text ? "Absence Management" : null;
+        return { content: JSON.stringify({ summary: "A how-to guide.", topics: ["a", "b", "c", "d", "e"], questions: [], authors: ["Derek Jeter", "Ana Byline"], year: null, title, doi: null }) };
+      },
+    });
+    const id = await createNotebook(env);
+    const page1 = "How To Set Up A Payment Election\nAna Byline, RF CUNY\n1. Log in to Workday using your ID and Password. 2. In the search bar, type in Add Payment Election, then click on the title, as shown in Figure 1 below. ";
+    const page2 = "Figure 3\nPayment Election home screen\nDerek Jeter\nExpense Payments";
+    const text = page1 + page2;
+    const source = (await json(await call(api(`/notebooks/${id}/sources`), { method: "POST", env, body: { kind: "pdf", title: "payment-election-final", title_auto: true, text, pages: [[0, page1.length, "1"], [page1.length, text.length, "2"]] } }))).source;
+    let job = source.job;
+    for (let i = 0; i < 20 && job.state !== "done"; i++) job = (await json(await call(api(`/notebooks/${id}/jobs/${job.id}/step`), { method: "POST", env }))).job;
+    const done = (await json(await call(api(`/notebooks/${id}/sources/${source.id}`), { env }))).source;
+    expect(done.authors).toEqual(["Ana Byline"]);
+    expect(done.title).toBe("payment-election-final");
+  });
+
   const add = async (env: Awaited<ReturnType<typeof makeEnv>>, id: string, title: string, text: string, titleAuto = true) =>
     (await json(await call(api(`/notebooks/${id}/sources`), { method: "POST", env, body: { kind: "pdf", title, text, pages: [[0, text.length, "1"]], ...(titleAuto ? { title_auto: true } : {}) } }))).source;
   const identify = async (env: Awaited<ReturnType<typeof makeEnv>>, id: string, sid: string, metadataTitle: string | null = null) =>
@@ -90,12 +112,15 @@ describe("identifying a source", () => {
     const id = await createNotebook(env);
     const printed = await add(env, id, "radical-history", "Radical History Review doi 10.1215/01636545-2007-024 Do You Want Queer Theory");
     expect((await identify(env, id, printed.id)).title).toBe("Do You Want Queer Theory (or Do You Want the Truth)? Intersections of Punk and Queer in the 1970s");
-    const unknown = await add(env, id, "10.9999@nothing-here", "An article whose DOI Crossref does not know.");
+    const unknown = await add(env, id, "10.9999@nothing-here", "The Real Title From Metadata\nAn article whose DOI Crossref does not know.");
     expect(await identify(env, id, unknown.id)).toMatchObject({ title: "10.9999@nothing-here", doi: null });
     expect((await identify(env, id, unknown.id, "The Real Title From Metadata")).title).toBe("The Real Title From Metadata");
     // A metadata title that is itself a file name is not used.
     const other = await add(env, id, "scan-0001", "Text with no identifier.");
     expect((await identify(env, id, other.id, "scan-0001.pdf")).title).toBe("scan-0001");
+    // Nor is a Title field the pages never print: a template's leftover (issue #1).
+    const guide = await add(env, id, "how-a-pi-creates-a-partial-received-receipt-final", "How a PI Creates a Partial Receipt\n1. Log in to Workday using your ID and Password.");
+    expect((await identify(env, id, guide.id, "Absence Management")).title).toBe("how-a-pi-creates-a-partial-received-receipt-final");
   });
 
   it("never replaces a title the person set, at upload or later", async () => {
@@ -166,7 +191,7 @@ describe("identifying a source", () => {
       for (let i = 0; i < 20 && job.state !== "done"; i++) job = (await json(await call(api(`/notebooks/${id}/jobs/${job.id}/step`), { method: "POST", env }))).job;
       return (await json(await call(api(`/notebooks/${id}/sources/${source.id}`), { env }))).source;
     };
-    expect((await run("scan_0042", "An article with no identifier in it at all.")).title).toBe("Stated Title of the Article");
+    expect((await run("scan_0042", "Stated Title of the Article\nAn article with no identifier in it at all.")).title).toBe("Stated Title of the Article");
     expect(await run("ngo-punk", "Fiona Ngô writes about punk.")).toMatchObject({ title: "Punk in the Shadow of War", doi: "10.1080/0740770x.2012.720826", year: "2012" });
   });
 });

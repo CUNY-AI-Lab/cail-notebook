@@ -93,6 +93,29 @@ export function metadataAuthors(value: string | null | undefined, head: string):
 }
 
 /**
+ * True when a title is printed in the document's first pages: every word of three or more letters
+ * or digits is there (one may be missing from a title of five or more, for a word broken across a
+ * line). Keeps out a PDF Title left over from a template ("Absence Management" on a receipt guide).
+ */
+export function printedTitle(title: string, head: string): boolean {
+  const words = new Set(fold(head).split(" "));
+  const wanted = fold(title).split(" ").filter((w) => w.length >= 3);
+  if (!wanted.length) return false;
+  const missing = wanted.filter((w) => !words.has(w)).length;
+  return missing === 0 || (wanted.length >= 5 && missing === 1);
+}
+
+/**
+ * The authors a model read from the document, kept only when each surname is printed in the
+ * byline region: the first page, or the first two when the first is nearly empty (a cover). A
+ * name in a screenshot or worked example further on ("Derek Jeter" in a form on page 2) is dropped.
+ */
+export function bylineAuthors(authors: string[], byline: string): string[] {
+  const page = ` ${fold(byline)} `;
+  return authors.filter((n) => page.includes(` ${fold(surname(n))} `));
+}
+
+/**
  * Surnames and year from a file name in Zotero's default form, "Author - YYYY - Title",
  * "A and B - YYYY - Title" or "A et al. - YYYY - Title". Used last, to fill only what is still empty.
  */

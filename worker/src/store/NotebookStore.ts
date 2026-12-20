@@ -342,9 +342,10 @@ export class NotebookStore extends DurableObject {
   /**
    * What identifying a source starts from: where its title came from, its DOI, the file name its title
    * was made from, its first two pages' text (`head`, at most 8,000 characters) and, for a source of 40
-   * pages or more, its first 12 pages (`front`, at most 24,000: a book's title and copyright pages).
+   * pages or more, its first 12 pages (`front`, at most 24,000: a book's title and copyright pages), and
+   * where a byline would be (`byline`: the first page, or `head` when the first page has under 200 characters).
    */
-  async identity(id: string): Promise<{ title: string; title_auto: number; doi: string | null; head: string; front: string; file_name: string | null; authors: string[]; year: string | null }> {
+  async identity(id: string): Promise<{ title: string; title_auto: number; doi: string | null; head: string; front: string; byline: string; file_name: string | null; authors: string[]; year: string | null }> {
     const row = this.sql.exec("SELECT title, title_auto, doi, pages, file_name, authors, year FROM sources WHERE id = ?", id).toArray()[0];
     if (!row) throw new StoreError("source_not_found");
     const pages = JSON.parse(String(row.pages ?? "[]")) as PageRange[];
@@ -352,12 +353,15 @@ export class NotebookStore extends DurableObject {
     const end = Math.min(8_000, pages.length >= 2 ? (pages[1] as PageRange)[1] : 8_000);
     const head = text.slice(0, end);
     const front = pages.length >= 40 ? text.slice(0, Math.min(24_000, (pages[11] as PageRange)[1])) : head;
+    const firstEnd = pages.length ? Math.min(8_000, (pages[0] as PageRange)[1]) : head.length;
+    const byline = firstEnd >= 200 ? text.slice(0, firstEnd) : head;
     return {
       title: String(row.title),
       title_auto: Number(row.title_auto ?? 0),
       doi: row.doi === null ? null : String(row.doi),
       head,
       front,
+      byline,
       file_name: row.file_name === null || row.file_name === undefined ? null : String(row.file_name),
       authors: JSON.parse(String(row.authors ?? "[]")) as string[],
       year: row.year === null || row.year === undefined ? null : String(row.year),

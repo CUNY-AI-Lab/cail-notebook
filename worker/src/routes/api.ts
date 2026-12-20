@@ -24,7 +24,7 @@ import { ADMIN_LIMITS, limits as limitsOf, limitsFor, type Limits, DAY_MS, whole
 import { logChatTurn, logger } from "../logging";
 import { validPages, type PageRange } from "../passages";
 import { sectionSummaryMessages, sourceSummaryMessages } from "../prompts/chat";
-import { bestYear, fileNameDetails, frontMatter, issueYear, jstorCover, metadataAuthors, stripChapterNumber } from "../bibliography";
+import { bestYear, bylineAuthors, fileNameDetails, frontMatter, issueYear, jstorCover, metadataAuthors, printedTitle, stripChapterNumber } from "../bibliography";
 import { cleanDoi, doiFromName, doiInText, lookupDoi, MAX_AUTHORS, TITLE_FROM } from "../crossref";
 import { deleteNotebook } from "../retention";
 import { notebookStub, originalKey, subjectHash } from "../store/address";
@@ -668,7 +668,9 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
       const work = doi ? await lookupDoi(doi, { mailto: c.env.CROSSREF_MAILTO, signal: c.get("signal") }) : null;
       const cover = jstorCover(known.head);
       const book = frontMatter(known.front);
-      const metaTitle = typeof body.metadata_title === "string" ? statedTitle(body.metadata_title) : null;
+      // A Title field the first pages do not print is a template's leftover, not this document's.
+      const fieldTitle = typeof body.metadata_title === "string" ? statedTitle(body.metadata_title) : null;
+      const metaTitle = fieldTitle && printedTitle(fieldTitle, known.head) ? fieldTitle : null;
       const metaAuthors = typeof body.metadata_author === "string" ? metadataAuthors(body.metadata_author, known.front) : null;
       const authors = work?.authors.length ? work.authors : cover?.authors.length ? cover.authors : metaAuthors?.length ? metaAuthors : (book?.authors ?? []);
       const year = bestYear({ crossrefPrint: work?.yearPrint, issue: issueYear(known.head), jstor: cover?.year, copyright: book?.year, crossrefOther: work?.yearOther });
@@ -881,10 +883,14 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
         const status = error instanceof AppError ? error.status : (error as { status?: number })?.status;
         if (status === 401 || status === 403 || status === 429 || signal.aborted || (error as { code?: string })?.code === "quota_exceeded") throw error;
       }
+      // What the model read is kept only where the document prints it: authors in the byline, the
+      // title in its first pages (not echoed from a stale metadata title in the prompt).
+      const known = await viaStore(stub.identity(job.source_id));
+      details = { ...details, authors: bylineAuthors(details.authors, known.byline) };
+      if (stated.title && !printedTitle(stated.title, known.head)) stated = { ...stated, title: null };
       await viaStore(stub.finishJob(jobId, summary, topics, questions, details));
       // The title and DOI the document states: a DOI not yet looked up goes to Crossref; else the stated title.
       if (stated.title || stated.doi) {
-        const known = await viaStore(stub.identity(job.source_id));
         const work = stated.doi && !known.doi && known.title_auto > 0 ? await lookupDoi(stated.doi, { mailto: c.env.CROSSREF_MAILTO, signal }) : null;
         if (work) await viaStore(stub.identify(job.source_id, { title: work.title, from: TITLE_FROM.crossref, authors: work.authors, year: bestYear({ crossrefPrint: work.yearPrint, issue: issueYear(known.head), crossrefOther: work.yearOther }), doi: work.doi }));
         else if (stated.title) await viaStore(stub.identify(job.source_id, { title: stripChapterNumber(stated.title), from: TITLE_FROM.document }));

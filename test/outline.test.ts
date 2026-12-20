@@ -37,6 +37,8 @@ describe("planning sections", () => {
 /** A long text with three chapters (Markdown headings), about 30,000 tokens. */
 const chapter = (name: string, word: string) => `# ${name}\n\n${Array.from({ length: 90 }, (_, i) => `${word} paragraph ${i}: ${"The archive records the harbour and its workers in detail. ".repeat(5)}`).join("\n\n")}`;
 const LONG = [chapter("Arrival", "Arrival"), chapter("Strike", "Strike"), chapter("Aftermath", "Aftermath")].join("\n\n");
+/** The same with a byline on its first page, so the summary's authors are kept. */
+const BYLINED = LONG.replace("# Arrival\n\n", "# Arrival\n\nBy Ida B. Wells.\n\n");
 
 function outliningEnv(sectionReply: (body: any) => string = () => JSON.stringify({ title: "A chapter", summary: "What this chapter covers." })) {
   return makeEnv({}, {
@@ -53,7 +55,7 @@ describe("outlines", () => {
   it("a long source passes through outlining, one section per step; the summary reads the outline; details are stored", async () => {
     const env = await outliningEnv();
     const id = await createNotebook(env);
-    const res = await call(api(`/notebooks/${id}/sources`), { method: "POST", env, body: { kind: "text", title: "History", text: LONG } });
+    const res = await call(api(`/notebooks/${id}/sources`), { method: "POST", env, body: { kind: "text", title: "History", text: BYLINED } });
     const { source } = await json(res);
     const states: string[] = [];
     let job = source.job;
@@ -70,7 +72,7 @@ describe("outlines", () => {
     expect(String(summaryCall.messages[1].content)).toContain("Outline of the document, section by section:");
     expect(String(summaryCall.messages[1].content)).toContain("§2 A chapter: What this chapter covers.");
     // And the beginning of the document, where a byline and a copyright page are (BUILD-PLAN-5 phase 2).
-    expect(String(summaryCall.messages[1].content)).toContain(`Beginning of the document:\n\n${LONG.slice(0, 200)}`);
+    expect(String(summaryCall.messages[1].content)).toContain(`Beginning of the document:\n\n${BYLINED.slice(0, 200)}`);
     expect(String(summaryCall.messages[1].content).indexOf("Beginning of the document:")).toBeLessThan(String(summaryCall.messages[1].content).indexOf("Outline of the document"));
     // The reader gets the sections.
     const window = await json(await call(api(`/notebooks/${id}/sources/${source.id}/text?from=0&to=0`), { env }));
