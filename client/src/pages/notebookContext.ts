@@ -49,6 +49,8 @@ export interface NotebookState {
   shared: boolean;
   /** True when the viewer may add sources (the owner always; members unless the owner turned it off). */
   canAdd: boolean;
+  /** How many sources this notebook can hold (more when a Lab admin owns it). */
+  sourceLimit: number;
   /** The owner's choices: description, answer mode and instructions; everyone with access reads them. */
   settings: NotebookSettings;
   /** Opens "How this notebook answers". */

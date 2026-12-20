@@ -343,7 +343,7 @@ function UploadItem({ upload }: { upload: Upload }) {
 }
 
 export function SourcesPane({ collapse }: { collapse?: ReactNode }) {
-  const { sources, addSource, uploads, loaded, openViewer, ticks, canAdd, ticksDiffer, resetTicks, showPane } = useNotebook();
+  const { sources, addSource, uploads, loaded, openViewer, ticks, canAdd, sourceLimit, ticksDiffer, resetTicks, showPane } = useNotebook();
   // Once a big drop's summary shows, it stays until everything in it is saved and ready.
   const showingSummary = useRef(false);
   const dropSummary = progressSummary(sources, uploads, showingSummary.current);
@@ -373,7 +373,7 @@ export function SourcesPane({ collapse }: { collapse?: ReactNode }) {
         <h2 id="sources-heading">Sources</h2>
         <div className="pane-tools">
           {canAdd ? (
-            <button type="button" className="button primary small sources-add" onClick={() => addSource()} disabled={sources.length >= 50}>
+            <button type="button" className="button primary small sources-add" onClick={() => addSource()} disabled={sources.length >= sourceLimit}>
               Add source
             </button>
           ) : null}

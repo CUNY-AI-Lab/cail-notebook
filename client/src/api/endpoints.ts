@@ -52,7 +52,7 @@ export const endpoints = {
 
   listNotebooks: () => api.get<{ notebooks: NotebookSummary[]; shared: NotebookSummary[]; limits: Limits }>("/notebooks"),
   createNotebook: (title: string) => api.post<{ notebook: NotebookSummary }>("/notebooks", { title }),
-  getNotebook: (id: string) => api.get<{ notebook: NotebookSummary; sources: SourceSummary[]; threads: Thread[]; settings?: NotebookSettings }>(nb(id)),
+  getNotebook: (id: string) => api.get<{ notebook: NotebookSummary; sources: SourceSummary[]; threads: Thread[]; settings?: NotebookSettings; limits?: { sources: number } }>(nb(id)),
   renameNotebook: (id: string, title: string) => api.patch<{ notebook: NotebookSummary; settings: NotebookSettings }>(nb(id), { title }),
   startCopy: (id: string) => api.post<{ notebook: NotebookSummary; sources: Array<{ n: number; title: string }> }>(`${nb(id)}/copy`, {}),
   copyProgress: (id: string) => api.get<{ sources: Array<{ n: number; title: string }>; done: number[] }>(`${nb(id)}/copy`),

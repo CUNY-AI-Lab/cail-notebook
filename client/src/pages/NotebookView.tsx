@@ -100,6 +100,8 @@ export function NotebookView({ id }: { id: string }) {
   const [loaded, setLoaded] = useState(false);
   const [sources, setSources] = useState<SourceSummary[]>([]);
   const [settings, setSettingsState] = useState<NotebookSettings>(DEFAULT_SETTINGS);
+  // How many sources this notebook holds: 50, or 100 for a notebook a Lab admin owns.
+  const [sourceLimit, setSourceLimit] = useState(50);
   const setSettings = useCallback((next: Partial<NotebookSettings>) => setSettingsState({ ...DEFAULT_SETTINGS, ...next }), []);
   const [editing, setEditing] = useState<"description" | "answering" | null>(null);
   const [unticked, setUnticked] = useState<string[] | null>(() => storedUnticked(id));
@@ -169,6 +171,7 @@ export function NotebookView({ id }: { id: string }) {
         rememberNotebooks([r.notebook]);
         setSources(r.sources);
         if (r.settings) setSettings(r.settings);
+        if (r.limits?.sources) setSourceLimit(r.limits.sources);
         setThreads(r.threads);
         setLoaded(true);
         document.title = `${r.notebook.title} · CAIL Notebook`;
@@ -353,6 +356,7 @@ export function NotebookView({ id }: { id: string }) {
       role,
       shared: role === "member" || (notebook?.member_count ?? 0) > 0,
       canAdd,
+      sourceLimit,
       settings,
       openAnswering: () => setEditing("answering"),
       ticks,
@@ -368,7 +372,7 @@ export function NotebookView({ id }: { id: string }) {
         return next;
       }),
     }),
-    [id, loaded, sources, updateSource, jobErrors, activeJob, notes, touched, uploads, uploadFiles, uploadUrls, newer, removeWithUndo, sourceScope, notices, offer, role, notebook?.member_count, canAdd, settings, ticks, setTick, ticksDiffer, resetTicks],
+    [id, loaded, sources, updateSource, jobErrors, activeJob, notes, touched, uploads, uploadFiles, uploadUrls, newer, removeWithUndo, sourceScope, notices, offer, role, notebook?.member_count, canAdd, sourceLimit, settings, ticks, setTick, ticksDiffer, resetTicks],
   );
 
   const keep = async () => {

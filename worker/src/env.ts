@@ -26,6 +26,11 @@ export interface Env {
   TRANSCRIBE_MODELS?: string;
   MAX_NOTEBOOKS?: string;
   MAX_SOURCES?: string;
+  /**
+   * Lab admins' CAIL subjects, separated by commas or spaces (a secret). Notebooks they own hold
+   * ADMIN_LIMITS. The identity token carries no role, so the Notebook keeps this list itself.
+   */
+  ADMIN_SUBJECTS?: string;
   MAX_PASSAGES?: string;
   MAX_STORED_BYTES?: string;
   MAX_SOURCE_CHARS?: string;

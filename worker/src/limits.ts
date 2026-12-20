@@ -61,4 +61,24 @@ export function wholeContextLimit(l: Pick<Limits, "wholeContextTokens" | "wholeC
   return Math.max(l.wholeContextTokens, Math.min(l.wholeContextCap, Math.floor((contextLength as number) * 0.5)));
 }
 
+/**
+ * What a notebook owned by a Lab admin holds instead (REVIEW-3 B10): twice the sources and passages.
+ * 16,000 passages of 1,024-dimension vectors is about 16 MB in the store's memory.
+ */
+export const ADMIN_LIMITS = { sources: 100, passages: 16_000 } as const;
+
+const SUBJECT = /^cail-[0-9a-f]{32}$/u;
+
+/** True when this CAIL subject is on the ADMIN_SUBJECTS list. */
+export function isAdmin(env: Pick<Env, "ADMIN_SUBJECTS">, subject: string): boolean {
+  return (env.ADMIN_SUBJECTS ?? "").split(/[\s,]+/u).some((s) => SUBJECT.test(s) && s === subject);
+}
+
+/** The limits of a notebook owned by `ownerSubject`: an admin's hold ADMIN_LIMITS, never less than the rest. */
+export function limitsFor(env: Env, ownerSubject: string): Limits {
+  const l = limits(env);
+  if (!isAdmin(env, ownerSubject)) return l;
+  return { ...l, sources: Math.max(l.sources, ADMIN_LIMITS.sources), passages: Math.max(l.passages, ADMIN_LIMITS.passages) };
+}
+
 export const DAY_MS = 24 * 60 * 60 * 1000;

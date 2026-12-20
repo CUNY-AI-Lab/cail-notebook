@@ -43,6 +43,21 @@ describe("notebooks", () => {
     expect((await json(res)).error.code).toBe("limit_reached");
   });
 
+  it("lets a notebook a Lab admin owns hold more sources than anyone else's", async () => {
+    const env = await makeEnv({ MAX_SOURCES: "2", ADMIN_SUBJECTS: `cail-not-a-subject, ${ALICE}` });
+    const admins = await createNotebook(env, ALICE, "admin");
+    const others = await createNotebook(env, BOB, "other");
+    for (const n of [1, 2, 3]) await addSource(env, admins, `${ESSAY}\n\nPart ${n}.`, { title: `Part ${n}` });
+    expect((await json(await call(api(`/notebooks/${admins}`), { env }))).limits).toEqual({ sources: 100 });
+    expect((await json(await call(api("/notebooks"), { env }))).limits.sources).toBe(100);
+
+    for (const n of [1, 2]) await addSource(env, others, `${ESSAY}\n\nPart ${n}.`, { as: BOB, title: `Part ${n}` });
+    const over = await call(api(`/notebooks/${others}/sources`), { method: "POST", body: { kind: "text", title: "Part 3", text: ESSAY }, as: BOB, env });
+    expect(over.status).toBe(409);
+    expect((await json(over)).error).toMatchObject({ code: "limit_reached", message: "A notebook can hold 2 sources. Remove one to add another." });
+    expect((await json(await call(api(`/notebooks/${others}`), { as: BOB, env }))).limits).toEqual({ sources: 2 });
+  });
+
   it("adds a text source, indexes it, and serves its text window", async () => {
     const env = await makeEnv();
     const id = await createNotebook(env);

@@ -15,12 +15,12 @@ import { fetchSource } from "../fetch-url";
 import { boundedJson, catalog, chatModels, chatOnce, correlation, DEFAULT_VERIFIED_MODELS, firstAvailable, gatewayClient, modelControls, modelList, resolveChatModel } from "../gateway/client";
 import { jsonFormat, SECTION_SUMMARY_SCHEMA, SOURCE_SUMMARY_SCHEMA } from "../gateway/formats";
 import { EMBED_BATCH, embed } from "../gateway/embeddings";
-import { cleanTitle, json, readJson, viaStore, type JsonObject } from "../http";
+import { cleanTitle, json, readJson, storeError, viaStore, type JsonObject } from "../http";
 import type { Caller } from "../identity";
 import { isId } from "../ids";
 import { accessibleNotebook, addShares, contacts, copiedFrom, createNotebook, setCopiedFrom, usedBytes, originalBytes, evidenceBytes, deleteNotebookRow, hasShares, leaveNotebook, listNotebooks, listSharedNotebooks, notebooksWithEvidence, listSharedWith, rememberContacts, releaseUpload, forgetShareAuthor, recordShareAuthor, removeShare, sharePurgePlan, renameNotebook, setNotebookSettings, sharedWithClasses, type NotebookSettings, INVITE_TOKEN, newInviteToken, personShare, putInvitation, redeemInvitation, setDelivery, tokenHash, reserveUpload, setCounts, setOwnerIdentity, sharersWithMe, touchNotebook } from "../index-db";
 import { handlesFor, INVITE_DAYS, sendInvitation, SHARE_LIMITS, sharingAvailable, sharingProfile, splitEmails, taughtClasses, type SharingProfile } from "../sharing";
-import { limits as limitsOf, type Limits, DAY_MS, wholeContextLimit } from "../limits";
+import { limits as limitsOf, limitsFor, type Limits, DAY_MS, wholeContextLimit } from "../limits";
 import { logChatTurn, logger } from "../logging";
 import { validPages, type PageRange } from "../passages";
 import { sectionSummaryMessages, sourceSummaryMessages } from "../prompts/chat";
@@ -297,8 +297,8 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
   // ---- Notebooks ----
 
   api.get("/notebooks", async (c) => {
-    const l = limitsOf(c.env);
     const { subject } = c.get("caller");
+    const l = limitsFor(c.env, subject);
     const [notebooks, shared] = await Promise.all([listNotebooks(c.env.DB, subject), sharingProfile(c.env, subject).then((profile) => listSharedNotebooks(c.env.DB, subject, profile))]);
     return json({ notebooks, shared, limits: { notebooks: l.notebooks, sources: l.sources, retention_days: l.retentionDays, retention_warn_days: l.retentionWarnDays, stored_bytes: l.storedBytes } });
   });
@@ -321,9 +321,9 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
 
   api.get("/notebooks/:id", async (c) => {
     const access = await owned(c);
-    const { notebook, stub, viewer, settings } = access;
+    const { notebook, stub, viewer, settings, subject } = access;
     const [sources, threads] = await Promise.all([stub.listSources(viewer), stub.listThreads(viewer)]);
-    return json({ notebook, sources, threads, settings });
+    return json({ notebook, sources, threads, settings, limits: { sources: limitsFor(c.env, subject).sources } });
   });
 
   /** The owner sees how many private notes and study aids members have made (never what they say). */
@@ -621,9 +621,9 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
   });
 
   api.post("/notebooks/:id/sources", async (c) => {
-    const l = limitsOf(c.env);
     const access = await owned(c);
     const { subject, notebook, stub } = access;
+    const l = limitsFor(c.env, subject);
     mayAddSources(access);
     const body = await readJson(c.req.raw, l.jsonBytes);
     const source = await addSourceFrom(c, l, stub, body, access.viewer);
@@ -633,9 +633,9 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
   });
 
   api.post("/notebooks/:id/sources/from-url", async (c) => {
-    const l = limitsOf(c.env);
     const access = await owned(c);
     const { subject, notebook, stub } = access;
+    const l = limitsFor(c.env, subject);
     mayAddSources(access);
     const body = await readJson(c.req.raw, 16 * 1024);
     if (typeof body.url !== "string" || !body.url.trim() || body.url.length > MAX_URL_CHARS) throw new AppError("invalid_request", "Give a web address.", 400);
@@ -644,7 +644,7 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
       // The page reads PDFs itself (pdf.js), as for uploads.
       return new Response(fetched.body, { status: 200, headers: { "content-type": "application/pdf", "cache-control": "no-store", "x-content-type-options": "nosniff", "x-notebook-source-url": fetched.url } });
     }
-    const source = await viaStore(stub.addSource({ kind: "url", title: cleanTitle(fetched.title, 300, fetched.url), origin: fetched.url, language: fetched.language, text: fetched.text, pages: [] }, { sources: l.sources, passages: l.passages, sourceChars: l.sourceChars }, access.viewer));
+    const source = await withinSources(l, stub.addSource({ kind: "url", title: cleanTitle(fetched.title, 300, fetched.url), origin: fetched.url, language: fetched.language, text: fetched.text, pages: [] }, { sources: l.sources, passages: l.passages, sourceChars: l.sourceChars }, access.viewer));
     await refreshCounts(c, subject, notebook.id, stub);
     await touchNotebook(c.env.DB, subject, notebook.id, l.retentionDays);
     return json({ source }, 201);
@@ -1200,6 +1200,16 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
   return api;
 }
 
+/** A store call that adds a source; when the notebook is full, the error gives its own limit. */
+async function withinSources<T>(l: Limits, call: Promise<T>): Promise<T> {
+  try {
+    return await call;
+  } catch (error) {
+    if (error instanceof Error && error.message === "too_many_sources") throw new AppError("limit_reached", `A notebook can hold ${l.sources} sources. Remove one to add another.`, 409);
+    throw storeError(error);
+  }
+}
+
 async function addSourceFrom(c: Ctx, l: Limits, stub: ReturnType<typeof notebookStub>, body: JsonObject, viewer: ThreadViewer) {
   const kind = body.kind;
   if (typeof kind !== "string" || !SOURCE_KINDS.includes(kind as SourceKind) || kind === "url") throw new AppError("invalid_request", "Choose what kind of source this is.", 400);
@@ -1211,7 +1221,7 @@ async function addSourceFrom(c: Ctx, l: Limits, stub: ReturnType<typeof notebook
   const title = cleanTitle(body.title, 300, origin ?? "Untitled source");
   // A title the page made from the file name may be replaced by a better one (identify, the summary step).
   const titleAuto = body.title_auto === true ? TITLE_FROM.fileName : TITLE_FROM.person;
-  return viaStore(stub.addSource({ kind: kind as SourceKind, title, origin, language: optionalLanguage(body.language), text: body.text, pages: pages as PageRange[], title_auto: titleAuto }, { sources: l.sources, passages: l.passages, sourceChars: l.sourceChars }, viewer));
+  return withinSources(l, stub.addSource({ kind: kind as SourceKind, title, origin, language: optionalLanguage(body.language), text: body.text, pages: pages as PageRange[], title_auto: titleAuto }, { sources: l.sources, passages: l.passages, sourceChars: l.sourceChars }, viewer));
 }
 
 /** A title a document or its metadata states, cleaned; null when empty, too long or a file name or DOI. */
