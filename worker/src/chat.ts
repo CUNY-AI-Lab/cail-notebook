@@ -1,7 +1,7 @@
 // The cited chat loop (plan section 2.6): whole-context or tool-based retrieval, then a streamed
 // answer whose citation markers are rewritten as they arrive. Server-sent events to the page.
 import type { CailCredential } from "@cuny-ai-lab/cail-client";
-import type { Message } from "../../shared/types";
+import type { AnswerCut, Message } from "../../shared/types";
 import { uncitedParagraphs } from "../../shared/citations";
 import { chipsToIds, CitationRewriter, type CitationTarget } from "./citations";
 import type { Env } from "./env";
@@ -76,8 +76,8 @@ export function validQuestion(value: unknown): string {
 
 type Send = (event: string, data: unknown) => Promise<void>;
 
-/** Parses an OpenAI-style SSE stream: yields content deltas, then finish reason and usage. */
-async function* streamDeltas(response: Response, signal: AbortSignal): AsyncGenerator<{ content?: string; finish?: string | null }> {
+/** Parses an OpenAI-style SSE stream: yields content deltas and the finish reason, and `end` at [DONE]. A stream that ends with neither was cut off. */
+async function* streamDeltas(response: Response, signal: AbortSignal): AsyncGenerator<{ content?: string; finish?: string | null; end?: boolean }> {
   const reader = response.body?.pipeThrough(new TextDecoderStream()).getReader();
   if (!reader) return;
   // Stop reading the moment the person cancels, whatever the upstream body does.
@@ -87,8 +87,8 @@ async function* streamDeltas(response: Response, signal: AbortSignal): AsyncGene
   for (;;) {
     signal.throwIfAborted();
     const { value, done } = await reader.read();
-    if (done) break;
-    buffer += value;
+    // A last line may arrive without its newline.
+    buffer += done ? "\n" : value;
     let newline = buffer.indexOf("\n");
     while (newline >= 0) {
       const line = buffer.slice(0, newline).trim();
@@ -96,7 +96,10 @@ async function* streamDeltas(response: Response, signal: AbortSignal): AsyncGene
       newline = buffer.indexOf("\n");
       if (!line.startsWith("data:")) continue;
       const data = line.slice(5).trim();
-      if (data === "[DONE]") return;
+      if (data === "[DONE]") {
+        yield { end: true };
+        return;
+      }
       let event: { choices?: Array<{ delta?: { content?: unknown }; finish_reason?: string | null }>; error?: { code?: string; message?: string } };
       try {
         event = JSON.parse(data);
@@ -108,6 +111,7 @@ async function* streamDeltas(response: Response, signal: AbortSignal): AsyncGene
       const content = typeof choice?.delta?.content === "string" ? choice.delta.content : undefined;
       if (content || choice?.finish_reason) yield { content, finish: choice?.finish_reason ?? null };
     }
+    if (done) return;
   }
 }
 
@@ -141,19 +145,36 @@ function hitBlock(hits: Hit[]): string {
 
 /**
  * Runs one turn and writes its events through `send`. Never throws: an error becomes an `error`
- * event. The person's message is stored first; the answer only if it completes.
+ * event. The person's message is stored first (once: asking an unanswered question again reuses it).
+ * An answer that ends early, because the person stopped it or left, the model hit its length limit or
+ * the connection dropped, is stored as far as it got, with why (`cut`).
  */
-export async function runTurn(input: TurnInput, send: Send): Promise<TurnOutcome> {
+export async function runTurn(input: TurnInput, sendEvent: Send): Promise<TurnOutcome> {
   const { stub, env, credential, signal, requestId, model } = input;
   const outcome: TurnOutcome = { status: "ok", code: null, whole: false, rounds: 0, markup: 0, citations: 0, dropped: 0, uncited: 0, searches: 0, hits: 0 };
   const supplied = new Map<string, CitationTarget>();
   const readSources = new Set<number>();
+  // The page has gone: a write to it failed.
+  let gone = false;
+  const send: Send = async (event, data) => {
+    try {
+      await sendEvent(event, data);
+    } catch (error) {
+      gone = true;
+      throw error;
+    }
+  };
+  /** Stores what has been written, with why it ends there; false when nothing has. Set once an answer starts. */
+  let keep: ((cut: AnswerCut) => Promise<boolean>) | null = null;
   try {
     const sources = await stub.sourcesForModel(input.sourceIds);
     if (sources.length === 0) throw new AppError("no_sources", "Add a source, or include one, before asking.", 409);
-    const history = await stub.messages(input.threadId, HISTORY_MESSAGES);
-    const userMessage = await stub.addMessage({ thread_id: input.threadId, role: "user", content: input.content, citations: [], model: null, sources_used: null });
-    if (history.length === 0) await stub.renameThread(input.threadId, input.content.replace(/\s+/gu, " ").slice(0, 80));
+    const stored: Message[] = await stub.messages(input.threadId, HISTORY_MESSAGES);
+    // A question that failed or was stopped before any answer is not part of the conversation the model sees.
+    const history = stored.filter((m, i) => m.role === "assistant" || stored[i + 1]?.role === "assistant");
+    const newest = stored.at(-1);
+    const userMessage = newest?.role === "user" && newest.content === input.content ? newest : await stub.addMessage({ thread_id: input.threadId, role: "user", content: input.content, citations: [], model: null, sources_used: null });
+    if (history.length === 0) await stub.nameThread(input.threadId, input.content.replace(/\s+/gu, " ").slice(0, 80));
     const historyMessages = history.map((m: Message) => ({ role: m.role, content: m.role === "assistant" ? chipsToIds(m.content, m.citations) : m.content }));
 
     const totalTokens = sources.reduce((sum: number, s: SourceForModel) => sum + s.token_estimate, 0);
@@ -204,13 +225,44 @@ export async function runTurn(input: TurnInput, send: Send): Promise<TurnOutcome
       content += text;
       await send("delta", { text });
     };
+    let saved = false;
+    const finishTurn = async (cut: AnswerCut | null) => {
+      const sourcesRead = footer(outcome, sources.length, readSources);
+      outcome.citations = rewriter.citations.length;
+      outcome.dropped = rewriter.dropped;
+      outcome.uncited = uncitedParagraphs(content).length;
+      const assistant = await stub.addMessage({ thread_id: input.threadId, role: "assistant", content, citations: rewriter.citations, model: model.id, sources_used: sourcesRead, cut });
+      saved = true;
+      await send("done", { message_id: assistant.id, user_message_id: userMessage.id, uncited_count: outcome.uncited, dropped_citations: outcome.dropped, mode: outcome.whole ? "whole" : "search", sources_read: sourcesRead, cut });
+    };
+    keep = async (cut) => {
+      if (saved) return true;
+      const rest = rewriter.push(guard.flush()) + rewriter.flush();
+      content += rest;
+      if (!content.trim()) return false;
+      if (!gone && !signal.aborted) {
+        const fresh = rewriter.takeNew();
+        if (fresh.length) await send("citations", { citations: fresh });
+        if (rest) await send("delta", { text: rest });
+      }
+      try {
+        await finishTurn(cut);
+      } catch (error) {
+        if (!saved) throw error;
+      }
+      return true;
+    };
     await send("status", { text: "Writing the answer" });
     const response = await chatStream(env, finalPayload, credential, signal, requestId, input.threadId);
     let finish: string | null = null;
+    let ended = false;
     for await (const delta of streamDeltas(response, signal)) {
       if (delta.content) await emit(rewriter.push(guard.push(delta.content)));
       if (delta.finish) finish = delta.finish;
+      if (delta.finish || delta.end) ended = true;
     }
+    // Cancelling the read ends the loop as if the stream had finished.
+    signal.throwIfAborted();
     await emit(rewriter.push(guard.flush()));
     if (guard.tripped) outcome.markup++;
     if (guard.tripped && !content.trim()) {
@@ -228,16 +280,23 @@ export async function runTurn(input: TurnInput, send: Send): Promise<TurnOutcome
     if (tail.length) await send("citations", { citations: tail });
     if (!content.trim()) throw new AppError("invalid_model_response", "The model returned an empty answer. Try again.", 502);
 
-    const sourcesRead = footer(outcome, sources.length, readSources);
-    const assistant = await stub.addMessage({ thread_id: input.threadId, role: "assistant", content, citations: rewriter.citations, model: model.id, sources_used: sourcesRead });
-    outcome.citations = rewriter.citations.length;
-    outcome.dropped = rewriter.dropped;
-    outcome.uncited = uncitedParagraphs(content).length;
-    await send("done", { message_id: assistant.id, user_message_id: userMessage.id, uncited_count: outcome.uncited, dropped_citations: outcome.dropped, mode: outcome.whole ? "whole" : "search", sources_read: sourcesRead });
+    // Tool markup ends an answer on purpose; what came before it, or the second try, is whole.
+    const cut: AnswerCut | null = guard.tripped ? null : !ended ? "dropped" : finish === "length" ? "length" : null;
+    if (cut === "dropped") {
+      outcome.status = "error";
+      outcome.code = "stream_ended";
+    }
+    await finishTurn(cut);
   } catch (error) {
     const shape = errorShape(error);
     outcome.status = shape.status === 499 || signal.aborted ? "cancelled" : "error";
     outcome.code = shape.code;
+    const stopped = gone || (signal.aborted && (signal.reason as { name?: string } | undefined)?.name !== "TimeoutError");
+    try {
+      if (keep && (await keep(stopped ? "stopped" : "dropped"))) return outcome;
+    } catch {
+      // Nothing could be kept: the error is reported below.
+    }
     if (!signal.aborted) {
       try {
         await send("error", errorBody(shape, requestId));
@@ -404,8 +463,8 @@ async function gather(input: TurnInput, sources: SourceForModel[], history: Mess
   return { block: blocks.join("\n") || "No passages matched.", passages };
 }
 
-/** A text/event-stream Response fed by `run`. */
-export function eventStream(run: (send: Send) => Promise<void>): Response {
+/** A text/event-stream Response fed by `run`. `waitUntil` lets a turn the person stopped store what it had written. */
+export function eventStream(run: (send: Send) => Promise<void>, waitUntil?: (work: Promise<unknown>) => void): Response {
   const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
   const writer = writable.getWriter();
   const encoder = new TextEncoder();
@@ -413,7 +472,8 @@ export function eventStream(run: (send: Send) => Promise<void>): Response {
     await writer.write(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
   };
   const done = run(send).finally(() => writer.close().catch(() => undefined));
-  void done;
+  const settled = done.catch(() => undefined);
+  waitUntil?.(settled);
   return new Response(readable, {
     headers: {
       "content-type": "text/event-stream; charset=utf-8",

@@ -137,6 +137,8 @@ export interface PdfRead {
   scanned: number[];
   classes: PageClass[];
   meta: { title: string | null; author: string | null };
+  /** Pages the vision model has read: kept, so carrying on after a failure never pays for one twice. */
+  read?: { pages: Set<number>; truncated: number };
 }
 
 export async function readPdf(data: ArrayBuffer, onProgress: (done: number, total: number) => void, signal?: AbortSignal): Promise<PdfRead> {
@@ -179,7 +181,7 @@ export function scanPrompt(read: Pick<PdfRead, "scanned" | "classes">): string {
   return `${n === 1 ? "Page" : "Pages"} ${pageList(read.scanned)} ${what}. Read ${n === 1 ? "it" : "them"} with a vision model? This uses your allowance: ${formatCost(n * OCR_USD_PER_PAGE)}.`;
 }
 
-/** Reads scanned pages with the vision model, three at a time; fills `texts` in place. */
+/** Reads the scanned pages not yet read with the vision model, three at a time; fills `texts` in place. */
 export async function ocrPages(
   read: PdfRead,
   language: string | undefined,
@@ -189,10 +191,10 @@ export async function ocrPages(
 ): Promise<{ truncated: number; failed: number }> {
   const image = deps.image ?? pageImage;
   const ocr = deps.ocr ?? endpoints.ocr;
-  const queue = [...read.scanned];
-  const total = queue.length;
-  let done = 0;
-  let truncated = 0;
+  const kept = (read.read ??= { pages: new Set(), truncated: 0 });
+  const queue = read.scanned.filter((page) => !kept.pages.has(page));
+  const total = read.scanned.length;
+  let done = total - queue.length;
   let failed = 0;
   let fatal: unknown = null;
   const worker = async () => {
@@ -202,7 +204,8 @@ export async function ocrPages(
       try {
         const result = await ocr(await image(read.doc, page), language, signal);
         read.texts[page - 1] = result.text;
-        if (result.truncated) truncated++;
+        kept.pages.add(page);
+        if (result.truncated) kept.truncated++;
       } catch (error) {
         if (isAbort(error) || signal.aborted) throw error;
         const status = (error as { status?: number }).status ?? 0;
@@ -217,15 +220,26 @@ export async function ocrPages(
       onProgress(done, total);
     }
   };
-  await Promise.all(Array.from({ length: Math.min(LIMITS.ocrInFlight, total) }, worker));
+  await Promise.all(Array.from({ length: Math.min(LIMITS.ocrInFlight, queue.length) }, worker));
   if (fatal) throw fatal;
-  return { truncated, failed };
+  return { truncated: kept.truncated, failed };
 }
 
 export function pdfSource(read: PdfRead): Omit<NewSource, "title" | "language"> {
   const { text, pages } = buildPageMap(read.texts, read.labels);
   checkLength(text);
   return { kind: "pdf", text, pages };
+}
+
+/**
+ * Throws when the notebook has no room for another source. Asked before reading that costs money:
+ * the server knows what other people and other tabs have added. If it cannot be asked, reading
+ * goes on, and saving still checks.
+ */
+export async function checkRoom(notebookId: string, next: string): Promise<void> {
+  const held = await endpoints.getNotebook(notebookId).catch(() => null);
+  const limit = held?.limits?.sources;
+  if (held && limit && held.sources.length >= limit) throw new IngestError(`This notebook is full: it holds ${limit} sources. Remove one, then ${next}.`);
 }
 
 /**

@@ -28,7 +28,7 @@ import { bestYear, bylineAuthors, fileNameDetails, firstHeading, frontMatter, is
 import { cleanDoi, doiFromName, doiInText, lookupDoi, MAX_AUTHORS, TITLE_FROM } from "../crossref";
 import { deleteNotebook } from "../retention";
 import { notebookStub, originalKey, subjectHash } from "../store/address";
-import type { AuthoredKind, ThreadViewer } from "../store/NotebookStore";
+import { NEW_THREAD, type AuthoredKind, type ThreadViewer } from "../store/NotebookStore";
 import { quantise } from "../store/search";
 import { TRANSCRIBE } from "../../../shared/transcribe";
 import { base64Of, boundedBytes, DEFAULT_TRANSCRIBE_MODELS, readSegments, readWav, whisperLanguage } from "../transcribe";
@@ -974,7 +974,16 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
   api.post("/notebooks/:id/threads", async (c) => {
     const { stub, viewer } = await owned(c);
     const body = await readJson(c.req.raw, 16 * 1024);
-    return json({ thread: await stub.createThread(cleanTitle(body.title, 200, "New conversation"), viewer) }, 201);
+    return json({ thread: await stub.createThread(cleanTitle(body.title, 200, NEW_THREAD), viewer) }, 201);
+  });
+
+  /** Renames a conversation: its author's alone, as everything about a conversation is. */
+  api.patch("/notebooks/:id/threads/:tid", async (c) => {
+    const { stub, viewer } = await owned(c);
+    const tid = sourceId(c, "tid");
+    if (!(await stub.hasThread(tid, viewer))) throw notFound();
+    const body = await readJson(c.req.raw, 16 * 1024);
+    return json({ thread: await viaStore(stub.renameThread(tid, cleanTitle(body.title, 200))) });
   });
 
   api.delete("/notebooks/:id/threads/:tid", async (c) => {
@@ -1013,7 +1022,7 @@ export function apiRoutes(): Hono<{ Bindings: Env; Variables: Vars }> {
       );
       const status = outcome.status === "ok" ? 200 : outcome.status === "cancelled" ? 499 : 502;
       logChatTurn(env, requestId, Date.now() - started, status, outcome.code, `w${outcome.whole ? 1 : 0}_r${outcome.rounds}_m${outcome.markup}_c${outcome.citations}_x${outcome.dropped}_u${outcome.uncited}_s${outcome.searches}_h${outcome.hits}_t${style.mode === "tutor" ? 1 : 0}_i${style.instructions ? 1 : 0}`);
-    });
+    }, (work) => c.executionCtx.waitUntil(work));
   });
 
   // ---- Notes ----

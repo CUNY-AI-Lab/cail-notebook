@@ -139,6 +139,8 @@ export const MIGRATIONS: readonly (readonly string[])[] = [
     "CREATE INDEX evidence_author ON evidence (author) WHERE author IS NOT NULL",
     "ALTER TABLE sources ADD COLUMN file_name TEXT",
   ],
+  // v10: why an answer ends early ("stopped", "length" or "dropped"); NULL for a whole answer.
+  ["ALTER TABLE messages ADD COLUMN cut TEXT"],
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

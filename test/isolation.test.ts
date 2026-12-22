@@ -33,6 +33,7 @@ describe("isolation between people", () => {
       ["POST", `/notebooks/${id}/jobs/${jobId}/step`],
       ["GET", `/notebooks/${id}/threads`],
       ["POST", `/notebooks/${id}/threads`, {}],
+      ["PATCH", `/notebooks/${id}/threads/${thread.id}`, { title: "Mine now" }],
       ["GET", `/notebooks/${id}/threads/${thread.id}/messages`],
       ["POST", `/notebooks/${id}/threads/${thread.id}/messages`, { content: "what is here?" }],
       ["GET", `/notebooks/${id}/notes`],

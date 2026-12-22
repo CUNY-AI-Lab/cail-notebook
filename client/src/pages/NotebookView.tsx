@@ -7,7 +7,7 @@ import { endpoints } from "../api/endpoints";
 import { ConversationPane } from "../chat/ConversationPane";
 import { JobQueue, needsIndexing } from "../ingest/jobs";
 import { formatDate, nearDeletion } from "../lib/format";
-import { linkClick, listPath, navigate } from "../lib/route";
+import { linkClick, listPath, navigate, setLeaveGuard } from "../lib/route";
 import { backToList } from "../lib/morph";
 import { useCommands, type Command } from "../lib/commands";
 import { Skeleton } from "../components/Skeleton";
@@ -124,6 +124,19 @@ export function NotebookView({ id }: { id: string }) {
   const queue = useRef<JobQueue | null>(null);
   const uploadQueue = useRef<UploadQueue | null>(null);
   const [uploads, setUploads] = useState<Upload[]>([]);
+  // Files still being added stop when the page goes: ask before leaving it.
+  const adds = uploads.filter((u) => u.state !== "failed").length;
+  const [leaveAsk, setLeaveAsk] = useState<{ leave: () => void; stay: () => void } | null>(null);
+  useEffect(() => {
+    if (!adds) return;
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    setLeaveGuard((leave, stay) => setLeaveAsk({ leave, stay }));
+    return () => {
+      window.removeEventListener("beforeunload", warn);
+      setLeaveGuard(null);
+    };
+  }, [adds]);
   const [notices, setNotices] = useState<Map<string, string>>(new Map());
   // "Fetch again": old source ID → the newer copy's ID.
   const [newer, setNewer] = useState<Map<string, string>>(new Map());
@@ -704,6 +717,18 @@ export function NotebookView({ id }: { id: string }) {
         ) : null}
         {editing === "description" ? <DescriptionDialog notebookId={id} settings={settings} onSaved={setSettings} onClose={() => setEditing(null)} /> : null}
         {editing === "answering" ? <AnsweringDialog notebookId={id} settings={settings} onSaved={setSettings} onClose={() => setEditing(null)} owner={notebook.role === "owner"} /> : null}
+        {leaveAsk ? (
+          <ConfirmDialog
+            title="Leave while files are being added?"
+            message={<p>{adds === 1 ? "One file is" : `${adds} files are`} not saved yet. Leaving stops the reading, and anything already read with a model would have to be read again.</p>}
+            confirmLabel="Leave and stop adding"
+            onConfirm={leaveAsk.leave}
+            onClose={() => {
+              leaveAsk.stay();
+              setLeaveAsk(null);
+            }}
+          />
+        ) : null}
         {leaving ? (
           <ConfirmDialog
             title="Leave this notebook?"
@@ -712,6 +737,7 @@ export function NotebookView({ id }: { id: string }) {
             onConfirm={async () => {
               try {
                 await endpoints.leaveNotebook(id);
+                setLeaveGuard(null);
                 navigate(listPath());
               } catch (e) {
                 setError(messageOf(e));

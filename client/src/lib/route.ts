@@ -27,10 +27,31 @@ export interface NavigateOptions {
   transition?: () => void;
   /** Runs when the transition has finished (or at once without one). */
   after?: () => void;
+  /** Runs instead when the person chooses to stay on the page. */
+  stay?: () => void;
+}
+
+/** Asks the person whether to leave the page they are on, then calls one of the two. */
+export type LeaveGuard = (leave: () => void, stay: () => void) => void;
+let guard: LeaveGuard | null = null;
+
+/** Set while leaving the page would lose something. In-app links only; closing the tab is the browser's to ask about. */
+export function setLeaveGuard(next: LeaveGuard | null): void {
+  guard = next;
 }
 
 export function navigate(path: string, options: NavigateOptions = {}): void {
   if (path === location.pathname) return;
+  if (guard) {
+    guard(
+      () => {
+        guard = null;
+        navigate(path, options);
+      },
+      () => options.stay?.(),
+    );
+    return;
+  }
   const go = () => {
     history.pushState(null, "", path);
     window.dispatchEvent(new Event(ROUTE_EVENT));

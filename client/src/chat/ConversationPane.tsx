@@ -1,15 +1,17 @@
 import { sourceRef } from "../lib/citeLabel";
-import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
-import type { Citation, Message, Thread } from "../../../shared/types";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import type { AnswerCut, Citation, Message, Thread } from "../../../shared/types";
 import { isAbort, messageOf } from "../api/client";
 import { endpoints } from "../api/endpoints";
 import { Icon } from "../components/Icon";
+import { Menu } from "../components/Menu";
 import { ConfirmDialog } from "../components/Modal";
 import { modelParam, useApp } from "../lib/appContext";
 import { useStickToBottom } from "../lib/useStickToBottom";
 import { useNotebook } from "../pages/notebookContext";
 import { AnswerView } from "./AnswerView";
 import { CitationPreview, useCitationPreview } from "./CitationPreview";
+import { RenameThreadDialog } from "./RenameThreadDialog";
 import { chipsToIds } from "./render";
 import { runTurn } from "./turn";
 import { useStreamBuffer } from "./useStreamBuffer";
@@ -33,6 +35,19 @@ function answerLang(message: Message, sources: SourceSummary[]): string | null {
 
 const MAX_QUESTION = 8000;
 const STARTERS = ["What are the main arguments?", "Where do these sources disagree?", "What should I read first, and why?"];
+const STARTERS_ONE = ["What are the main arguments?", "What evidence supports them?", "Which ideas should I know before reading it?"];
+/** The title the server gives a conversation until its first question names it. */
+const NEW_THREAD = "New conversation";
+
+const CUT: Record<AnswerCut, string> = {
+  stopped: "You stopped this answer.",
+  length: "This answer reached its length limit and is not complete.",
+  dropped: "The connection to the model was lost, so this answer is not complete.",
+};
+const CONTINUE = "Continue your last answer from where it stopped.";
+/** How long to wait, in steps, for the server to store what a stopped answer had written. */
+const STORE_WAITS = [150, 300, 600, 1000];
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 interface Pending {
   /** Client key of the turn: the stored messages that replace it keep it, so their DOM nodes stay. */
@@ -122,6 +137,7 @@ function Answer({
   status,
   message,
   question,
+  onAsk,
 }: {
   content: string;
   citations: Citation[];
@@ -131,8 +147,12 @@ function Answer({
   status?: string;
   message?: Message;
   question?: string;
+  /** Set on the last answer: asks the next question for the person. */
+  onAsk?: (text: string) => void;
 }) {
   const { sources } = useNotebook();
+  const cut = (!streaming && message?.cut) || null;
+  const next = cut === "length" ? CONTINUE : question;
   return (
     <li className="message message-assistant" aria-busy={streaming || undefined}>
       <h3 className="sr-only">{streaming ? "Answer, in progress" : "Answer"}</h3>
@@ -147,6 +167,16 @@ function Answer({
           <span key={status} className="status-text">
             {status}
           </span>
+        </p>
+      ) : null}
+      {cut ? (
+        <p className="answer-cut">
+          <span>{CUT[cut]}</span>
+          {onAsk && next ? (
+            <button type="button" className="text-button" onClick={() => onAsk(next)}>
+              {cut === "length" ? "Continue" : "Ask again"}
+            </button>
+          ) : null}
         </p>
       ) : null}
       {!streaming && message ? (
@@ -169,12 +199,13 @@ function Answer({
  * added first, made up with the general ones when there are fewer.
  */
 export function starterQuestions(sources: SourceSummary[], ticks: ReadonlySet<string>): string[] {
-  const fromSources = sources
-    .filter((s) => ticks.has(s.id) && s.status === "ready" && s.questions.length)
+  const ready = sources.filter((s) => ticks.has(s.id) && s.status === "ready");
+  const fromSources = ready
+    .filter((s) => s.questions.length)
     .sort((a, b) => b.created_at - a.created_at || b.n - a.n)
     .map((s) => s.questions[0]!)
     .slice(0, 3);
-  return [...fromSources, ...STARTERS].filter((q, i, all) => all.indexOf(q) === i).slice(0, 3);
+  return [...fromSources, ...(ready.length > 1 ? STARTERS : STARTERS_ONE)].filter((q, i, all) => all.indexOf(q) === i).slice(0, 3);
 }
 
 /** The owner's description: a paragraph above an empty conversation, one line with More otherwise. */
@@ -271,6 +302,7 @@ export function ConversationPane({ initialThreads }: { initialThreads: Thread[] 
   const [error, setError] = useState<string | null>(null);
   const [announce, setAnnounce] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [renaming, setRenaming] = useState(false);
   const controller = useRef<AbortController | null>(null);
   const keys = useRef(new Map<string, string>());
   const box = useRef<HTMLTextAreaElement>(null);
@@ -315,8 +347,14 @@ export function ConversationPane({ initialThreads }: { initialThreads: Thread[] 
     openViewer({ sourceId: citation.source_id, seq: citation.seq, opener: chip });
   };
 
+  /** Goes to a conversation with nothing in it: the one there is, or a new one. */
   const newThread = async () => {
     setError(null);
+    const empty = threads.find((t) => t.title === NEW_THREAD && !(t.id === threadId && messages.length));
+    if (empty) {
+      setThreadId(empty.id);
+      return empty.id;
+    }
     try {
       const { thread } = await endpoints.createThread(notebookId);
       setThreads((list) => [thread, ...list]);
@@ -342,9 +380,9 @@ export function ConversationPane({ initialThreads }: { initialThreads: Thread[] 
     }
   };
 
-  const ask = async (event?: FormEvent) => {
-    event?.preventDefault();
-    const content = question.trim();
+  /** Asks what is in the box, or `text` (Ask again, Continue), which leaves the box alone. */
+  const ask = async (text?: string) => {
+    const content = (text ?? question).trim();
     if (!content || pending) return;
     if (content.length > MAX_QUESTION) {
       setError("That question is too long. Keep it under 8,000 characters.");
@@ -359,8 +397,10 @@ export function ConversationPane({ initialThreads }: { initialThreads: Thread[] 
     stick.jump();
     setPending({ key, question: content, citations: [], status: "Reading your sources" });
     setAnnounce("Reading your sources");
-    setQuestion("");
+    if (text === undefined) setQuestion("");
+    const before = new Set(messages.map((m) => m.id));
     let finished = false;
+    let wrote = false;
     try {
       const done = await runTurn(
         notebookId,
@@ -371,7 +411,10 @@ export function ConversationPane({ initialThreads }: { initialThreads: Thread[] 
             setPending((p) => (p ? { ...p, status: text } : p));
             setAnnounce(text);
           },
-          onDelta: buffer.push,
+          onDelta: (delta) => {
+            wrote = true;
+            buffer.push(delta);
+          },
           onCitations: (list) => setPending((p) => (p ? { ...p, citations: [...p.citations, ...list] } : p)),
         },
         abort.signal,
@@ -380,7 +423,7 @@ export function ConversationPane({ initialThreads }: { initialThreads: Thread[] 
       buffer.flush();
       keys.current.set(done.user_message_id, `${key}-q`);
       keys.current.set(done.message_id, `${key}-a`);
-      setAnnounce("The answer is complete.");
+      setAnnounce(done.cut ? CUT[done.cut] : "The answer is complete.");
     } catch (e) {
       buffer.flush();
       if (isAbort(e) || abort.signal.aborted) setAnnounce("Stopped.");
@@ -388,23 +431,38 @@ export function ConversationPane({ initialThreads }: { initialThreads: Thread[] 
         setError(messageOf(e));
         setAnnounce("");
       }
-      if (!finished) setQuestion((q) => q || content);
     } finally {
       controller.current = null;
       touched();
       refreshQuota();
       // The stored messages are the record: they carry IDs and the "sources read" line. They take
       // the streamed turn's keys, so the answer on screen stays the same elements.
+      let kept = finished;
       try {
-        const { messages: stored } = await endpoints.messages(notebookId, tid);
+        let { messages: stored } = await endpoints.messages(notebookId, tid);
+        const answered = () => {
+          const last = stored.at(-1);
+          return last?.role === "assistant" && !before.has(last.id);
+        };
+        // Stopped with text on screen: the server is storing it, so give it a moment.
+        for (const ms of finished || !wrote ? [] : STORE_WAITS) {
+          if (answered()) break;
+          await wait(ms);
+          ({ messages: stored } = await endpoints.messages(notebookId, tid));
+        }
+        if (!finished && answered()) {
+          kept = true;
+          keys.current.set(stored.at(-1)!.id, `${key}-a`);
+          if (stored.at(-2)) keys.current.set(stored.at(-2)!.id, `${key}-q`);
+        }
         setMessages(stored);
-        if (!finished && stored.at(-1)?.role === "assistant") setQuestion("");
       } catch {
         // Keep what is on screen.
       }
+      if (!kept) setQuestion((q) => q || content);
       setPending(null);
       buffer.reset();
-      if (threads.find((t) => t.id === tid)?.title === "New conversation") {
+      if (threads.find((t) => t.id === tid)?.title === NEW_THREAD) {
         endpoints.listThreads(notebookId).then((r) => setThreads(r.threads), () => undefined);
       }
     }
@@ -453,6 +511,7 @@ export function ConversationPane({ initialThreads }: { initialThreads: Thread[] 
     for (let i = index - 1; i >= 0; i--) if (messages[i]?.role === "user") return messages[i]?.content;
     return undefined;
   };
+  const current = threads.find((t) => t.id === threadId);
   const keyOf = (m: Message) => keys.current.get(m.id) ?? m.id;
 
   return (
@@ -479,13 +538,17 @@ export function ConversationPane({ initialThreads }: { initialThreads: Thread[] 
               </select>
             </>
           ) : null}
-          <button type="button" className="button secondary small" onClick={() => void newThread()} disabled={Boolean(pending)}>
+          <button type="button" className="button secondary small" onClick={() => void newThread().then(() => box.current?.focus())} disabled={Boolean(pending)}>
             New
           </button>
           {threadId ? (
-            <button type="button" className="text-button danger" onClick={() => setConfirmDelete(true)} disabled={Boolean(pending)}>
-              Delete{" "}<span className="sr-only">this conversation</span>
-            </button>
+            <Menu
+              label="Conversation options"
+              items={[
+                { label: "Rename", onSelect: () => setRenaming(true), disabled: Boolean(pending) },
+                { label: "Delete", onSelect: () => setConfirmDelete(true), danger: true, disabled: Boolean(pending) },
+              ]}
+            />
           ) : null}
         </div>
       </div>
@@ -501,7 +564,7 @@ export function ConversationPane({ initialThreads }: { initialThreads: Thread[] 
               m.role === "user" ? (
                 <Question key={keyOf(m)} text={m.content} />
               ) : (
-                <Answer key={keyOf(m)} content={m.content} citations={m.citations} onCite={onCite} onPreview={preview.onChip} streaming={false} message={m} question={questionOf(i)} />
+                <Answer key={keyOf(m)} content={m.content} citations={m.citations} onCite={onCite} onPreview={preview.onChip} streaming={false} message={m} question={questionOf(i)} {...(i === messages.length - 1 && !pending && ready ? { onAsk: (text: string) => void ask(text) } : {})} />
               ),
             ),
             ...(pending
@@ -530,7 +593,10 @@ export function ConversationPane({ initialThreads }: { initialThreads: Thread[] 
         </p>
       ) : null}
 
-      <form className="composer" onSubmit={(e) => void ask(e)}>
+      <form className="composer" onSubmit={(e) => {
+          e.preventDefault();
+          void ask();
+        }}>
         <label htmlFor={ids.question} className="sr-only">
           Your question
         </label>
@@ -562,6 +628,14 @@ export function ConversationPane({ initialThreads }: { initialThreads: Thread[] 
         </p>
       </form>
 
+      {renaming && current ? (
+        <RenameThreadDialog
+          notebookId={notebookId}
+          thread={current}
+          onSaved={(thread) => setThreads((list) => list.map((t) => (t.id === thread.id ? thread : t)))}
+          onClose={() => setRenaming(false)}
+        />
+      ) : null}
       {confirmDelete ? (
         <ConfirmDialog
           title="Delete this conversation?"

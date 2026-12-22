@@ -130,6 +130,12 @@ export interface Thread {
   created_at: number;
 }
 
+/**
+ * Why an answer ends early: the person stopped it, the model reached its length limit, or the
+ * connection to the model was lost. What had been written is kept and labelled.
+ */
+export type AnswerCut = "stopped" | "length" | "dropped";
+
 export interface Message {
   id: string;
   thread_id: string;
@@ -139,6 +145,8 @@ export interface Message {
   citations: Citation[];
   model: string | null;
   sources_used: string | null;
+  /** Set on an answer that ends early; absent or null on a whole one. */
+  cut?: AnswerCut | null;
   created_at: number;
 }
 
@@ -259,5 +267,5 @@ export type ChatEvent =
   | { event: "status"; data: { text: string } }
   | { event: "delta"; data: { text: string } }
   | { event: "citations"; data: { citations: Citation[] } }
-  | { event: "done"; data: { message_id: string; user_message_id: string; uncited_count: number; dropped_citations: number; mode: "whole" | "search"; sources_read: string } }
+  | { event: "done"; data: { message_id: string; user_message_id: string; uncited_count: number; dropped_citations: number; mode: "whole" | "search"; sources_read: string; cut: AnswerCut | null } }
   | { event: "error"; data: { error: { code: string; message: string; request_id: string; launch?: string } } };

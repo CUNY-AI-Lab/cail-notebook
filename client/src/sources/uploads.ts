@@ -8,7 +8,7 @@ import { endpoints } from "../api/endpoints";
 import { AudioError, estimate, formatCost, formatDuration, openRecording, RecordingTranscription, type OpenedRecording } from "../ingest/audio";
 import { scaleImage } from "../ingest/image";
 import { transcriptToText } from "../ingest/transcripts";
-import { checkLength, fileBytes, fileType, IngestError, isLegacyPpt, LIMITS, MIME, ocrPages, pdfSource, readPdf, readTextFile, scanPrompt, submitSource, titleFromName, type PdfRead } from "../ingest/ingest";
+import { checkLength, checkRoom, fileBytes, fileType, IngestError, isLegacyPpt, LIMITS, MIME, ocrPages, pdfSource, readPdf, readTextFile, scanPrompt, submitSource, titleFromName, type PdfRead } from "../ingest/ingest";
 import { plural } from "../lib/format";
 
 export type UploadState = "waiting" | "reading" | "scanned" | "ocr" | "transcribing" | "saving" | "failed";
@@ -51,6 +51,10 @@ interface Item extends Upload {
   read?: PdfRead;
   /** A dropped image, scaled, waiting to be read. */
   scaled?: { blob: Blob; base64: string };
+  /** What the vision model read in the image: kept, so Retry only saves it. */
+  imageText?: { text: string; truncated: boolean };
+  /** The paid reading the person agreed to: Retry goes back to it, and it keeps what it has done. */
+  agreed?: () => Promise<void>;
   /** A recording, opened; its transcription once started (kept, so Retry carries on). */
   opened?: OpenedRecording;
   transcription?: RecordingTranscription;
@@ -113,8 +117,8 @@ export class UploadQueue {
     const item = this.find(id);
     if (!item || item.state !== "failed" || !item.retry) return;
     this.set(item, { state: "waiting", detail: "Waiting", progress: null });
-    // A recording whose transcription stopped carries on from the part that failed.
-    this.queue(id, () => (item.transcription ? this.transcribe(item) : this.read(item)));
+    // Reading that was agreed to carries on from what it has done; anything else starts again.
+    this.queue(id, item.agreed ?? (() => this.read(item)));
     void this.pump();
   }
 
@@ -123,19 +127,19 @@ export class UploadQueue {
     const item = this.find(id);
     if (item?.opened && item.state === "scanned") {
       this.set(item, { state: "waiting", recording: false, detail: "Waiting to transcribe" });
-      this.queue(id, () => this.transcribe(item));
+      this.queue(id, (item.agreed = () => this.transcribe(item)));
       void this.pump();
       return;
     }
     if (item?.scaled && item.state === "scanned") {
       this.set(item, { state: "waiting", detail: "Waiting to read the image" });
-      this.queue(id, () => this.readImage(item));
+      this.queue(id, (item.agreed = () => this.readImage(item)));
       void this.pump();
       return;
     }
     if (!item?.read || item.state !== "scanned") return;
     this.set(item, { state: "waiting", detail: "Waiting to read the scanned pages" });
-    this.queue(id, () => this.ocr(item));
+    this.queue(id, (item.agreed = () => this.ocr(item)));
     void this.pump();
   }
 
@@ -154,7 +158,7 @@ export class UploadQueue {
     if (!item) return;
     item.controller?.abort();
     void item.read?.doc.loadingTask.destroy();
-    item.opened = item.transcription = undefined;
+    item.opened = item.transcription = item.agreed = undefined;
     this.tasks = this.tasks.filter((t) => t.id !== id);
     this.items = this.items.filter((i) => i.id !== id);
     this.emit();
@@ -274,12 +278,19 @@ export class UploadQueue {
     this.done(item, { source: result.source, ...(result.warning ? { notice: result.warning } : {}), usedOcr: false });
   }
 
+  private async checkRoom(item: Item): Promise<void> {
+    await checkRoom(this.notebookId, "choose Retry");
+    // Removed while the server was asked: nothing may be read.
+    item.controller?.signal.throwIfAborted();
+  }
+
   private async ocr(item: Item): Promise<void> {
     const read = item.read;
     if (!read) return;
     if (read.scanned.length > LIMITS.scannedPages) throw new IngestError(`A source can have up to ${LIMITS.scannedPages} scanned pages read this way. Split the PDF into parts.`);
     const controller = (item.controller = new AbortController());
-    this.set(item, { state: "ocr", detail: `Reading scanned page 0 of ${read.scanned.length}`, progress: 0 });
+    this.set(item, { state: "ocr", detail: `Reading scanned page ${read.read?.pages.size ?? 0} of ${read.scanned.length}`, progress: 0 });
+    await this.checkRoom(item);
     const { truncated, failed } = await ocrPages(read, item.language, (done, total) => this.set(item, { detail: `Reading scanned page ${done} of ${total}`, progress: done / total }), controller.signal);
     const extra = `${failed ? `${plural(failed, "scanned page")} could not be read. ` : ""}${truncated ? `${plural(truncated, "page")} had more text than the model could return.` : ""}`.trim();
     return this.save(item, true, extra || undefined);
@@ -290,9 +301,14 @@ export class UploadQueue {
     const scaled = item.scaled;
     if (!scaled) return;
     const controller = (item.controller = new AbortController());
-    this.set(item, { state: "ocr", image: false, detail: "Reading the image", progress: null });
-    const result = await endpoints.ocr(scaled.base64, item.language, controller.signal);
-    if (!result.text.trim()) throw new IngestError("No text was found in this image.");
+    this.set(item, { image: false });
+    if (!item.imageText) {
+      this.set(item, { state: "ocr", detail: "Reading the image", progress: null });
+      await this.checkRoom(item);
+      item.imageText = await endpoints.ocr(scaled.base64, item.language, controller.signal);
+    }
+    const result = item.imageText;
+    if (!result.text.trim()) return this.fail(item, "No text was found in this image.", false);
     this.set(item, { state: "saving", detail: "Saving the text and the image", progress: null });
     const saved = await submitSource(this.notebookId, { kind: "image", text: result.text, title: titleFromName(item.file?.name ?? item.name), title_auto: true, ...(item.language ? { language: item.language } : {}) }, { blob: scaled.blob, type: MIME.jpeg });
     item.scaled = undefined;
@@ -313,6 +329,7 @@ export class UploadQueue {
     // The part count is an estimate (parts are cut at pauses), so the last ones are not numbered past it.
     const show = (done: number) => this.set(item, { state: "transcribing", detail: done + 1 < total ? `Transcribing part ${done + 1} of about ${total}` : "Transcribing the last parts", progress: Math.min(1, done / total) });
     show(job.done);
+    await this.checkRoom(item);
     try {
       await job.run((wav, signal) => endpoints.transcribe(wav, item.language, signal), show, controller.signal);
     } catch (error) {

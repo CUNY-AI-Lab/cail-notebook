@@ -279,9 +279,9 @@ describe("streaming", () => {
         ),
     });
     render(<App />);
-    await userEvent.click(await screen.findByRole("button", { name: "Where do these sources disagree?" }));
+    await userEvent.click(await screen.findByRole("button", { name: "What are the main arguments?" }));
     const box = screen.getByLabelText("Your question") as HTMLTextAreaElement;
-    expect(box.value).toBe("Where do these sources disagree?");
+    expect(box.value).toBe("What are the main arguments?");
     expect(document.activeElement).toBe(box);
     await userEvent.clear(box);
     await userEvent.type(box, "When?{Enter}");

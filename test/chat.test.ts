@@ -358,3 +358,77 @@ describe("chat", () => {
     expect((await ask("x".repeat(8001))).status).toBe(400);
   });
 });
+
+describe("answers that end early", () => {
+  const delta = (text: string) => `data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: text }, finish_reason: null }] })}\n\n`;
+  const stream = (body: BodyInit) => ({ response: new Response(body, { headers: { "content-type": "text/event-stream" } }) });
+  const messagesOf = async (env: Env, id: string, tid: string) => (await json(await call(api(`/notebooks/${id}/threads/${tid}/messages`), { env }))).messages;
+  // Alice's notebook limit is shared across this file: each of these removes its own.
+  const remove = async (env: Env, id: string) => expect((await call(api(`/notebooks/${id}`), { method: "DELETE", env })).ok).toBe(true);
+
+  it("a stream that ends without finishing is kept and marked dropped", async () => {
+    const { env, id, thread, ask } = await setup({ chat: () => stream(delta("Half an answer [S1.1]")) });
+    expect((await events(await ask("Q?"))).at(-1)).toMatchObject({ event: "done", data: { cut: "dropped" } });
+    expect((await messagesOf(env, id, thread.id)).at(-1)).toMatchObject({ role: "assistant", content: "Half an answer [[cite:1]]", cut: "dropped" });
+    await remove(env, id);
+  });
+
+  it("an error in the middle of an answer keeps what was written", async () => {
+    const { env, id, thread, ask } = await setup({ chat: () => stream(`${delta("Some text. ")}data: ${JSON.stringify({ error: { code: "x", message: "y" } })}\n\n`) });
+    expect((await events(await ask("Q?"))).at(-1)).toMatchObject({ event: "done", data: { cut: "dropped" } });
+    expect((await messagesOf(env, id, thread.id)).at(-1)).toMatchObject({ content: "Some text. ", cut: "dropped" });
+    await remove(env, id);
+  });
+
+  it("an answer that reaches the length limit is marked; whole ones are not", async () => {
+    const replies = [{ chunks: ["Stops mid"], finish_reason: "length" }, { chunks: ["Whole."] }, stream(`${delta("Whole.")}data: [DONE]`)];
+    let n = 0;
+    const { env, id, thread, ask } = await setup({ chat: () => replies[n++]! });
+    for (const cut of ["length", null, null]) expect((await events(await ask(`Q${n}?`))).at(-1)).toMatchObject({ event: "done", data: { cut } });
+    expect((await messagesOf(env, id, thread.id)).filter((m: any) => m.role === "assistant").map((m: any) => m.cut)).toEqual(["length", null, null]);
+    await remove(env, id);
+  });
+
+  it("stopping keeps what was written, marked stopped", async () => {
+    const { env, id, thread, ask } = await setup({ chat: () => stream(new ReadableStream({ start: (c) => c.enqueue(new TextEncoder().encode(delta("Useful text. "))) })) });
+    const controller = new AbortController();
+    const reader = (await ask("Q?", {}, controller.signal)).body!.getReader();
+    let seen = "";
+    for (let i = 0; i < 20 && !seen.includes("Useful"); i++) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      seen += new TextDecoder().decode(value);
+    }
+    expect(seen).toContain("Useful");
+    controller.abort();
+    // The page is no longer reading; the turn must not wait for it.
+    await reader.cancel().catch(() => undefined);
+    let last: any;
+    for (let i = 0; i < 20 && last?.role !== "assistant"; i++) {
+      await new Promise((r) => setTimeout(r, 50));
+      last = (await messagesOf(env, id, thread.id)).at(-1);
+    }
+    expect(last).toMatchObject({ role: "assistant", content: "Useful text. ", cut: "stopped" });
+    await remove(env, id);
+  });
+
+  it("asking a failed question again stores it once and shows it to the model once", async () => {
+    let n = 0;
+    const { env, id, thread, ask } = await setup({ chat: () => (n++ === 0 ? { response: new Response("x", { status: 500 }) } : { content: "Fine." }) });
+    expect((await events(await ask("Same?"))).at(-1)!.event).toBe("error");
+    await (await ask("Same?")).text();
+    expect((await messagesOf(env, id, thread.id)).map((m: any) => m.role)).toEqual(["user", "assistant"]);
+    expect((await answerBodies(env)).at(-1).messages.map((m: any) => m.role)).toEqual(["system", "user"]);
+    await remove(env, id);
+  });
+
+  it("a conversation keeps a name its author gives it", async () => {
+    const { env, id, thread, ask } = await setup({});
+    const path = api(`/notebooks/${id}/threads/${thread.id}`);
+    expect((await json(await call(path, { method: "PATCH", body: { title: "Week 5" }, env }))).thread).toMatchObject({ id: thread.id, title: "Week 5" });
+    await (await ask("Q?")).text();
+    expect((await json(await call(api(`/notebooks/${id}/threads`), { env }))).threads[0].title).toBe("Week 5");
+    expect((await call(path, { method: "PATCH", body: { title: " " }, env })).status).toBe(400);
+    await remove(env, id);
+  });
+});

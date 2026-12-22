@@ -109,6 +109,7 @@ export const endpoints = {
 
   listThreads: (id: string) => api.get<{ threads: Thread[] }>(`${nb(id)}/threads`),
   createThread: (id: string, title?: string) => api.post<{ thread: Thread }>(`${nb(id)}/threads`, title ? { title } : {}),
+  renameThread: (id: string, tid: string, title: string) => api.patch<{ thread: Thread }>(`${nb(id)}/threads/${tid}`, { title }),
   deleteThread: (id: string, tid: string) => api.del(`${nb(id)}/threads/${tid}`),
   messages: (id: string, tid: string) => api.get<{ messages: Message[] }>(`${nb(id)}/threads/${tid}/messages`),
   /** Starts a chat turn; the caller reads the event stream. */

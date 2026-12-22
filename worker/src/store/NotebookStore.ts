@@ -4,7 +4,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { EVIDENCE_BODY_MAX_BYTES, EVIDENCE_ROWS_PER_AUTHOR, EVIDENCE_ROWS_PER_SOURCE } from "../artifacts/evidence-limits";
 import { TITLE_FROM } from "../crossref";
-import type { Artifact, ArtifactKind, Citation, FindHit, MatrixBody, FindResult, JobState, Message, Note, Section, SourceKind, SourceSummary, TextWindow, Thread } from "../../../shared/types";
+import type { AnswerCut, Artifact, ArtifactKind, Citation, FindHit, MatrixBody, FindResult, JobState, Message, Note, Section, SourceKind, SourceSummary, TextWindow, Thread } from "../../../shared/types";
 import { OUTLINE_FROM_TOKENS, planSections, SECTION_INPUT_TOKENS } from "./sections";
 import { estimateTokens, normalise, pageAt, splitPassages, type PageRange } from "../passages";
 import { DIMENSIONS, ftsQuery, fuse, normalised, queryTerms, topRows } from "./search";
@@ -184,6 +184,9 @@ export function applyMigrations(storage: DurableObjectStorage, target = SCHEMA_V
     });
   }
 }
+
+/** The title of a conversation nobody has asked anything in yet. */
+export const NEW_THREAD = "New conversation";
 
 /** The author column value for something the viewer creates: NULL for the owner's. */
 const authorFor = (viewer: ThreadViewer) => (viewer.owner ? null : viewer.author);
@@ -1072,8 +1075,15 @@ export class NotebookStore extends DurableObject {
     return this.sql.exec("SELECT 1 FROM threads WHERE id = ? AND (author = ? OR (author IS NULL AND ? = 1))", id, viewer.author, viewer.owner ? 1 : 0).toArray().length > 0;
   }
 
-  async renameThread(id: string, title: string): Promise<void> {
-    this.sql.exec("UPDATE threads SET title = ? WHERE id = ?", title, id);
+  async renameThread(id: string, title: string): Promise<Thread> {
+    const row = this.sql.exec("UPDATE threads SET title = ? WHERE id = ? RETURNING id, title, created_at", title, id).toArray()[0];
+    if (!row) throw new StoreError("not_found");
+    return { id: String(row.id), title: String(row.title), created_at: Number(row.created_at) };
+  }
+
+  /** Names a conversation after its first question, unless the person has already named it. */
+  async nameThread(id: string, title: string): Promise<void> {
+    this.sql.exec("UPDATE threads SET title = ? WHERE id = ? AND title = ?", title, id, NEW_THREAD);
   }
 
   async deleteThread(id: string): Promise<void> {
@@ -1092,6 +1102,7 @@ export class NotebookStore extends DurableObject {
       citations: JSON.parse(String(row.citations ?? "[]")) as Citation[],
       model: row.model === null ? null : String(row.model),
       sources_used: row.sources_used === null ? null : String(row.sources_used),
+      cut: row.cut === null ? null : (String(row.cut) as AnswerCut),
       created_at: Number(row.created_at),
     };
   }
@@ -1106,8 +1117,8 @@ export class NotebookStore extends DurableObject {
   async addMessage(message: Omit<Message, "id" | "created_at">): Promise<Message> {
     const row: Message = { ...message, id: crypto.randomUUID(), created_at: Date.now() };
     this.sql.exec(
-      "INSERT INTO messages (id, thread_id, role, content, citations, model, sources_used, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-      row.id, row.thread_id, row.role, row.content, JSON.stringify(row.citations), row.model, row.sources_used, row.created_at,
+      "INSERT INTO messages (id, thread_id, role, content, citations, model, sources_used, cut, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      row.id, row.thread_id, row.role, row.content, JSON.stringify(row.citations), row.model, row.sources_used, row.cut ?? null, row.created_at,
     );
     return row;
   }

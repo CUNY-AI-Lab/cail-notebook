@@ -60,6 +60,7 @@ export function backToList(path: string, id: string): void {
   let tile: Element | null = null;
   let title: Element | null = null;
   navigate(path, {
+    stay: () => unname(page, heading),
     transition: () => {
       unname(page, heading);
       tile = document.querySelector(`[data-notebook="${CSS.escape(id)}"]`);

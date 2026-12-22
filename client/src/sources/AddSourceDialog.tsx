@@ -4,7 +4,7 @@ import type { SourceSummary } from "../../../shared/types";
 import { isAbort, messageOf } from "../api/client";
 import { endpoints, type NewSource } from "../api/endpoints";
 import { Modal } from "../components/Modal";
-import { ACCEPT, IngestError, LIMITS, MIME, ocrPages, pdfSource, readPdf, scanPrompt, submitSource, titleFromName, validLanguage, type PdfRead } from "../ingest/ingest";
+import { ACCEPT, checkRoom, IngestError, LIMITS, MIME, ocrPages, pdfSource, readPdf, scanPrompt, submitSource, titleFromName, validLanguage, type PdfRead } from "../ingest/ingest";
 import { useApp } from "../lib/appContext";
 import { plural } from "../lib/format";
 import { useNotebook, type AddMode } from "../pages/notebookContext";
@@ -113,15 +113,20 @@ export function AddSourceDialog({ onClose, initialMode = "file" }: { onClose: ()
     const pdf = pending.current;
     if (!pdf) return;
     const signal = (controller.current = new AbortController()).signal;
+    setError(null);
     setPhase("ocr");
-    setProgress(`Reading scanned page 0 of ${pdf.read.scanned.length}…`);
+    setProgress(`Reading scanned page ${pdf.read.read?.pages.size ?? 0} of ${pdf.read.scanned.length}…`);
     try {
+      await checkRoom(notebookId, "try again");
+      signal.throwIfAborted();
       const { truncated, failed } = await ocrPages(pdf.read, language || undefined, (done, total) => setProgress(`Reading scanned page ${done} of ${total}…`), signal);
       refreshQuota();
       const extra = `${failed ? `${plural(failed, "scanned page")} could not be read. ` : ""}${truncated ? `${plural(truncated, "page")} had more text than the model could return.` : ""}`.trim();
       await savePdf(pdf, extra || undefined);
     } catch (e) {
       fail(e);
+      // Back to the question, not the address: the pages already read are kept, and paid for once.
+      if (pending.current && !isAbort(e)) setPhase("ocr-confirm");
     }
   };
 
@@ -205,8 +210,13 @@ export function AddSourceDialog({ onClose, initialMode = "file" }: { onClose: ()
       ) : phase === "ocr-confirm" ? (
         <div>
           <p>
-            {scanQuestion}
+            {error ? (pending.current?.read.read?.pages.size ? `${plural(pending.current.read.read.pages.size, "page")} of ${scannedCount} already read and kept.` : "No page has been read yet.") : scanQuestion}
           </p>
+          {error ? (
+            <p className="error-text" role="alert">
+              {error}
+            </p>
+          ) : null}
           {scannedCount > LIMITS.scannedPages ? (
             <p className="error-text">A source can have up to {LIMITS.scannedPages} scanned pages read this way. Split the PDF into parts, or add it without the scanned pages.</p>
           ) : null}
@@ -218,7 +228,7 @@ export function AddSourceDialog({ onClose, initialMode = "file" }: { onClose: ()
               Add without them
             </button>
             <button type="button" className="button primary" onClick={() => void runOcr()} disabled={scannedCount > LIMITS.scannedPages} autoFocus>
-              Read scanned pages
+              {error ? "Try again" : "Read scanned pages"}
             </button>
           </div>
         </div>

@@ -188,6 +188,7 @@ main:has(> .workspace-page) { display: flex; flex-direction: column; min-height:
 .question { background: var(--accent-soft); color: var(--ink); border-radius: var(--r-lg) var(--r-lg) var(--r-xs) var(--r-lg); padding: var(--s2) var(--s4); white-space: pre-wrap; overflow-wrap: anywhere; }
 .answer { line-height: var(--lh-prose); }
 .answer-block > * + * { margin-top: var(--s3); }
+.answer-cut { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s3); margin-top: var(--s3); font-size: var(--t-sm); color: var(--ink-2); }
 .answer-foot { display: flex; flex-wrap: wrap; gap: var(--s2) var(--s4); align-items: center; justify-content: space-between; margin-top: var(--s3); animation: appear var(--d-slow) var(--ease-out) both; }
 @keyframes appear { from { opacity: 0; } }
 .answer-actions { display: flex; gap: var(--s1); }
@@ -490,6 +491,10 @@ p.uncited { box-shadow: inset 2px 0 0 var(--surface-3); padding-left: var(--s2);
   .pane { flex: 0 0 100%; scroll-snap-align: start; scroll-snap-stop: always; border-radius: 0; background: var(--canvas); box-shadow: none; scrollbar-gutter: auto; }
   .pane-conversation { background: var(--canvas); }
   .thread { padding: var(--s3) var(--s4) var(--s2); }
+  /* The Chat tab already names the pane. */
+  .conversation > .pane-head h2 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
+  .thread-controls { flex: 1 1 100%; flex-wrap: nowrap; }
+  .thread-controls select { flex: 1; min-width: 0; max-width: none; }
   .composer { padding: var(--s2) var(--s3); }
   .composer-field { background: var(--surface-2); }
   .latest { bottom: 84px; }
