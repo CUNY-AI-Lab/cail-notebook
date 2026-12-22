@@ -83,7 +83,9 @@ address or the person's identity.
   them), holding sources, passages, int8 embeddings, an FTS5 index, threads, notes and outputs.
 - Ingestion happens in the browser (pdf.js, mammoth); the Worker splits text into passages of
   about 120 tokens and embeds them with `bge-m3` through the Gateway in resumable steps. Scanned
-  pages are read by a vision model after the person confirms. Recordings are decoded in the
+  pages, and large pictures on text pages that the PDF holds no words for (screenshots), are read by
+  a vision model after the person confirms; a picture is cropped and its words follow the page's
+  own, labelled. What was read is kept, so Retry never pays twice. Recordings are decoded in the
   browser (its own decoder, no added library) to 16 kHz mono WAV and cut at pauses into parts of
   at most four minutes; `POST /api/transcribe` sends one part (at most 8 MB) to Whisper through
   the Gateway's `/v1/run`, once, and returns its timed segments. Parts go one at a time; a failed

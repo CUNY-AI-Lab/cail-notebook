@@ -3,7 +3,7 @@
 // decoders, fonts and character maps from /notebook/pdfjs/ (copied there by vite.config.ts).
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import { base64Of, blobOf, MAX_OCR_BASE64 } from "./image";
-import { classifyPages, detectHeadings, imageCoverage, linesText, metadataTitle, needsCoverage, pageLines, type CoverageOps, type PageClass, type TextLine } from "./pageMap";
+import { classifyPages, detectHeadings, documentPictures, imageBoxes, imageCoverage, linesText, metadataTitle, pageLines, unreadPictures, type Box, type CoverageOps, type PageClass, type TextLine } from "./pageMap";
 
 const ASSETS = `${import.meta.env.BASE_URL}pdfjs/`;
 
@@ -45,6 +45,8 @@ export interface PdfPages {
   labels: string[] | null;
   /** Each page's class: text, scanned, blank or broken. */
   classes: PageClass[];
+  /** Large pictures whose words, if any, are not in the text (screenshots), on pages that have text. */
+  pictures: Array<{ page: number; box: Box }>;
   /** The title and author in the PDF's metadata, when they look real. */
   meta: { title: string | null; author: string | null };
 }
@@ -77,28 +79,33 @@ async function outlineOf(doc: PDFDocumentProxy): Promise<Array<{ title: string; 
 }
 
 /**
- * Each page's text (headings marked), its class, the page labels and the metadata title. Pages with
- * little text are checked for images (pdf.js's operator list) to tell a scan from a blank page.
+ * Each page's text (headings marked), its class, the page labels and the metadata title. Pages are
+ * checked for images (pdf.js's operator list): to tell a scan from a blank page, and to find pictures
+ * that may hold words the text does not.
  */
 export async function extractPages(doc: PDFDocumentProxy, onProgress?: (done: number, total: number) => void, signal?: AbortSignal): Promise<PdfPages> {
   const lib = await pdfjs();
   const lines: TextLine[][] = [];
   const signals: Array<{ text: string; coverage: number }> = [];
+  const pictures: Box[][] = [];
   for (let n = 1; n <= doc.numPages; n++) {
     signal?.throwIfAborted();
     const page = await doc.getPage(n);
     const content = await page.getTextContent();
-    const pageLinesOf = pageLines(content.items as Array<{ str?: string; hasEOL?: boolean; height?: number; transform?: number[] }>);
+    const items = content.items as Array<{ str?: string; hasEOL?: boolean; width?: number; height?: number; transform?: number[] }>;
+    const pageLinesOf = pageLines(items);
     const text = linesText(pageLinesOf);
     let coverage = 0;
-    if (needsCoverage(text)) {
-      try {
-        const ops = await page.getOperatorList();
-        coverage = imageCoverage(ops.fnArray, ops.argsArray, lib.OPS as unknown as CoverageOps, page.view);
-      } catch {
-        coverage = 0;
-      }
+    let found: Box[] = [];
+    try {
+      const { fnArray, argsArray } = await page.getOperatorList();
+      const ops = lib.OPS as unknown as CoverageOps;
+      coverage = imageCoverage(fnArray, argsArray, ops, page.view);
+      found = unreadPictures(imageBoxes(fnArray, argsArray, ops), items, page.view);
+    } catch {
+      // A page that cannot be drawn still has its text.
     }
+    pictures.push(found);
     lines.push(pageLinesOf);
     signals.push({ text, coverage });
     page.cleanup();
@@ -111,6 +118,9 @@ export async function extractPages(doc: PDFDocumentProxy, onProgress?: (done: nu
     labels = null;
   }
   const headings = detectHeadings(lines, await outlineOf(doc));
+  const classes = classifyPages(signals);
+  // A picture alone on its page is a cover or a figure; one with words beside it is part of what they say.
+  const beside = pictures.map((boxes, i) => (classes[i] === "text" || (classes[i] === "blank" && signals[i]?.text.trim()) ? boxes : []));
   let meta: PdfPages["meta"] = { title: null, author: null };
   try {
     const { info } = (await doc.getMetadata()) as { info?: { Title?: unknown; Author?: unknown } };
@@ -119,17 +129,20 @@ export async function extractPages(doc: PDFDocumentProxy, onProgress?: (done: nu
   } catch {
     // No metadata.
   }
-  return { texts: lines.map((page, i) => linesText(page, headings[i])), labels, classes: classifyPages(signals), meta };
+  return { texts: lines.map((page, i) => linesText(page, headings[i])), labels, classes, pictures: documentPictures(beside), meta };
 }
 
-/** Renders a page into a canvas, scaled so its long side is about `longSide` CSS pixels. */
-export async function renderPage(doc: PDFDocumentProxy, pageNumber: number, canvas: HTMLCanvasElement, longSide: number): Promise<void> {
+/** Renders a page, or the part of it in `box`, into a canvas, scaled so its long side is about `longSide` CSS pixels. */
+export async function renderPage(doc: PDFDocumentProxy, pageNumber: number, canvas: HTMLCanvasElement, longSide: number, box?: Box): Promise<void> {
   const page = await doc.getPage(pageNumber);
   const base = page.getViewport({ scale: 1 });
-  const scale = longSide / Math.max(base.width, base.height);
-  const viewport = page.getViewport({ scale });
-  canvas.width = Math.max(1, Math.floor(viewport.width));
-  canvas.height = Math.max(1, Math.floor(viewport.height));
+  const [ax = 0, ay = 0, bx = 0, by = 0] = box ? [...(base.convertToViewportPoint(box[0], box[1]) as number[]), ...(base.convertToViewportPoint(box[2], box[3]) as number[])] : [0, 0, base.width, base.height];
+  const width = Math.abs(bx - ax);
+  const height = Math.abs(by - ay);
+  const scale = longSide / Math.max(width, height);
+  const viewport = page.getViewport({ scale, offsetX: -Math.min(ax, bx) * scale, offsetY: -Math.min(ay, by) * scale });
+  canvas.width = Math.max(1, Math.floor(width * scale));
+  canvas.height = Math.max(1, Math.floor(height * scale));
   await page.render({ canvas, viewport }).promise;
   page.cleanup();
 }
@@ -163,11 +176,11 @@ export async function pageTextItems(doc: PDFDocumentProxy, pageNumber: number, l
   return { items, width: Math.max(1, Math.floor(viewport.width)), height: Math.max(1, Math.floor(viewport.height)) };
 }
 
-/** A scanned page as a base64 JPEG (long side ≤ 1600 px), small enough for POST /api/ocr. */
-export async function pageImage(doc: PDFDocumentProxy, pageNumber: number): Promise<string> {
+/** A scanned page, or the picture in `box`, as a base64 JPEG (long side ≤ 1600 px), small enough for POST /api/ocr. */
+export async function pageImage(doc: PDFDocumentProxy, pageNumber: number, box?: Box): Promise<string> {
   const canvas = document.createElement("canvas");
   for (const [side, quality] of [[1600, 0.8], [1600, 0.6], [1200, 0.6], [900, 0.5]] as const) {
-    await renderPage(doc, pageNumber, canvas, side);
+    await renderPage(doc, pageNumber, canvas, side, box);
     const image = await base64Of(await blobOf(canvas, quality));
     if (image.length <= MAX_OCR_BASE64) {
       canvas.width = canvas.height = 0;

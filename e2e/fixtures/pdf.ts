@@ -3,7 +3,11 @@
 
 const escape = (text: string) => text.replace(/[\\()]/gu, (c) => `\\${c}`);
 
-export function buildPdf(pages: string[][]): Buffer {
+/** A grey picture 400 × 300 points, under the text (an inline image, stretched). */
+const PICTURE = "q 400 0 0 300 72 200 cm BI /W 4 /H 4 /CS /G /BPC 8 /F /AHx ID 00ff00ffff00ff0000ff00ffff00ff00> EI Q";
+
+/** `pictures`: indexes of the pages that also carry a picture. */
+export function buildPdf(pages: string[][], pictures: number[] = []): Buffer {
   const objects: string[] = [];
   const pageIds: number[] = [];
   // 1 catalog, 2 pages, 3 font; then a page and its content for each page.
@@ -13,7 +17,7 @@ export function buildPdf(pages: string[][]): Buffer {
     const pageId = 4 + i * 2;
     const contentId = pageId + 1;
     pageIds.push(pageId);
-    const body = `BT /F1 12 Tf 16 TL 72 720 Td ${lines.map((line) => `(${escape(line)}) Tj T*`).join(" ")} ET`;
+    const body = `BT /F1 12 Tf 16 TL 72 720 Td ${lines.map((line) => `(${escape(line)}) Tj T*`).join(" ")} ET${pictures.includes(i) ? ` ${PICTURE}` : ""}`;
     objects[pageId] = `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents ${contentId} 0 R >>`;
     objects[contentId] = `<< /Length ${body.length} >>\nstream\n${body}\nendstream`;
   });
@@ -30,7 +34,7 @@ export function buildPdf(pages: string[][]): Buffer {
   return Buffer.from(out, "latin1");
 }
 
-export const HARBOUR_PDF = () =>
+export const HARBOUR_PDF = (pictures: number[] = []) =>
   buildPdf([
     [
       "The Harbour Report",
@@ -46,4 +50,4 @@ export const HARBOUR_PDF = () =>
       "Those minutes survive in the city archive and are quoted here.",
       "They show how the dockers chose their delegates and their demands.",
     ],
-  ]);
+  ], pictures);

@@ -101,6 +101,95 @@ export function imageCoverage(fnArray: number[], argsArray: unknown[], ops: Cove
   return Math.min(1, area / pageArea);
 }
 
+/** A rectangle in a PDF page's own units: [left, bottom, right, top]. */
+export type Box = [number, number, number, number];
+
+/** A picture smaller than this share of its page is a logo, an icon or an ornament. */
+export const PICTURE_SHARE = 0.1;
+/** Boxes this close (in points) are strips or tiles of one picture. */
+const PICTURE_GAP = 3;
+/** A page made of more images than this is a drawing in pieces, not pictures to read. */
+const MAX_IMAGES = 400;
+
+/** Where a page's images are drawn, from pdf.js's operator list: the bounds of the unit square under each image's matrix. */
+export function imageBoxes(fnArray: number[], argsArray: unknown[], ops: CoverageOps): Box[] {
+  type Matrix = [number, number, number, number, number, number];
+  const times = (m: Matrix, by: unknown): Matrix => {
+    const n = by as ArrayLike<number> | null | undefined;
+    if (!n || n.length < 6) return m;
+    const [a, b, c, d, e, f] = Array.from(n) as Matrix;
+    return [m[0] * a + m[2] * b, m[1] * a + m[3] * b, m[0] * c + m[2] * d, m[1] * c + m[3] * d, m[0] * e + m[2] * f + m[4], m[1] * e + m[3] * f + m[5]];
+  };
+  const start: Matrix = [1, 0, 0, 1, 0, 0];
+  const stack: Matrix[] = [];
+  const boxes: Box[] = [];
+  let m = start;
+  fnArray.forEach((fn, i) => {
+    const args = argsArray[i] as unknown[] | null;
+    if (fn === ops.save) stack.push(m);
+    else if (fn === ops.restore || fn === ops.paintFormXObjectEnd) m = stack.pop() ?? start;
+    else if (fn === ops.transform) m = times(m, args);
+    else if (fn === ops.paintFormXObjectBegin) {
+      stack.push(m);
+      m = times(m, args?.[0]);
+    } else if (fn === ops.paintImageXObject || fn === ops.paintInlineImageXObject || fn === ops.paintImageMaskXObject) {
+      const xs = [m[4], m[4] + m[0], m[4] + m[2], m[4] + m[0] + m[2]];
+      const ys = [m[5], m[5] + m[1], m[5] + m[3], m[5] + m[1] + m[3]];
+      boxes.push([Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]);
+    }
+  });
+  return boxes;
+}
+
+/**
+ * The pictures on a page whose words, if they have any, are not in the page's text: large enough to
+ * read (a screenshot, a photographed page), with no text of the PDF's own over them. A scan with a
+ * text layer and a background behind the text are therefore not pictures. Top of the page first.
+ */
+export function unreadPictures(images: Box[], items: Array<{ str?: string; transform?: number[]; width?: number }>, view: number[]): Box[] {
+  const [x0 = 0, y0 = 0, x1 = 0, y1 = 0] = view;
+  const pageArea = Math.abs((x1 - x0) * (y1 - y0));
+  if (!pageArea || images.length > MAX_IMAGES) return [];
+  const boxes = images
+    .map(([l, b, r, t]): Box => [Math.max(l, x0), Math.max(b, y0), Math.min(r, x1), Math.min(t, y1)])
+    .filter(([l, b, r, t]) => r > l && t > b);
+  for (let i = 0; i < boxes.length; ) {
+    const a = boxes[i] as Box;
+    const j = boxes.findIndex((b, k) => k > i && b[0] <= a[2] + PICTURE_GAP && b[2] >= a[0] - PICTURE_GAP && b[1] <= a[3] + PICTURE_GAP && b[3] >= a[1] - PICTURE_GAP);
+    if (j < 0) i++;
+    else {
+      const b = boxes.splice(j, 1)[0] as Box;
+      boxes[i] = [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])];
+      // The grown box may now reach one already passed.
+      i = 0;
+    }
+  }
+  return boxes
+    .filter((box) => {
+      const [l, b, r, t] = box;
+      if ((r - l) * (t - b) < PICTURE_SHARE * pageArea) return false;
+      const over = items.reduce((n, item) => {
+        const x = (item.transform?.[4] ?? NaN) + (item.width ?? 0) / 2;
+        const y = item.transform?.[5] ?? NaN;
+        return x >= l && x <= r && y >= b && y <= t ? n + visible(item.str ?? "").length : n;
+      }, 0);
+      return over < SCANNED_THRESHOLD;
+    })
+    .sort((a, b) => b[3] - a[3] || a[0] - b[0]);
+}
+
+/** Pictures by page (1-based), without those drawn in the same place on most pages: a letterhead, a slide background. */
+export function documentPictures(pages: Box[][]): Array<{ page: number; box: Box }> {
+  const key = (box: Box) => box.map((v) => Math.round(v / 4)).join();
+  const seen = new Map<string, number>();
+  for (const boxes of pages) for (const k of new Set(boxes.map(key))) seen.set(k, (seen.get(k) ?? 0) + 1);
+  const template = (box: Box) => {
+    const n = seen.get(key(box)) ?? 0;
+    return n >= 3 && n > pages.length / 2;
+  };
+  return pages.flatMap((boxes, i) => boxes.filter((box) => !template(box)).map((box) => ({ page: i + 1, box })));
+}
+
 /** A page label the Worker accepts: 1–40 characters, no control characters; else the page number. */
 export function cleanLabel(label: string | null | undefined, index: number): string {
   const cleaned = (label ?? "").replace(/[\u0000-\u001f\u007f]/gu, " ").replace(/\s+/gu, " ").trim().slice(0, MAX_LABEL).trim();

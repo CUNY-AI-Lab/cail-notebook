@@ -6,7 +6,7 @@ import { endpoints, type NewSource } from "../api/endpoints";
 import { isAbort, messageOf } from "../api/client";
 import { readDocx } from "./docx";
 import { readPptx } from "./pptx";
-import { buildPageMap, type PageClass } from "./pageMap";
+import { buildPageMap, type Box, type PageClass } from "./pageMap";
 import { extractPages, openPdf, pageImage } from "./pdf";
 import { parseMediaToolsJson, parseSrt, parseVtt, transcriptToText } from "./transcripts";
 import { AUDIO_ACCEPT, audioKind, formatCost } from "./audio";
@@ -137,8 +137,10 @@ export interface PdfRead {
   scanned: number[];
   classes: PageClass[];
   meta: { title: string | null; author: string | null };
-  /** Pages the vision model has read: kept, so carrying on after a failure never pays for one twice. */
-  read?: { pages: Set<number>; truncated: number };
+  /** Pictures on text pages that may hold words, such as screenshots: offered to the vision model too. */
+  pictures: Array<{ page: number; box: Box }>;
+  /** What the vision model has read, by scanned page or picture: kept, so carrying on after a failure never pays twice. */
+  read?: { done: Map<string, string>; truncated: number };
 }
 
 export async function readPdf(data: ArrayBuffer, onProgress: (done: number, total: number) => void, signal?: AbortSignal): Promise<PdfRead> {
@@ -148,9 +150,9 @@ export async function readPdf(data: ArrayBuffer, onProgress: (done: number, tota
     void doc.loadingTask.destroy();
     throw new IngestError(`This PDF has ${doc.numPages} pages; a source can have up to ${LIMITS.pdfPages}. Split it into parts.`);
   }
-  const { texts, labels, classes, meta } = await extractPages(doc, onProgress, signal);
+  const { texts, labels, classes, pictures, meta } = await extractPages(doc, onProgress, signal);
   const scanned = classes.flatMap((c, i) => (c === "scanned" || c === "broken" ? [i + 1] : []));
-  return { doc, texts, labels, scanned, classes, meta };
+  return { doc, texts, labels, scanned, classes, pictures: scanned.length + pictures.length > LIMITS.scannedPages ? [] : pictures, meta };
 }
 
 /**
@@ -173,15 +175,33 @@ export function pageList(pages: number[]): string {
   return ranges.length > 1 ? `${ranges.slice(0, -1).join(", ")} and ${ranges.at(-1)}` : (ranges[0] ?? "");
 }
 
-/** The question asked before reading pages with the vision model: which pages, why, and the cost. */
-export function scanPrompt(read: Pick<PdfRead, "scanned" | "classes">): string {
-  const n = read.scanned.length;
-  const broken = read.scanned.filter((p) => read.classes[p - 1] === "broken").length;
-  const what = broken === n ? `${n === 1 ? "has" : "have"} text that cannot be read` : broken ? "look scanned or have text that cannot be read" : n === 1 ? "looks scanned" : "look scanned";
-  return `${n === 1 ? "Page" : "Pages"} ${pageList(read.scanned)} ${what}. Read ${n === 1 ? "it" : "them"} with a vision model? This uses your allowance: ${formatCost(n * OCR_USD_PER_PAGE)}.`;
+/** What there is for the vision model to read, in the words the progress and notices use. */
+export function toRead(read: Pick<PdfRead, "scanned" | "pictures">): { total: number; noun: string } {
+  const noun = !read.pictures.length ? "scanned page" : read.scanned.length ? "page image" : "picture";
+  return { total: read.scanned.length + read.pictures.length, noun };
 }
 
-/** Reads the scanned pages not yet read with the vision model, three at a time; fills `texts` in place. */
+/** The question asked before reading pages or pictures with the vision model: which, why, and the cost. */
+export function scanPrompt(read: Pick<PdfRead, "scanned" | "classes" | "pictures">): string {
+  const n = read.scanned.length;
+  const { total } = toRead(read);
+  const parts: string[] = [];
+  if (n) {
+    const broken = read.scanned.filter((p) => read.classes[p - 1] === "broken").length;
+    const what = broken === n ? `${n === 1 ? "has" : "have"} text that cannot be read` : broken ? "look scanned or have text that cannot be read" : n === 1 ? "looks scanned" : "look scanned";
+    parts.push(`${n === 1 ? "Page" : "Pages"} ${pageList(read.scanned)} ${what}.`);
+  }
+  if (read.pictures.length) {
+    const pages = [...new Set(read.pictures.map((p) => p.page))];
+    parts.push(`${pages.length === 1 ? "Page" : "Pages"} ${pageList(pages)} ${pages.length === 1 ? "has" : "have"} ${read.pictures.length === 1 ? "a picture" : "pictures"} that may hold text, such as ${read.pictures.length === 1 ? "a screenshot" : "screenshots"}.`);
+  }
+  return `${parts.join(" ")} Read ${total === 1 ? "it" : "them"} with a vision model? This uses your allowance: ${formatCost(total * OCR_USD_PER_PAGE)}.`;
+}
+
+const pageKey = (page: number) => `page ${page}`;
+const pictureKey = (index: number) => `picture ${index}`;
+
+/** Reads the scanned pages and pictures not yet read with the vision model, three at a time; pdfSource puts them in the text. */
 export async function ocrPages(
   read: PdfRead,
   language: string | undefined,
@@ -191,20 +211,20 @@ export async function ocrPages(
 ): Promise<{ truncated: number; failed: number }> {
   const image = deps.image ?? pageImage;
   const ocr = deps.ocr ?? endpoints.ocr;
-  const kept = (read.read ??= { pages: new Set(), truncated: 0 });
-  const queue = read.scanned.filter((page) => !kept.pages.has(page));
-  const total = read.scanned.length;
+  const kept = (read.read ??= { done: new Map(), truncated: 0 });
+  const all: Array<{ key: string; page: number; box?: Box }> = [...read.scanned.map((page) => ({ key: pageKey(page), page })), ...read.pictures.map((p, i) => ({ key: pictureKey(i), ...p }))];
+  const queue = all.filter(({ key }) => !kept.done.has(key));
+  const total = all.length;
   let done = total - queue.length;
   let failed = 0;
   let fatal: unknown = null;
   const worker = async () => {
     while (queue.length && !fatal) {
       signal.throwIfAborted();
-      const page = queue.shift() as number;
+      const { key, page, box } = queue.shift() as (typeof all)[number];
       try {
-        const result = await ocr(await image(read.doc, page), language, signal);
-        read.texts[page - 1] = result.text;
-        kept.pages.add(page);
+        const result = await ocr(await image(read.doc, page, box), language, signal);
+        kept.done.set(key, result.text);
         if (result.truncated) kept.truncated++;
       } catch (error) {
         if (isAbort(error) || signal.aborted) throw error;
@@ -225,8 +245,21 @@ export async function ocrPages(
   return { truncated: kept.truncated, failed };
 }
 
+/** Each page's text with what the vision model read: a scanned page's in place of its own, a picture's after it, labelled. */
+export function readTexts(read: Pick<PdfRead, "texts" | "pictures" | "read">): string[] {
+  const done = read.read?.done;
+  if (!done) return read.texts;
+  return read.texts.map((own, i) => {
+    const words = read.pictures.flatMap(({ page }, k) => {
+      const text = page === i + 1 ? done.get(pictureKey(k))?.trim() : "";
+      return text ? [`[Text in a picture on this page]\n${text}`] : [];
+    });
+    return [done.get(pageKey(i + 1)) ?? own, ...words].join("\n\n");
+  });
+}
+
 export function pdfSource(read: PdfRead): Omit<NewSource, "title" | "language"> {
-  const { text, pages } = buildPageMap(read.texts, read.labels);
+  const { text, pages } = buildPageMap(readTexts(read), read.labels);
   checkLength(text);
   return { kind: "pdf", text, pages };
 }

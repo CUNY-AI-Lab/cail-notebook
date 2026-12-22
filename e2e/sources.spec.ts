@@ -140,3 +140,26 @@ test("a cited passage in a PDF is marked on the original page; the choice of pag
   await page.getByRole("button", { name: /^Open S1/u }).click();
   await expect(page.getByRole("complementary", { name: "Source reader" }).getByRole("button", { name: "Show text" })).toBeVisible();
 });
+
+test("a PDF with a screenshot on a text page offers to read the picture, and keeps the page's own text", async ({ page }) => {
+  const { HARBOUR_PDF } = await import("./fixtures/pdf");
+  await newNotebook(page, `Pictures ${Date.now()}`);
+  await page.getByRole("button", { name: "Add source" }).click();
+  await page.getByRole("dialog", { name: "Add a source" }).getByLabel("Files", { exact: true }).setInputFiles([{ name: "guide.pdf", mimeType: "application/pdf", buffer: HARBOUR_PDF([1]) }]);
+  const list = page.getByRole("list", { name: "Sources" });
+  await expect(list.getByText(/Page 2 has a picture that may hold text, such as a screenshot\. Read it with a vision model\?/u)).toBeVisible({ timeout: 20_000 });
+  if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/pictures-ask.png` });
+  const sent = page.waitForRequest((r: any) => r.url().endsWith("/api/ocr"), { timeout: 15_000 });
+  await list.getByRole("button", { name: "Read the pictures" }).click();
+  // Only the picture is sent, four by three, not the portrait page: the size is in the JPEG's frame header.
+  const jpeg = Buffer.from((await sent).postDataJSON().image, "base64");
+  let at = 2;
+  while (jpeg[at + 1] !== 0xc0 && jpeg[at + 1] !== 0xc2) at += 2 + jpeg.readUInt16BE(at + 2);
+  expect(jpeg.readUInt16BE(at + 7) / jpeg.readUInt16BE(at + 5)).toBeCloseTo(4 / 3, 1);
+  await expect(list.getByText("Ready")).toBeVisible({ timeout: 20_000 });
+  if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/pictures.png` });
+  await page.getByRole("button", { name: /^Open S1/u }).click();
+  const reader = page.getByRole("complementary", { name: "Source reader" });
+  await expect(reader.getByText(/Those minutes survive/u)).toBeVisible();
+  await expect(reader.getByText(/Text in a picture on this page/u)).toBeVisible();
+});

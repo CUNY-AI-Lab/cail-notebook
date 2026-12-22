@@ -8,7 +8,7 @@ import { endpoints } from "../api/endpoints";
 import { AudioError, estimate, formatCost, formatDuration, openRecording, RecordingTranscription, type OpenedRecording } from "../ingest/audio";
 import { scaleImage } from "../ingest/image";
 import { transcriptToText } from "../ingest/transcripts";
-import { checkLength, checkRoom, fileBytes, fileType, IngestError, isLegacyPpt, LIMITS, MIME, ocrPages, pdfSource, readPdf, readTextFile, scanPrompt, submitSource, titleFromName, type PdfRead } from "../ingest/ingest";
+import { checkLength, checkRoom, fileBytes, fileType, IngestError, isLegacyPpt, LIMITS, MIME, ocrPages, pdfSource, readPdf, readTextFile, scanPrompt, submitSource, titleFromName, toRead, type PdfRead } from "../ingest/ingest";
 import { plural } from "../lib/format";
 
 export type UploadState = "waiting" | "reading" | "scanned" | "ocr" | "transcribing" | "saving" | "failed";
@@ -25,6 +25,8 @@ export interface Upload {
   retry: boolean;
   /** An image waiting for the person to agree to read it with the vision model. */
   image?: boolean;
+  /** A PDF whose only things to read are pictures, such as screenshots. */
+  pictures?: boolean;
   /** A recording waiting for the person to agree to transcribe it. */
   recording?: boolean;
 }
@@ -80,7 +82,7 @@ export class UploadQueue {
   ) {}
 
   get uploads(): Upload[] {
-    return this.items.map(({ id, name, state, detail, progress, retry, image, recording }) => ({ id, name, state, detail, progress, retry, ...(image ? { image } : {}), ...(recording ? { recording } : {}) }));
+    return this.items.map(({ id, name, state, detail, progress, retry, image, pictures, recording }) => ({ id, name, state, detail, progress, retry, ...(image ? { image } : {}), ...(pictures ? { pictures } : {}), ...(recording ? { recording } : {}) }));
   }
 
   /** Adds files: every one gets a row now; the readable ones are queued. */
@@ -138,7 +140,7 @@ export class UploadQueue {
       return;
     }
     if (!item?.read || item.state !== "scanned") return;
-    this.set(item, { state: "waiting", detail: "Waiting to read the scanned pages" });
+    this.set(item, { state: "waiting", detail: item.read.scanned.length ? "Waiting to read the scanned pages" : "Waiting to read the pictures" });
     this.queue(id, (item.agreed = () => this.ocr(item)));
     void this.pump();
   }
@@ -240,8 +242,8 @@ export class UploadQueue {
       if (file.size > LIMITS.pdfBytes) throw new IngestError("PDFs can be up to 50 MB.");
       const read = await readPdf(await fileBytes(file), (done, total) => this.set(item, { detail: `Reading page ${done} of ${total}`, progress: done / total }), controller.signal);
       item.read = read;
-      if (read.scanned.length) {
-        this.set(item, { state: "scanned", detail: scanPrompt(read), progress: null });
+      if (toRead(read).total) {
+        this.set(item, { state: "scanned", pictures: !read.scanned.length, detail: scanPrompt(read), progress: null });
         return;
       }
       return this.save(item, false);
@@ -289,10 +291,11 @@ export class UploadQueue {
     if (!read) return;
     if (read.scanned.length > LIMITS.scannedPages) throw new IngestError(`A source can have up to ${LIMITS.scannedPages} scanned pages read this way. Split the PDF into parts.`);
     const controller = (item.controller = new AbortController());
-    this.set(item, { state: "ocr", detail: `Reading scanned page ${read.read?.pages.size ?? 0} of ${read.scanned.length}`, progress: 0 });
+    const { total: all, noun } = toRead(read);
+    this.set(item, { state: "ocr", detail: `Reading ${noun} ${read.read?.done.size ?? 0} of ${all}`, progress: 0 });
     await this.checkRoom(item);
-    const { truncated, failed } = await ocrPages(read, item.language, (done, total) => this.set(item, { detail: `Reading scanned page ${done} of ${total}`, progress: done / total }), controller.signal);
-    const extra = `${failed ? `${plural(failed, "scanned page")} could not be read. ` : ""}${truncated ? `${plural(truncated, "page")} had more text than the model could return.` : ""}`.trim();
+    const { truncated, failed } = await ocrPages(read, item.language, (done, total) => this.set(item, { detail: `Reading ${noun} ${done} of ${total}`, progress: done / total }), controller.signal);
+    const extra = `${failed ? `${plural(failed, noun)} could not be read. ` : ""}${truncated ? `${plural(truncated, noun)} had more text than the model could return.` : ""}`.trim();
     return this.save(item, true, extra || undefined);
   }
 

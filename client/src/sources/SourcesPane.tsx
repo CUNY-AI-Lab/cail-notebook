@@ -319,7 +319,7 @@ function UploadItem({ upload }: { upload: Upload }) {
         ) : upload.state === "scanned" ? (
           <>
             <button type="button" className="button primary small" onClick={act("read-scanned")}>
-              Read scanned pages
+              {upload.pictures ? "Read the pictures" : "Read scanned pages"}
             </button>
             <button type="button" className="button secondary small" onClick={act("skip-scanned")}>
               Add without them

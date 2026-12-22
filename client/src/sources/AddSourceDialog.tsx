@@ -4,7 +4,7 @@ import type { SourceSummary } from "../../../shared/types";
 import { isAbort, messageOf } from "../api/client";
 import { endpoints, type NewSource } from "../api/endpoints";
 import { Modal } from "../components/Modal";
-import { ACCEPT, checkRoom, IngestError, LIMITS, MIME, ocrPages, pdfSource, readPdf, scanPrompt, submitSource, titleFromName, validLanguage, type PdfRead } from "../ingest/ingest";
+import { ACCEPT, checkRoom, IngestError, LIMITS, MIME, ocrPages, pdfSource, readPdf, scanPrompt, submitSource, titleFromName, toRead, validLanguage, type PdfRead } from "../ingest/ingest";
 import { useApp } from "../lib/appContext";
 import { plural } from "../lib/format";
 import { useNotebook, type AddMode } from "../pages/notebookContext";
@@ -100,8 +100,8 @@ export function AddSourceDialog({ onClose, initialMode = "file" }: { onClose: ()
     const read = await readPdf(data, (done, total) => setProgress(`Reading page ${done} of ${total}…`), signal);
     const pdf: PendingPdf = { read, blob, title: pdfTitle, titleAuto, ...(origin ? { origin } : {}) };
     pending.current = pdf;
-    if (read.scanned.length) {
-      setScannedCount(read.scanned.length);
+    if (toRead(read).total) {
+      setScannedCount(toRead(read).total);
       setScanQuestion(scanPrompt(read));
       setPhase("ocr-confirm");
       return;
@@ -113,15 +113,16 @@ export function AddSourceDialog({ onClose, initialMode = "file" }: { onClose: ()
     const pdf = pending.current;
     if (!pdf) return;
     const signal = (controller.current = new AbortController()).signal;
+    const { total: all, noun } = toRead(pdf.read);
     setError(null);
     setPhase("ocr");
-    setProgress(`Reading scanned page ${pdf.read.read?.pages.size ?? 0} of ${pdf.read.scanned.length}…`);
+    setProgress(`Reading ${noun} ${pdf.read.read?.done.size ?? 0} of ${all}…`);
     try {
       await checkRoom(notebookId, "try again");
       signal.throwIfAborted();
-      const { truncated, failed } = await ocrPages(pdf.read, language || undefined, (done, total) => setProgress(`Reading scanned page ${done} of ${total}…`), signal);
+      const { truncated, failed } = await ocrPages(pdf.read, language || undefined, (done, total) => setProgress(`Reading ${noun} ${done} of ${total}…`), signal);
       refreshQuota();
-      const extra = `${failed ? `${plural(failed, "scanned page")} could not be read. ` : ""}${truncated ? `${plural(truncated, "page")} had more text than the model could return.` : ""}`.trim();
+      const extra = `${failed ? `${plural(failed, noun)} could not be read. ` : ""}${truncated ? `${plural(truncated, noun)} had more text than the model could return.` : ""}`.trim();
       await savePdf(pdf, extra || undefined);
     } catch (e) {
       fail(e);
@@ -210,7 +211,7 @@ export function AddSourceDialog({ onClose, initialMode = "file" }: { onClose: ()
       ) : phase === "ocr-confirm" ? (
         <div>
           <p>
-            {error ? (pending.current?.read.read?.pages.size ? `${plural(pending.current.read.read.pages.size, "page")} of ${scannedCount} already read and kept.` : "No page has been read yet.") : scanQuestion}
+            {error ? (pending.current?.read.read?.done.size ? `${pending.current.read.read.done.size} of ${plural(scannedCount, toRead(pending.current.read).noun)} already read and kept.` : "Nothing has been read yet.") : scanQuestion}
           </p>
           {error ? (
             <p className="error-text" role="alert">
@@ -228,7 +229,7 @@ export function AddSourceDialog({ onClose, initialMode = "file" }: { onClose: ()
               Add without them
             </button>
             <button type="button" className="button primary" onClick={() => void runOcr()} disabled={scannedCount > LIMITS.scannedPages} autoFocus>
-              {error ? "Try again" : "Read scanned pages"}
+              {error ? "Try again" : pending.current?.read.scanned.length ? "Read scanned pages" : "Read the pictures"}
             </button>
           </div>
         </div>

@@ -4,6 +4,9 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { NotebookView } from "./NotebookView";
 
+// jsdom has no CSS.escape; the way back to the list uses it a frame later.
+globalThis.CSS ??= { escape: (value: string) => value } as typeof CSS;
+
 const now = Date.now();
 const json = (data: unknown) => new Response(JSON.stringify(data), { headers: { "content-type": "application/json" } });
 const closing = () => {

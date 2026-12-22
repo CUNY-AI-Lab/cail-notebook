@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { normalise, splitPassages, validPages } from "../../../worker/src/passages";
-import { buildPageMap, classifyPage, classifyPages, cleanLabel, detectHeadings, imageCoverage, linesText, metadataTitle, pageLines, pageTextFromItems, type CoverageOps, type TextLine } from "./pageMap";
-import { pageList, scanPrompt } from "./ingest";
+import { buildPageMap, classifyPage, classifyPages, cleanLabel, detectHeadings, documentPictures, imageBoxes, imageCoverage, linesText, metadataTitle, pageLines, pageTextFromItems, unreadPictures, type Box, type CoverageOps, type TextLine } from "./pageMap";
+import { ocrPages, pageList, readTexts, scanPrompt, type PdfRead } from "./ingest";
 
 describe("PDF page map", () => {
   it("joins pages with a blank line and maps each page to its own text", () => {
@@ -113,12 +113,62 @@ describe("PDF page map", () => {
     expect(pageList([1])).toBe("1");
     expect(pageList([2, 3, 4, 9])).toBe("2–4 and 9");
     expect(pageList([1, 3, 5, 7, 9, 11, 13])).toBe("1, 3, 5, 7, 9, 11 and others");
-    expect(scanPrompt({ scanned: [1], classes: ["scanned"] })).toBe("Page 1 looks scanned. Read it with a vision model? This uses your allowance: less than $0.01.");
-    expect(scanPrompt({ scanned: Array.from({ length: 34 }, (_, i) => i + 1), classes: Array(34).fill("scanned") })).toBe("Pages 1–34 look scanned. Read them with a vision model? This uses your allowance: about $0.11.");
-    expect(scanPrompt({ scanned: [4], classes: ["text", "text", "text", "broken"] })).toMatch(/^Page 4 has text that cannot be read\./u);
+    expect(scanPrompt({ scanned: [1], classes: ["scanned"], pictures: [] })).toBe("Page 1 looks scanned. Read it with a vision model? This uses your allowance: less than $0.01.");
+    expect(scanPrompt({ scanned: Array.from({ length: 34 }, (_, i) => i + 1), classes: Array(34).fill("scanned"), pictures: [] })).toBe("Pages 1–34 look scanned. Read them with a vision model? This uses your allowance: about $0.11.");
+    expect(scanPrompt({ scanned: [4], classes: ["text", "text", "text", "broken"], pictures: [] })).toMatch(/^Page 4 has text that cannot be read\./u);
   });
 
   it("reads pdf.js text items with line ends", () => {
     expect(pageTextFromItems([{ str: "Hello", hasEOL: false }, { str: " ", hasEOL: false }, { str: "world", hasEOL: true }, { str: "Next", hasEOL: false }])).toBe("Hello world\nNext");
+  });
+});
+
+describe("pictures on text pages", () => {
+  const ops: CoverageOps = { save: 10, restore: 11, transform: 12, paintFormXObjectBegin: 74, paintFormXObjectEnd: 75, paintImageXObject: 85, paintInlineImageXObject: 86, paintImageMaskXObject: 83, paintImageXObjectRepeat: 88 };
+  const letter = [0, 0, 612, 792];
+  const shot: Box = [72, 200, 472, 500];
+  const line = (x: number, y: number, str = "A line of the page's own text, forty characters.") => ({ str, transform: [12, 0, 0, 12, x, y], width: 300 });
+
+  it("finds where images are drawn, through nested matrices", () => {
+    expect(imageBoxes([10, 12, 85, 11], [null, [400, 0, 0, 300, 72, 200], ["img"], null], ops)).toEqual([shot]);
+    // Inside a form scaled by one half and moved; then upside down.
+    expect(imageBoxes([74, 12, 85, 75], [[[0.5, 0, 0, 0.5, 10, 20], null], [400, 0, 0, 300, 72, 200], ["img"], null], ops)).toEqual([[46, 120, 246, 270]]);
+    expect(imageBoxes([12, 85], [[400, 0, 0, -300, 72, 500], ["img"]], ops)).toEqual([shot]);
+  });
+
+  it("keeps a screenshot beside text; leaves out small images and any the page's text lies over", () => {
+    expect(unreadPictures([shot], [line(72, 700), line(72, 150)], letter)).toEqual([shot]);
+    expect(unreadPictures([[500, 700, 560, 760]], [line(72, 600)], letter)).toEqual([]);
+    // A scan with a text layer, or a slide's background.
+    expect(unreadPictures([[0, 0, 612, 792]], [line(72, 700), line(72, 650)], letter)).toEqual([]);
+  });
+
+  it("joins an image cut into strips", () => {
+    const strips = Array.from({ length: 10 }, (_, i): Box => [72, 200 + i * 30, 472, 230 + i * 30]);
+    expect(unreadPictures([...strips.slice(5), ...strips.slice(0, 5)], [line(72, 700)], letter)).toEqual([shot]);
+  });
+
+  it("leaves out a picture in the same place on most pages", () => {
+    const head: Box = [0, 690, 612, 792];
+    expect(documentPictures([[head], [head, shot], [head], []])).toEqual([{ page: 2, box: shot }]);
+    expect(documentPictures([[shot], [shot]])).toHaveLength(2);
+  });
+
+  it("asks about pictures, alone or with scanned pages", () => {
+    const text = Array(5).fill("text");
+    expect(scanPrompt({ scanned: [], classes: text, pictures: [{ page: 2, box: shot }] })).toBe("Page 2 has a picture that may hold text, such as a screenshot. Read it with a vision model? This uses your allowance: less than $0.01.");
+    expect(scanPrompt({ scanned: [1], classes: ["scanned", ...text], pictures: [{ page: 3, box: shot }, { page: 3, box: shot }, { page: 4, box: shot }] })).toBe("Page 1 looks scanned. Pages 3–4 have pictures that may hold text, such as screenshots. Read them with a vision model? This uses your allowance: about $0.02.");
+  });
+
+  it("reads the picture alone, adds its words after the page's own, and adds nothing for one without words", async () => {
+    const other: Box = [0, 0, 300, 300];
+    const read: PdfRead = { doc: {} as PdfRead["doc"], texts: ["Own one.", "", "Own three."], labels: null, scanned: [2], classes: ["text", "scanned", "text"], pictures: [{ page: 1, box: shot }, { page: 3, box: other }], meta: { title: null, author: null } };
+    const drawn: unknown[] = [];
+    await ocrPages(read, undefined, () => undefined, new AbortController().signal, {
+      image: async (_doc, page, box) => (drawn.push([page, box]), `${page}`),
+      ocr: async (image) => ({ text: image === "3" ? " " : `Words ${image}.`, truncated: false, model: "m" }),
+    });
+    expect(drawn).toEqual(expect.arrayContaining([[1, shot], [2, undefined], [3, other]]));
+    expect(readTexts(read)).toEqual(["Own one.\n\n[Text in a picture on this page]\nWords 1.", "Words 2.", "Own three."]);
   });
 });

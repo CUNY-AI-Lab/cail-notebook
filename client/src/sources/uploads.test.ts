@@ -6,7 +6,7 @@ vi.mock("../ingest/pdf", async (original) => ({ ...(await original<typeof import
 vi.mock("../ingest/image", async (original) => ({ ...(await original<typeof import("../ingest/image")>()), scaleImage: async () => ({ blob: new Blob(["x"]), base64: "scaled" }) }));
 vi.mock("../ingest/ingest", async (original) => ({
   ...(await original<typeof import("../ingest/ingest")>()),
-  readPdf: async () => ({ doc: { loadingTask: { destroy: async () => undefined } }, texts: ["", "", ""], labels: null, scanned: [1, 2, 3], classes: ["scanned", "scanned", "scanned"], meta: { title: null, author: null } }),
+  readPdf: async () => ({ doc: { loadingTask: { destroy: async () => undefined } }, texts: ["", "", ""], labels: null, scanned: [1, 2, 3], classes: ["scanned", "scanned", "scanned"], pictures: [], meta: { title: null, author: null } }),
 }));
 
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json" } });
