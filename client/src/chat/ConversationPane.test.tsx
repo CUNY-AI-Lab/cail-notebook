@@ -19,11 +19,12 @@ const thread = (over: Partial<Thread> = {}): Thread => ({ id: "t1", title: "Floo
 /** `ask` answers the POST of a question; `stored` is what the server holds for every conversation. */
 function open({ stored = [], threads = [thread()], ask }: { stored?: Message[]; threads?: Thread[]; ask?: (content: string, signal: AbortSignal | null | undefined) => Response }) {
   const calls: Array<{ key: string; body: any }> = [];
+  const opened = [...threads];
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const key = `${init?.method ?? "GET"} ${String(input).replace("/notebook/api/notebooks", "")}`;
     const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
     calls.push({ key, body });
-    if (key === "GET /nb-1") return json({ notebook: { id: "nb-1", title: "N", source_count: 1, passage_count: 1, stored_bytes: 0, created_at: now, last_active_at: now, delete_after: now + 170 * 86_400_000 }, sources: [source()], threads });
+    if (key === "GET /nb-1") return json({ notebook: { id: "nb-1", title: "N", source_count: 1, passage_count: 1, stored_bytes: 0, created_at: now, last_active_at: now, delete_after: now + 170 * 86_400_000 }, sources: [source()], threads: opened });
     if (key === "GET /nb-1/notes") return json({ notes: [] });
     if (key === "GET /nb-1/artifacts") return json({ artifacts: [] });
     if (key === "GET /nb-1/threads") return json({ threads });
@@ -95,6 +96,17 @@ describe("conversations", () => {
     await screen.findByText("Because.");
     await userEvent.click(screen.getByRole("button", { name: "New" }));
     await waitFor(() => expect(calls.some((c) => c.key === "POST /nb-1/threads")).toBe(true));
+  });
+
+  it("a notebook's first conversation takes its question's name without a reload", async () => {
+    const threads: Thread[] = [];
+    const stored: Message[] = [];
+    open({ stored, threads });
+    const box = await screen.findByLabelText("Your question");
+    // The server names it once asked; the POST for t-new is answered as a failure, which is enough here.
+    threads.push(thread({ id: "t-new", title: "Why?" }));
+    await userEvent.type(box, "Why?{Enter}");
+    expect(await screen.findByRole("option", { name: "Why?" })).toBeTruthy();
   });
 
   it("can be renamed", async () => {

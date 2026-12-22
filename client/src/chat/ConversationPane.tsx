@@ -462,7 +462,8 @@ export function ConversationPane({ initialThreads }: { initialThreads: Thread[] 
       if (!kept) setQuestion((q) => q || content);
       setPending(null);
       buffer.reset();
-      if (threads.find((t) => t.id === tid)?.title === NEW_THREAD) {
+      // Its first question names it. One made by this very question is not in `threads` yet.
+      if ((threads.find((t) => t.id === tid)?.title ?? NEW_THREAD) === NEW_THREAD) {
         endpoints.listThreads(notebookId).then((r) => setThreads(r.threads), () => undefined);
       }
     }
